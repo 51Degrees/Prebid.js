@@ -537,6 +537,54 @@ function matches(data, analysis) {
 }
 
 /**
+ * A light pass over the data that finds every element that names terms, and the
+ * distinct sets of terms they name, without the lists and objects a version is
+ * built from. It is taken when there is no kept pass to reuse, so that a hand-off
+ * whose data a group is left out nothing from, a page with no labels or a group
+ * its pairs allow everything, gets the data itself with no heavier pass. An
+ * element whose terms cannot be read is not descended into, so a getter that
+ * throws is never reached twice.
+ *
+ * @param {*} data the data handed off
+ * @returns {{labeled: Array, termSets: Array}}
+ */
+function surveyLabels(data) {
+  const labeled = [];
+  const termSets = [];
+  const indexByKey = new Map();
+  const seen = new Set();
+  const visit = (node) => {
+    if (node == null || typeof node !== 'object' || seen.has(node)) {
+      return;
+    }
+    seen.add(node);
+    if (Array.isArray(node)) {
+      node.forEach(visit);
+      return;
+    }
+    if (!isPlainObject(node)) {
+      return;
+    }
+    const read = labeledTerms(node);
+    if (read.labeled && !read.readable) {
+      labeled.push({ node, key: UNREADABLE_KEY });
+      return;
+    }
+    if (read.labeled) {
+      const key = termsKey(read.terms);
+      if (!indexByKey.has(key)) {
+        indexByKey.set(key, termSets.length);
+        termSets.push({ key, terms: read.terms });
+      }
+      labeled.push({ node, key });
+    }
+    Object.getOwnPropertyNames(node).forEach((k) => visit(readProperty(node, k)));
+  };
+  visit(data);
+  return { labeled, termSets };
+}
+
+/**
  * Builds one version of the data from a hand-off pass. The data itself is
  * answered where `withheld` is empty, with nothing copied. Undefined is answered
  * where the data is itself a left out element. Otherwise only the lists and
@@ -1127,13 +1175,27 @@ export function tdlControlFactory({
     const code = receiverCode(moduleType, moduleName);
     let handoff = handoffs.get(data);
     if (!handoff || !matches(data, handoff.analysis)) {
+      // There is no kept pass to reuse. A light survey finds the labels, and so
+      // the group's signature, without the heavier pass. Where the group is left
+      // out nothing, a page with no labels or a group its pairs allow everything,
+      // there is no copy to share, so the data is answered as it is and the heavier
+      // pass and its check are not run. The survey is taken at every call, so an
+      // element a receiver added to shared data mid hand-off is seen.
+      const survey = surveyLabels(data);
+      if (survey.labeled.length === 0) {
+        return data;
+      }
+      const signature = survey.termSets.map((set) => permits(code, set.terms) ? '1' : '0').join(',');
+      if (!signature.includes('0') && !survey.labeled.some((element) => element.key === UNREADABLE_KEY)) {
+        return data;
+      }
+      // The group is left out something, so there is a copied version worth keeping
+      // and sharing. The heavier pass is taken and kept with the data, so matches
+      // and the shared versions are used only from here on.
       handoff = { analysis: analyze(data), versions: new Map() };
       handoffs.set(data, handoff);
     }
     const analysis = handoff.analysis;
-    if (analysis.labeled.length === 0) {
-      return data;
-    }
     // One receiver of each group's signature over the hand-off's terms stands in
     // for the group, so one version is built and shared.
     const signature = analysis.termSets.map((set) => permits(code, set.terms) ? '1' : '0').join(',');
