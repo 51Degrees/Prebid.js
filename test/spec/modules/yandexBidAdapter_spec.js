@@ -6,6 +6,7 @@ import { setConfig as setCurrencyConfig } from '../../../modules/currency.js';
 import { BANNER, NATIVE } from '../../../src/mediaTypes.js';
 import { addFPDToBidderRequest } from '../../helpers/fpd.js';
 import * as webdriver from '../../../libraries/webdriver/webdriver.js';
+import { clearCache as clearClientRects } from '../../../libraries/boundingClientRect/boundingClientRect.js';
 
 const adUnitCode = 'adUnit-123';
 let sandbox;
@@ -81,6 +82,8 @@ describe('Yandex adapter', function () {
         }
       };
 
+      // Another spec can leave the frame's real position in the shared cache.
+      clearClientRects();
       sandbox.stub(frameElement, 'getBoundingClientRect').returns({
         left: 123,
         top: 234,
