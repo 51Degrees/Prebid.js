@@ -670,7 +670,15 @@ gulp.task('compile-metadata', function (done) {
     compile(argv.fetch ?? true).then(() => done(), done);
   });
 });
-gulp.task('update-metadata', gulp.series('build', 'extract-metadata', 'compile-metadata'));
+gulp.task('update-tdl-verify', function (done) {
+  // The TDL Verify release step: read the party lists and commit the dictionary
+  // of agreed pairs the build inlines into the tdlControl module. It needs no
+  // bundle or browser, and writes a module source file, not module metadata.
+  import('./metadata/tdlVerify.mjs').then(({writeTdlDictionary}) => {
+    writeTdlDictionary().then(() => done(), done);
+  });
+});
+gulp.task('update-metadata', gulp.series('build', 'extract-metadata', 'compile-metadata', 'update-tdl-verify'));
 module.exports = nodeBundle;
 
 gulp.task('validate-names', function (done) {

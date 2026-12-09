@@ -35,6 +35,8 @@ import { loadSession } from './debugging.js';
 import { initDevtoolsMcp } from './devtoolsMcp.js';
 import { storageCallbacks } from './storageManager.js';
 import adapterManager, { type AliasBidderOptions, type BidRequest, getS2SBidderSet } from './adapterManager.js';
+// Puts the terms document rule in force at load, so it covers every build.
+import './tdlControl.js';
 import { BID_STATUS, EVENTS, NATIVE_KEYS } from './constants.js';
 import type { Event, EventHandler, EventIDs } from "./events.js";
 import * as events from './events.js';

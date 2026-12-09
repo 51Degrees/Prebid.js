@@ -30,13 +30,7 @@ When the consent evidence changes mid-session, the module reloads its own script
 
 An eids entry that names terms documents in `ext.tdl` is covered by the [TDL control](tdlControl.md) rule, which this module puts in force for every element of the request that names terms, whichever module added the element.
 
-The entry is passed to a bidder only where the publisher has set `tdl.domain` in the Prebid configuration, the bidder's adapter declares a `tdlDomain`, and each of the two publishes a list under `/.well-known/tdl/` that names the other for every terms document the entry names. Where any of those is missing, the entry is left out of that bidder's request.
-
-```javascript
-pbjs.setConfig({
-  tdl: { domain: 'publisher.example' }
-});
-```
+The entry is passed to a receiver only where a dictionary built into the Prebid build lists that receiver for the page's publisher under every terms document the entry names. The dictionary is built at release time from the lists each party publishes, as [TDL Verify](https://github.com/jwrosewell/data-labels/blob/main/TDL-Verify.md) describes, so a pair is listed only where each side names the other. The publisher does not configure anything, and nothing is fetched in the page. Where the dictionary does not list a receiver for the publisher, the entry is left out of that receiver's request. A publisher can narrow what is allowed with `tdl.deny`.
 
 An entry that names no terms, being a 51Did that states none on a page with no `params.tdlUrl`, is not covered by the rule and goes to every bidder.
 
