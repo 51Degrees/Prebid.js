@@ -287,6 +287,36 @@ const LINE_EXCEPTIONS = [
     path: 'modules/mileRtdProvider.ts',
     line: 'const held: AdUnitLike | undefined = auctionManager.index.getAdUnit({ adUnitId: adUnit.adUnitId });',
     why: 'writes only its own late targeting onto core\'s ad unit'
+  },
+  {
+    path: 'modules/fwsspBidAdapter.js',
+    line: 'const { floor, currency } = getBidFloor(currentBidRequest, config);',
+    why: 'the helper reads only floors.data.currency'
+  },
+  {
+    path: 'modules/kubientBidAdapter.js',
+    line: 'const kubientSync = kubientGetSyncInclude(config);',
+    why: 'the helper reads only userSync'
+  },
+  {
+    path: 'modules/richaudienceBidAdapter.js',
+    line: 'const raiSync = raiGetSyncInclude(config);',
+    why: 'the helper reads only userSync'
+  },
+  {
+    path: 'modules/rubiconBidAdapter.js',
+    line: 'deepSetValue(data, \'ext.prebid.targeting.pricegranularity\', getPriceGranularity(config));',
+    why: 'the helper reads only priceGranularity and customPriceBucket'
+  },
+  {
+    path: 'modules/hadronRtdProvider.js',
+    line: 'rtdConfig.params.handleRtd(bidConfig, rtd, rtdConfig, config);',
+    why: 'hands config to the publisher\'s own function from its RTD config'
+  },
+  {
+    path: 'modules/imRtdProvider.js',
+    line: 'overwriteFunction(bid, data, utils, config);',
+    why: 'hands config to the publisher\'s own function from its RTD config'
   }
 ];
 
@@ -316,6 +346,11 @@ const NO_REEXPORT = new Set([
   'src/tdlControl',
   'src/tdlScope'
 ]);
+
+// The global's default name, and the names of the browser's global object it
+// is read from.
+const DEFAULT_GLOBAL_NAME = 'pbjs';
+const GLOBAL_OBJECTS = new Set(['window', 'self', 'globalThis', 'top', 'parent']);
 
 // How many aliases, assignments and calls the rule follows from one value.
 const MAX_FOLLOW_DEPTH = 4;
@@ -412,6 +447,8 @@ const MESSAGES = {
   globalsByName: 'the pbjs global is found by its name, which reaches every ' +
     'accessor on it.',
   hook: 'a core hook gets the arguments of core functions unscoped.',
+  handedWhole: '{{name}} is handed on whole, which reaches every reader ' +
+    'on it unscoped.',
   auction: 'auction.{{name}}() answers the auction\'s request data unscoped.',
   version: '{{name}} from src/tdlControl.js answers any receiver\'s data. ' +
     'Import tdlScope from src/tdlScope.js.',
@@ -822,6 +859,10 @@ function create(context) {
    */
   function checkUse(file, name, site, depth = 0) {
     const onExport = (node, how) => reportExport(node, how, file);
+    // an object of core's readers, handed on whole or re-exported
+    const onWhole = (label) => (node, how) => how === 'export'
+      ? onExport(node, how)
+      : report(node, 'handedWhole', { name: label });
     switch (`${file}:${name}`) {
       case 'src/auctionManager:auctionManager':
         report(site, 'auctionManager');
@@ -836,17 +877,18 @@ function create(context) {
           if (/^get/.test(member ?? '')) {
             report(at, 'targeting', { name: member });
           }
-        }, onExport);
+        }, onWhole('targeting'));
         return;
       case 'src/adapterManager:default':
         follow(site, (member, at) => {
           if (ADAPTER_MANAGER_READS.has(member)) {
             report(at, 'adapterManager', { name: member });
           }
-        }, onExport);
+        }, onWhole('adapterManager'));
         return;
       case 'src/config:config':
-        follow(site, (member, at) => configMember(member, at, 'config'), onExport);
+        follow(site, (member, at) => configMember(member, at, 'config'),
+          onWhole('config'));
         return;
       case 'src/prebidGlobal:getGlobal': {
         const call = callOf(site);
@@ -974,12 +1016,25 @@ function create(context) {
    * Whether a value is getHook('name'), through getHook or an alias of it.
    */
   function isGetHookCall(node) {
-    if (node.type !== 'CallExpression' || node.callee.type !== 'Identifier') {
+    if (node.type !== 'CallExpression') {
       return false;
     }
-    const binding = bindingOf(node.callee);
-    return binding != null && binding.file === 'src/hook' &&
-      binding.imported === 'getHook';
+    const callee = node.callee.type === 'ChainExpression'
+      ? node.callee.expression
+      : node.callee;
+    if (callee.type === 'Identifier') {
+      const binding = bindingOf(callee);
+      return binding != null && binding.file === 'src/hook' &&
+        binding.imported === 'getHook';
+    }
+    // hook.get('name'), or getHook on a namespace import of src/hook.js
+    if (callee.type === 'MemberExpression' &&
+      ['get', 'getHook'].includes(propertyName(callee))) {
+      const root = rootIdentifier(callee.object);
+      const binding = root == null ? null : bindingOf(root);
+      return binding != null && binding.file === 'src/hook';
+    }
+    return false;
   }
 
   /**
@@ -1299,6 +1354,14 @@ function create(context) {
     MemberExpression(member) {
       if (propertyName(member) === '_pbjsGlobals') {
         report(member, 'globalsByName');
+      }
+      // the global under its default name, such as window.pbjs, read as the
+      // global from getGlobal() is
+      if (propertyName(member) === DEFAULT_GLOBAL_NAME &&
+        member.object.type === 'Identifier' &&
+        GLOBAL_OBJECTS.has(member.object.name) &&
+        !(variableOf(member.object)?.defs.length > 0) && !isTypeCheck(member)) {
+        checkGlobal(member);
       }
     }
   };

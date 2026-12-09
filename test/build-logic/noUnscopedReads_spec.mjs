@@ -518,7 +518,15 @@ ruleTester.run('no-unscoped-reads, exports', rule, {
   ]
 });
 
-ruleTester.run('no-unscoped-reads, lines', rule, {
+// The reviewer's probe, one read per case, each of which the rule reports.
+const PROBE_IMPORTS = `
+  import { config } from '../src/config.js';
+  import { targeting } from '../src/targeting.js';
+  import { hook } from '../src/hook.js';
+  import adapterManager from '../src/adapterManager.js';
+`;
+
+ruleTester.run('no-unscoped-reads, values handed on and lines', rule, {
   valid: [
     {
       // a line the rule lists as an exception, in a file it otherwise checks
@@ -541,9 +549,112 @@ ruleTester.run('no-unscoped-reads, lines', rule, {
           return index.getAuction({ auctionId })?.getFPD();
         }
       `
+    },
+    {
+      // a name like the global's that is a local, not the global
+      filename: BIDDER,
+      code: `
+        const window = { pbjs: { getUserIds: () => [] } };
+        window.pbjs.getUserIds();
+      `
+    },
+    {
+      // the global under its default name, checked for, or read for what is
+      // not request data
+      filename: BIDDER,
+      code: `
+        if (typeof window.pbjs === 'object') {}
+        send(window.pbjs.version);
+      `
     }
   ],
   invalid: [
+    {
+      // A: config handed to a function
+      filename: ANALYTICS,
+      code: PROBE_IMPORTS + `
+        const readTopic = (c, topic) => c.getConfig(topic);
+        readTopic(config, 'ortb2');
+      `,
+      errors: [{ messageId: 'handedWhole', data: { name: 'config' } }]
+    },
+    {
+      // B: config put in a list
+      filename: ANALYTICS,
+      code: PROBE_IMPORTS + `
+        [config][0].getConfig('ortb2');
+      `,
+      errors: [{ messageId: 'handedWhole', data: { name: 'config' } }]
+    },
+    {
+      // B2: config put in an object
+      filename: ANALYTICS,
+      code: PROBE_IMPORTS + `
+        ({ c: config }).c.getConfig('ortb2');
+      `,
+      errors: [{ messageId: 'handedWhole', data: { name: 'config' } }]
+    },
+    {
+      // C: a core hook found through hook.get
+      filename: ANALYTICS,
+      code: PROBE_IMPORTS + `
+        hook.get('startAuction').before((next, req) => next(req));
+      `,
+      errors: [{ messageId: 'hook' }]
+    },
+    {
+      // C: a core hook found through getHook on the namespace
+      filename: ANALYTICS,
+      code: `
+        import * as hooks from '../src/hook.js';
+        hooks.getHook('startAuction').after((next, req) => next(req));
+      `,
+      errors: [{ messageId: 'hook' }]
+    },
+    {
+      // D: the global under its default name
+      filename: ANALYTICS,
+      code: `
+        window.pbjs.getUserIds();
+        globalThis.pbjs.getConfig('ortb2');
+        const g = self.pbjs;
+        g.getAllWinningBids();
+      `,
+      errors: [
+        { messageId: 'globalRead', data: { name: 'getUserIds' } },
+        { messageId: 'globalRead' },
+        { messageId: 'globalRead', data: { name: 'getAllWinningBids' } }
+      ]
+    },
+    {
+      // E: targeting handed to a function
+      filename: ANALYTICS,
+      code: PROBE_IMPORTS + `
+        const all = (t) => t.getAllTargeting();
+        all(targeting);
+      `,
+      errors: [{ messageId: 'handedWhole', data: { name: 'targeting' } }]
+    },
+    {
+      // E2: adapterManager handed to a function
+      filename: ANALYTICS,
+      code: PROBE_IMPORTS + `
+        const reg = (m) => m.bidderRegistry;
+        reg(adapterManager);
+      `,
+      errors: [{ messageId: 'handedWhole', data: { name: 'adapterManager' } }]
+    },
+    {
+      // F: a config reader called through call
+      filename: ANALYTICS,
+      code: PROBE_IMPORTS + `
+        config.getConfig.call(config, 'ortb2');
+      `,
+      errors: [
+        { messageId: 'configHanded' },
+        { messageId: 'handedWhole', data: { name: 'config' } }
+      ]
+    },
     {
       // a listed line covers only that line of its file
       filename: path.join(ROOT, 'modules/adlooxAdServerVideo.js'),
