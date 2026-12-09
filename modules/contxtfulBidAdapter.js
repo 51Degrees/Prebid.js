@@ -2,7 +2,8 @@ import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
 import { _each, buildUrl, isStr, isEmptyStr, logInfo, logError, safeJSONEncode } from '../src/utils.js';
 import { sendBeacon, ajax } from '../src/ajax.js';
-import { config as pbjsConfig } from '../src/config.js';
+import { tdlScope } from '../src/tdlScope.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import {
   isBidRequestValid,
   interpretResponse,
@@ -12,6 +13,7 @@ import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 
 // Constants
 const BIDDER_CODE = 'contxtful';
+const reads = tdlScope(MODULE_TYPE_BIDDER, BIDDER_CODE);
 const BIDDER_ENDPOINT = 'prebid.receptivity.io';
 const MONITORING_ENDPOINT = 'monitoring.receptivity.io';
 const DEFAULT_NET_REVENUE = true;
@@ -90,8 +92,7 @@ const buildRequests = (validBidRequests = [], bidderRequest = {}) => {
     bidRequest.bidFloor = _getRequestBidFloor(mediaTypes, params.bidfloor, bidRequest);
     bidRequests.push(bidRequest);
   });
-  // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
-  const config = pbjsConfig.getConfig();
+  const config = reads.config.getConfig();
   config.pbjsVersion = PREBID_VERSION;
   const { version, customer } = extractParameters(config);
   const adapterUrl = buildUrl({
@@ -213,8 +214,7 @@ const safeStringify = (data, keysToExclude = []) => {
 const logEvent = (eventType, data) => {
   try {
     // Get Config
-    // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
-    const bidderConfig = pbjsConfig.getConfig();
+    const bidderConfig = reads.config.getConfig();
     const { version, customer } = extractParameters(bidderConfig);
 
     // Construct a fail-safe payload

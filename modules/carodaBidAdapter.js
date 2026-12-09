@@ -3,7 +3,8 @@
 
 import { getCurrencyFromBidderRequest } from '../libraries/ortb2Utils/currency.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
-import { config } from '../src/config.js';
+import { tdlScope } from '../src/tdlScope.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import {
   deepAccess,
@@ -16,9 +17,8 @@ import {
 } from '../src/utils.js';
 import { coppaDataHandler } from '../src/consentHandler.js';
 
-const { getConfig } = config;
-
 const BIDDER_CODE = 'caroda';
+const reads = tdlScope(MODULE_TYPE_BIDDER, BIDDER_CODE);
 const GVLID = 954;
 
 // some state info is required to synchronize with Caroda ad server
@@ -157,16 +157,13 @@ function getORTBCommon (bidderRequest) {
   let app, site;
   const commonFpd = bidderRequest.ortb2 || {};
   const { user } = commonFpd;
-  // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
-  if (typeof getConfig('app') === 'object') {
-    // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
-    app = getConfig('app') || {};
+  if (typeof reads.config.getConfig('app') === 'object') {
+    app = reads.config.getConfig('app') || {};
     if (commonFpd.app) {
       mergeDeep(app, commonFpd.app);
     }
   } else {
-    // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
-    site = getConfig('site') || {};
+    site = reads.config.getConfig('site') || {};
     if (commonFpd.site) {
       mergeDeep(site, commonFpd.site);
     }
@@ -174,8 +171,7 @@ function getORTBCommon (bidderRequest) {
       site.page = bidderRequest.refererInfo.page;
     }
   }
-  // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
-  const device = getConfig('device') || {};
+  const device = reads.config.getConfig('device') || {};
   const { innerWidth, innerHeight } = getWinDimensions();
 
   device.w = device.w || innerWidth;

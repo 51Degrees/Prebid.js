@@ -5,7 +5,8 @@ import { convertOrtbRequestToProprietaryNative } from '../src/native.js';
 import { inIframe, _each, _map, deepAccess, deepSetValue, formatQS, triggerPixel, logInfo } from '../src/utils.js';
 import { getBoundingClientRect } from '../libraries/boundingClientRect/boundingClientRect.js';
 import { ajax } from '../src/ajax.js';
-import { config as pbjsConfig } from '../src/config.js';
+import { tdlScope } from '../src/tdlScope.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { isWebdriverEnabled } from '../libraries/webdriver/webdriver.js';
 import { getAdUnitElement } from '../src/utils/adUnits.js';
 
@@ -50,6 +51,7 @@ export const dep = {
 const BIDDER_DOMAIN = 'yandex.com';
 
 const BIDDER_CODE = 'yandex';
+const reads = tdlScope(MODULE_TYPE_BIDDER, BIDDER_CODE);
 const BIDDER_URL = '/ads/prebid';
 const EVENT_TRACKER_URL = '/ads/trace';
 // We send data in 1% of cases
@@ -621,8 +623,7 @@ function addRTT(url, rtt) {
 }
 
 function eventLog(name, resp) {
-  // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
-  const bidderConfig = pbjsConfig.getConfig();
+  const bidderConfig = reads.config.getConfig();
 
   const samplingRate = bidderConfig?.yandex?.sampling ?? DEFAULT_SAMPLING_RATE;
 
@@ -643,8 +644,7 @@ function eventLog(name, resp) {
 }
 
 function getBidderDomain() {
-  // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
-  const bidderConfig = pbjsConfig.getConfig();
+  const bidderConfig = reads.config.getConfig();
   return bidderConfig?.yandex?.domain ?? BIDDER_DOMAIN;
 }
 

@@ -18,6 +18,8 @@ import {
 } from '../src/utils.js';
 import { BANNER, VIDEO, NATIVE } from '../src/mediaTypes.js';
 import { config } from '../src/config.js';
+import { tdlScope } from '../src/tdlScope.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { INSTREAM, OUTSTREAM } from '../src/video.js';
@@ -45,6 +47,7 @@ export function getDivIdFromAdUnit(adUnitCode, target) {
 }
 
 const BIDDER_CODE = 'ix';
+const reads = tdlScope(MODULE_TYPE_BIDDER, BIDDER_CODE);
 const GLOBAL_VENDOR_ID = 10;
 const SECURE_BID_URL = 'https://htlb.casalemedia.com/openrtb/pbjs';
 const SUPPORTED_AD_TYPES = [BANNER, VIDEO, NATIVE];
@@ -1106,8 +1109,7 @@ to it without adding duplicate query parameters. Returns original referer URL if
 function getIxFirstPartyDataPageUrl (bidderRequest) {
   // Parse additional runtime configs.
   const bidderCode = (bidderRequest && bidderRequest.bidderCode) || 'ix';
-  // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
-  const otherIxConfig = config.getConfig(bidderCode);
+  const otherIxConfig = reads.config.getConfig(bidderCode);
 
   let pageUrl;
   if (deepAccess(bidderRequest, 'ortb2.site.page')) {

@@ -1,5 +1,6 @@
 import { _each, isEmpty, buildUrl, deepAccess, pick, logError, isPlainObject, generateUUID, deepClone } from '../src/utils.js';
-import { config } from '../src/config.js';
+import { tdlScope } from '../src/tdlScope.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
@@ -21,6 +22,8 @@ const BIDDER = Object.freeze({
   GVLID: 972,
   SUPPORTED_MEDIA_TYPES: [BANNER, VIDEO],
 });
+
+const reads = tdlScope(MODULE_TYPE_BIDDER, BIDDER.CODE);
 
 const STORAGE = getStorageManager({ bidderCode: BIDDER.CODE });
 
@@ -78,8 +81,7 @@ function isBidRequestValid(bid) {
 }
 
 function buildRequests(validBidRequests, bidderRequest) {
-  // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
-  const currencyObj = config.getConfig(CURRENCY.KEY);
+  const currencyObj = reads.config.getConfig(CURRENCY.KEY);
   const currency = (currencyObj && currencyObj.adServerCurrency) ? currencyObj.adServerCurrency : null;
   const impressions = [];
 

@@ -1,6 +1,8 @@
 import { expect } from 'chai';
 import { spec } from '../../../modules/chtnwBidAdapter.js';
 import * as utils from '../../../src/utils.js';
+import { config } from '../../../src/config.js';
+import { labeled, withUnpairedRule } from '../../helpers/tdlReads.js';
 
 describe('ChtnwAdapter', function () {
   describe('isBidRequestValid', function () {
@@ -55,6 +57,38 @@ describe('ChtnwAdapter', function () {
       expect(data).to.have.property('uuid');
       expect(data).to.have.property('device');
       expect(data).to.have.property('site');
+    });
+  });
+
+  describe('device from the configuration', function () {
+    let sandbox;
+
+    beforeEach(function () {
+      sandbox = sinon.createSandbox();
+    });
+
+    afterEach(function () {
+      sandbox.restore();
+      config.resetConfig();
+    });
+
+    const deviceSent = () => spec.buildRequests([{
+      bidder: 'chtnw',
+      params: { placementId: '38EL412LO82XR9O6' },
+      sizes: [[300, 250]],
+    }]).data.device;
+
+    it('sends the configured device', function () {
+      withUnpairedRule(sandbox);
+      config.setConfig({ device: { ua: 'configured' } });
+      expect(deviceSent().ua).to.equal('configured');
+    });
+
+    it('leaves out a device that names terms the bidder has not agreed', function () {
+      withUnpairedRule(sandbox);
+      config.setConfig({ device: labeled({ ua: 'labeled' }) });
+      expect(deviceSent().ua).to.not.equal('labeled');
+      expect(deviceSent().ext).to.equal(undefined);
     });
   });
 

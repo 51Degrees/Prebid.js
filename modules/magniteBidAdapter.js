@@ -1,4 +1,3 @@
-import { config } from '../src/config.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
@@ -28,12 +27,10 @@ let mgniConf = {};
 // For transition period we need to listen to both rubicon and magnite configs
 ['magnite', 'rubicon'].forEach(confName => {
   // get anything set as of now
-  // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
-  mergeDeep(mgniConf, config.getConfig(confName) || {});
+  mergeDeep(mgniConf, reads.config.getConfig(confName) || {});
 
   // listen for future things
-  // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
-  config.getConfig(confName, config => {
+  reads.config.getConfig(confName, config => {
     mergeDeep(mgniConf, config[confName]);
   });
 });
