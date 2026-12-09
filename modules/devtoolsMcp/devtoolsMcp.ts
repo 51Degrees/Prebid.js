@@ -262,6 +262,7 @@ export function makeDevTools(deps: DevToolsDeps): DevToolsHandlers {
         bidRequests: auctions.reduce((sum, auction) => sum + auction.counts.bidRequests, 0),
         bidsReceived: bids.length,
         winningBids: auctionManager.getAllWinningBids().length,
+        // eslint-disable-next-line prebid/no-unscoped-reads -- reads the auction manager it is handed, which both installers give from tdlScope
         noBids: auctionManager.getNoBids().length,
       },
       byBidder: auctions.flatMap(auction => auction.winningBids).reduce((acc, bid) => {
