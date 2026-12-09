@@ -1,6 +1,8 @@
 import { devtoolsMcpLoader, shouldLoadDevtoolsMcp, initDevtoolsMcp } from '../../src/devtoolsMcp.js';
 import { getGlobal } from '../../src/prebidGlobal.js';
 import { config } from '../../src/config.js';
+import { auctionManager } from '../../src/auctionManager.js';
+import { labeled, withUnpairedRule } from '../helpers/tdlReads.js';
 
 describe('devtoolsMcp loader', () => {
   describe('module loader', () => {
@@ -54,6 +56,37 @@ describe('devtoolsMcp loader', () => {
         expect(err).to.equal(error);
         expect(getGlobal()._installDevtoolsMcp.called).to.equal(false);
       });
+    });
+  });
+
+  describe('the dependencies core installs with', () => {
+    let sandbox, installed;
+
+    beforeEach(() => {
+      sandbox = sinon.createSandbox();
+      withUnpairedRule(sandbox);
+      const script = sinon.stub().callsFake(() => {
+        getGlobal()._installDevtoolsMcp = (deps) => { installed = deps; };
+        return Promise.resolve();
+      });
+      return devtoolsMcpLoader({ alreadyInstalled: () => false, script })();
+    });
+
+    afterEach(() => {
+      sandbox.restore();
+      delete getGlobal()._installDevtoolsMcp;
+    });
+
+    it('give the auctions in the module\'s version', () => {
+      const properties = labeled({ auctionId: 'a' });
+      sandbox.stub(auctionManager, 'getAuctions').returns([{ getProperties: () => properties }]);
+      expect(installed.auctionManager).to.not.equal(auctionManager);
+      expect(installed.auctionManager.getAuctions()[0].getProperties()).to.equal(undefined);
+    });
+
+    it('give the scoped global, not the page\'s', () => {
+      expect(installed.getGlobal()).to.not.equal(getGlobal());
+      expect(Object.getPrototypeOf(installed.getGlobal())).to.equal(null);
     });
   });
 

@@ -1,8 +1,8 @@
 import { config } from './config.js';
-import { getGlobal } from './prebidGlobal.js';
 import { debugTurnedOn, logError } from './utils.js';
 import { getGlobalVarName, shouldDefineGlobal } from './buildOptions.js';
-import { auctionManager } from './auctionManager.js';
+import { tdlScope } from './tdlScope.js';
+import { MODULE_TYPE_PREBID } from './activities/modules.js';
 import { getBufferedTTL, getEffectiveMinBidCacheTTL } from './bidTTL.js';
 import { isBidUsable } from './targeting/filters.js';
 import { standaloneModuleLoader } from './standaloneModuleLoader.js';
@@ -11,10 +11,13 @@ const MODULE_NAME = 'devtoolsMcp';
 const STANDALONE_BUNDLE = `${MODULE_NAME}-standalone.js`;
 
 // Dependencies handed to the module's `install`. Kept here (in core) so the
-// on-demand standalone bundle can stay free of Prebid internals.
+// on-demand standalone bundle can stay free of Prebid internals. The tools
+// answer callers outside Prebid.js, so the auctions and the global are the
+// module's own scoped reads.
+const reads = tdlScope(MODULE_TYPE_PREBID, MODULE_NAME);
 const DEPS = {
-  auctionManager,
-  getGlobal,
+  auctionManager: reads.auctionManager,
+  getGlobal: () => reads.pbjs,
   getBufferedTTL,
   getEffectiveMinBidCacheTTL,
   isBidUsable,
