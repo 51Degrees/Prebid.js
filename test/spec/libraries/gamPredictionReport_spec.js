@@ -3,6 +3,10 @@ import sinon from 'sinon';
 import * as events from 'src/events.js';
 import * as utils from 'src/utils.js';
 import { gamPredictionReport } from '../../../libraries/intentIqUtils/gamPredictionReport.js';
+import 'src/prebid.js';
+import { tdlScope } from 'src/tdlScope.js';
+import { tdlControl, tdlControlFactory } from 'src/tdlControl.js';
+import { MODULE_TYPE_ANALYTICS } from 'src/activities/modules.js';
 
 describe('gamPredictionReport', function () {
   let getEventsStub;
@@ -18,7 +22,7 @@ describe('gamPredictionReport', function () {
     logErrorStub.restore();
   });
 
-  function runWithSlot(slot, sendData) {
+  function runWithSlot(slot, sendData, reads = events) {
     let handler;
     const gamObjectReference = {
       cmd: [],
@@ -29,7 +33,7 @@ describe('gamPredictionReport', function () {
       })
     };
 
-    gamPredictionReport(gamObjectReference, sendData, events);
+    gamPredictionReport(gamObjectReference, sendData, reads);
     gamObjectReference.cmd.forEach((fn) => fn());
     handler({ isEmpty: false, slot });
   }
@@ -56,6 +60,38 @@ describe('gamPredictionReport', function () {
     });
     sinon.assert.called(reads.getEvents);
     sinon.assert.notCalled(getEventsStub);
+  });
+
+  it('reads the auction end events in the version of the caller', () => {
+    const TERMS = 'https://terms.example/gam/1.txt';
+    const rule = tdlControlFactory({
+      dictionary: { [TERMS]: { 'publisher.example': ['analytics:paired'] } },
+      pageDomain: () => 'www.publisher.example',
+      deny: () => ({}),
+      hostsForBidder: () => [],
+    });
+    const viewFor = sinon.stub(tdlControl, 'versionFor').callsFake(rule.versionFor);
+    const bid = { bidder: 'test', adUnitCode: 'div-9', cpm: 1, currency: 'USD', ext: { tdl: [TERMS] } };
+    getEventsStub.returns([{
+      eventType: 'auctionEnd',
+      args: { auctionId: 'auction', adUnitCodes: ['div-9'], bidsReceived: [bid] }
+    }]);
+    const slot = {
+      getConfig: sinon.stub().withArgs('targeting').returns({ targeting: { hb_bidder: ['test'] } }),
+      getSlotElementId: () => 'div-9',
+      getAdUnitPath: () => '/9'
+    };
+    const paired = sinon.spy();
+    const unpaired = sinon.spy();
+    try {
+      runWithSlot(slot, paired, tdlScope(MODULE_TYPE_ANALYTICS, 'paired').pbjs);
+      runWithSlot(slot, unpaired, tdlScope(MODULE_TYPE_ANALYTICS, 'unpaired').pbjs);
+    } finally {
+      viewFor.restore();
+    }
+    expect(paired.firstCall.args[0].cpm).to.equal(1.01);
+    expect(unpaired.firstCall.args[0]).to.not.have.property('cpm');
+    expect(bid.ext.tdl).to.eql([TERMS]);
   });
 
   it('reads targeting from slot.getConfig targeting wrapper', () => {
