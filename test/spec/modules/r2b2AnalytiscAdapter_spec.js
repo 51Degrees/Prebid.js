@@ -5,6 +5,7 @@ import { AD_RENDER_FAILED_REASON, EVENTS, REJECTION_REASON } from 'src/constants
 import * as pbEvents from 'src/events.js';
 import * as utils from 'src/utils';
 import * as prebidGlobal from 'src/prebidGlobal';
+import { labeled, withRule } from '../../helpers/tdlReads.js';
 
 const adapterManager = require('src/adapterManager').default;
 
@@ -660,6 +661,36 @@ describe('r2b2 Analytics', function () {
       }, 500);
 
       clock.tick(500);
+    });
+
+    describe('winning bids under the TDL rule', () => {
+      const sentWins = (receivers, done, check) => {
+        withRule(sandbox, receivers);
+        getGlobalStub.returns({
+          getHighestCpmBids: () => [labeled(R2B2_AD_UNIT_2_BID)],
+          getAllWinningBids: () => []
+        });
+        fireEvents([
+          [AUCTION_INIT, MOCK.AUCTION_INIT],
+          [AUCTION_END, MOCK.AUCTION_END]
+        ]);
+
+        setTimeout(() => {
+          const events = validateAndExtractEvents(ajaxStub);
+          check(getPrebidEventsByName(events, 'auction')[0].d.wins);
+          done();
+        }, 500);
+
+        clock.tick(500);
+      };
+
+      it('leaves out a winning bid that names terms the adapter has not agreed', (done) => {
+        sentWins([], done, (wins) => expect(wins).to.deep.equal([]));
+      });
+
+      it('keeps that bid for an adapter paired for its terms', (done) => {
+        sentWins(['analytics:r2b2'], done, (wins) => expect(wins.map((win) => win.bi)).to.deep.equal([R2B2_AD_UNIT_2_BID.requestId]));
+      });
     });
 
     it('auction end empty auction', (done) => {

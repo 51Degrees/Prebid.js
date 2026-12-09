@@ -4,6 +4,7 @@ import { server } from 'test/mocks/xhr.js';
 import { EVENTS } from 'src/constants.js';
 import * as events from 'src/events';
 import { config } from 'src/config';
+import { labeled, withRule } from '../../helpers/tdlReads.js';
 
 const auctionId = '0ea14159-2058-4b87-a966-9d7652176a56';
 const auctionStart = 1598513385415;
@@ -202,6 +203,38 @@ describe('oolo Prebid Analytic', () => {
 
       expect(server.requests[1].url).to.contain('/hbconf');
       expect(JSON.parse(server.requests[1].requestBody)).to.deep.equal(conf);
+    });
+
+    describe('prebid config under the TDL rule', () => {
+      let sandbox;
+
+      beforeEach(() => {
+        sandbox = sinon.createSandbox();
+        config.setConfig({ ortb2: { site: labeled({ name: 'closed' }), user: { yob: 1990 } } });
+      });
+
+      afterEach(() => {
+        config.resetConfig();
+        sandbox.restore();
+      });
+
+      const sentConfig = () => {
+        ooloAnalytics.enableAnalytics({ provider: 'oolo', options: { pid: 123 } });
+        const request = server.requests.find((req) => req.url.includes('/hbconf'));
+        return JSON.parse(request.requestBody);
+      };
+
+      it('leaves out configuration that names terms the adapter has not agreed', () => {
+        withRule(sandbox, []);
+        const sent = sentConfig();
+        expect(sent.ortb2.site).to.equal(undefined);
+        expect(sent.ortb2.user).to.deep.equal({ yob: 1990 });
+      });
+
+      it('keeps that configuration for an adapter paired for its terms', () => {
+        withRule(sandbox, ['analytics:oolo']);
+        expect(sentConfig().ortb2.site.name).to.equal('closed');
+      });
     });
 
     it('should request server config and send page data', () => {

@@ -7,6 +7,7 @@ import adapterManager from 'src/adapterManager.js';
 import { auctionManager } from 'src/auctionManager.js';
 import { stubAuctionIndex } from '../../helpers/indexStub.js';
 import 'modules/nexx360BidAdapter.js';
+import { labeled, withRule } from '../../helpers/tdlReads.js';
 
 const events = require('src/events');
 
@@ -222,6 +223,37 @@ describe('Nexx360 Analytics Adapter', function () {
       enable();
       events.emit(EVENTS.BID_WON, bid({ requestId: 'req-unknown', adUnitId: 'au-unknown' }));
       expect(eventPosts()[0][0]).to.not.have.property('gpid');
+    });
+  });
+
+  describe('gpid under the TDL rule', function () {
+    let sandbox;
+    beforeEach(function () {
+      sandbox = sinon.createSandbox();
+      sandbox.stub(auctionManager, 'index').get(() => stubAuctionIndex({
+        bidRequests: [labeled({ bidId: 'req-1', adUnitId: 'au-1', ortb2Imp: { ext: { gpid: '/closed/gpid' } } })],
+        adUnits: [{ adUnitId: 'au-1', ortb2Imp: { ext: { gpid: '/12345/div-1-adunit' } } }],
+      }));
+    });
+
+    afterEach(function () {
+      sandbox.restore();
+    });
+
+    const sentGpid = () => {
+      enable();
+      events.emit(EVENTS.BID_WON, { auctionId: 'a-g', bidderCode: 'appnexus', adUnitCode: 'div-1', cpm: 1, currency: 'USD', requestId: 'req-1', adUnitId: 'au-1' });
+      return eventPosts()[0][0].gpid;
+    };
+
+    it('leaves out a bid request that names terms the adapter has not agreed', function () {
+      withRule(sandbox, []);
+      expect(sentGpid()).to.equal('/12345/div-1-adunit');
+    });
+
+    it('keeps that bid request for an adapter paired for its terms', function () {
+      withRule(sandbox, ['analytics:nexx360']);
+      expect(sentGpid()).to.equal('/closed/gpid');
     });
   });
 

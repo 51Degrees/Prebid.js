@@ -7,6 +7,7 @@ import { getCoreStorageManager } from '../../../src/storageManager.js';
 
 import { EVENTS } from 'src/constants.js';
 import { getGlobal } from '../../../src/prebidGlobal.js';
+import { labeled, onGlobal, withRule } from '../../helpers/tdlReads.js';
 
 const utils = require('src/utils');
 const events = require('src/events');
@@ -244,6 +245,37 @@ describe('ats analytics adapter', function () {
 
       expect(request).to.not.be.undefined;
       expect(() => request.error()).to.not.throw();
+    });
+
+    describe('winning bids under the TDL rule', function () {
+      const sentBid = (receivers, bidId) => {
+        sinon.stub(Math, 'random').returns(0.99);
+        sinon.stub(atsAnalyticsAdapter, 'getUserAgent').returns('Safari');
+        storage.setCookie('_lr_sampling_rate', '10', new Date(now.getTime() + 3600000).toUTCString());
+        withRule(sandbox, receivers);
+        onGlobal(sandbox, 'getAllWinningBids', () => [labeled({ requestId: bidId })]);
+        atsAnalyticsAdapter.enableAnalytics({
+          options: { pid: '10433394', bidWonTimeout: 1 }
+        });
+        atsAnalyticsAdapter.callHandler(EVENTS.BID_REQUESTED, {
+          auctionStart: now.getTime(),
+          auctionId: 'tdl-auction',
+          bids: [{ bidder: 'appnexus', bidId }]
+        });
+        atsAnalyticsAdapter.callHandler(EVENTS.BID_RESPONSE, { requestId: bidId, cpm: 1 });
+        atsAnalyticsAdapter.callHandler(EVENTS.AUCTION_END, {});
+        clock.tick(1);
+        const request = server.requests.find(req => req.url.startsWith(analyticsUrl) && req.requestBody);
+        return JSON.parse(request.requestBody).Data.find(bid => bid.bid_id === bidId);
+      };
+
+      it('does not mark a bid won from a winning bid that names terms the adapter has not agreed', function () {
+        expect(sentBid([], 'tdl-unpaired').bid_won).to.equal(false);
+      });
+
+      it('marks it for an adapter paired for its terms', function () {
+        expect(sentBid(['analytics:atsAnalytics'], 'tdl-paired').bid_won).to.equal(true);
+      });
     });
 
     it('check browser is safari', function () {

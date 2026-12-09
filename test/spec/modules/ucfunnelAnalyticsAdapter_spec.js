@@ -4,6 +4,7 @@ import {
 } from 'modules/ucfunnelAnalyticsAdapter.js';
 
 import { expect } from 'chai';
+import { labeled, onGlobal, withRule } from '../../helpers/tdlReads.js';
 
 const events = require('src/events');
 const constants = require('src/constants.js');
@@ -482,6 +483,35 @@ describe('ucfunnel Prebid AnalyticsAdapter Testing', function () {
       });
 
       expect(ucfunnelAnalyticsAdapter.getAnalyticsOptions().sampled).to.equal(false);
+    });
+  });
+
+  describe('highest bids under the TDL rule', function () {
+    const plain = { adId: 'plain', auctionId: 'tdl-auction' };
+    const closed = labeled({ adId: 'closed', auctionId: 'tdl-auction' });
+    let sandbox;
+
+    beforeEach(function () {
+      sandbox = sinon.createSandbox();
+      onGlobal(sandbox, 'getHighestCpmBids', () => [plain, closed]);
+      sandbox.stub(ucfunnelAnalyticsAdapter, 'sendEventMessage');
+      sandbox.stub(ucfunnelAnalyticsAdapter, 'createBidMessage').returns({});
+    });
+
+    afterEach(function () {
+      sandbox.restore();
+    });
+
+    it('leaves out a bid that names terms the adapter has not agreed', function () {
+      withRule(sandbox, []);
+      ucfunnelAnalyticsAdapter.handleAuctionEnd({ auctionId: 'tdl-auction' });
+      expect(ucfunnelAnalyticsAdapter.createBidMessage.firstCall.args[1]).to.deep.equal([plain]);
+    });
+
+    it('keeps that bid for an adapter paired for its terms', function () {
+      withRule(sandbox, ['analytics:ucfunnelAnalytics']);
+      ucfunnelAnalyticsAdapter.handleAuctionEnd({ auctionId: 'tdl-auction' });
+      expect(ucfunnelAnalyticsAdapter.createBidMessage.firstCall.args[1]).to.deep.equal([plain, closed]);
     });
   });
 });

@@ -21,6 +21,7 @@ import {
   DEFAULT_LOGGING_PERCENT,
   mnetGlobals,
 } from '../../../libraries/medianetUtils/constants.js';
+import { labeled, onGlobal, withRule } from '../../helpers/tdlReads.js';
 
 const {
   AUCTION_INIT,
@@ -653,6 +654,39 @@ describe('Media.net Analytics Adapter', function () {
     afterEach(function () {
       sandbox.restore();
       medianetAnalytics.disableAnalytics();
+    });
+
+    describe('user IDs under the TDL rule', function () {
+      beforeEach(function () {
+        onGlobal(sandbox, 'getUserIds', () => ({
+          plainId: 'plain',
+          closedId: labeled({ id: 'closed' }),
+        }));
+      });
+
+      it('leaves out a user ID that names terms the adapter has not agreed', function (done) {
+        withRule(sandbox, []);
+        performNoBidAuction();
+        clock.tick(2000);
+
+        waitForPromiseResolve(Promise.resolve()).then(() => {
+          const logs = medianetAnalytics.getlogsQueue().map((log) => getQueryData(log, true));
+          expect(logs[0].uid_mod_avb).to.equal(JSON.stringify(['plainId']));
+          done();
+        }).catch(done);
+      });
+
+      it('keeps that user ID for an adapter paired for its terms', function (done) {
+        withRule(sandbox, ['analytics:medianetAnalytics']);
+        performNoBidAuction();
+        clock.tick(2000);
+
+        waitForPromiseResolve(Promise.resolve()).then(() => {
+          const logs = medianetAnalytics.getlogsQueue().map((log) => getQueryData(log, true));
+          expect(logs[0].uid_mod_avb).to.equal(JSON.stringify(['closedId', 'plainId']));
+          done();
+        }).catch(done);
+      });
     });
 
     it('can handle multi bid module', function (done) {

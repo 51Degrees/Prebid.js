@@ -28,6 +28,7 @@ import {
   uspDataHandler,
   gdprDataHandler,
 } from "../../../src/consentHandler.js";
+import { labeled, onGlobal, withRule } from "../../helpers/tdlReads.js";
 
 let getConfigStub;
 let userIdConfigForTest;
@@ -339,6 +340,42 @@ describe("IntentIQ tests all", function () {
     expect(payloadDecoded.pos).to.equal(777);
 
     pbjs.adUnits = prevAdUnits;
+  });
+
+  describe("ad unit position under the TDL rule", function () {
+    let sandbox;
+
+    beforeEach(function () {
+      sandbox = sinon.createSandbox();
+      onGlobal(sandbox, "adUnits", [
+        labeled({ code: "myVideoAdUnit", mediaTypes: { video: { pos: 777 } } })
+      ]);
+    });
+
+    afterEach(function () {
+      sandbox.restore();
+    });
+
+    const sentPayload = () => {
+      enableAnalyticWithSpecialOptions({ manualWinReportEnabled: false });
+      events.emit(EVENTS.BID_WON, {
+        ...getWonRequest(),
+        adUnitCode: "myVideoAdUnit",
+        mediaType: "video"
+      });
+      const payloadEncoded = new URL(server.requests[0].url).searchParams.get("payload");
+      return JSON.parse(atob(JSON.parse(payloadEncoded)[0]));
+    };
+
+    it("leaves out an ad unit that names terms the adapter has not agreed", function () {
+      withRule(sandbox, []);
+      expect(sentPayload()).to.not.have.property("pos");
+    });
+
+    it("keeps that ad unit for an adapter paired for its terms", function () {
+      withRule(sandbox, ["analytics:iiqAnalytics"]);
+      expect(sentPayload().pos).to.equal(777);
+    });
   });
 
   it("should get pos from reportExternalWin when present", function () {

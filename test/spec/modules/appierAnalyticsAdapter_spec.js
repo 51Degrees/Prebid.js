@@ -3,6 +3,7 @@ import {
   ANALYTICS_VERSION, BIDDER_STATUS
 } from 'modules/appierAnalyticsAdapter.js';
 import { expect } from 'chai';
+import { labeled, onGlobal, withRule } from '../../helpers/tdlReads.js';
 const events = require('src/events');
 const constants = require('src/constants.js');
 
@@ -700,6 +701,35 @@ describe('Appier Prebid AnalyticsAdapter Testing', function () {
 
       expect(appierAnalyticsAdapter.getAnalyticsOptions().sampled).to.equal(false);
       expect(appierAnalyticsAdapter.getAnalyticsOptions().adSampled).to.equal(true);
+    });
+  });
+
+  describe('highest bids under the TDL rule', function () {
+    const plain = { adId: 'plain', auctionId: 'tdl-auction' };
+    const closed = labeled({ adId: 'closed', auctionId: 'tdl-auction' });
+    let sandbox;
+
+    beforeEach(function () {
+      sandbox = sinon.createSandbox();
+      onGlobal(sandbox, 'getHighestCpmBids', () => [plain, closed]);
+      sandbox.stub(appierAnalyticsAdapter, 'sendEventMessage');
+      sandbox.stub(appierAnalyticsAdapter, 'createBidMessage').returns({});
+    });
+
+    afterEach(function () {
+      sandbox.restore();
+    });
+
+    it('leaves out a bid that names terms the adapter has not agreed', function () {
+      withRule(sandbox, []);
+      appierAnalyticsAdapter.handleAuctionEnd({ auctionId: 'tdl-auction', bidsReceived: [] });
+      expect(appierAnalyticsAdapter.createBidMessage.firstCall.args[1]).to.deep.equal([plain]);
+    });
+
+    it('keeps that bid for an adapter paired for its terms', function () {
+      withRule(sandbox, ['analytics:appierAnalytics']);
+      appierAnalyticsAdapter.handleAuctionEnd({ auctionId: 'tdl-auction', bidsReceived: [] });
+      expect(appierAnalyticsAdapter.createBidMessage.firstCall.args[1]).to.deep.equal([plain, closed]);
     });
   });
 });

@@ -8,6 +8,7 @@ import { server } from '../../mocks/xhr.js';
 import { getGlobal } from '../../../src/prebidGlobal.js';
 import { enrichEidsRule } from "../../../modules/tcfControl.ts";
 import * as utils from '../../../src/utils.js';
+import { labeled, withRule } from '../../helpers/tdlReads.js';
 
 const CONFIG_URL = 'https://api.id5-sync.com/analytics/12349/pbjs';
 const INGEST_URL = 'https://test.me/ingest';
@@ -99,6 +100,38 @@ describe('ID5 analytics adapter', () => {
 
     afterEach(() => {
       id5AnalyticsAdapter.disableAnalytics();
+    });
+
+    describe('events under the TDL rule', () => {
+      let sandbox;
+
+      beforeEach(() => {
+        sandbox = sinon.createSandbox();
+        auction.adUnits[0] = labeled(auction.adUnits[0]);
+      });
+
+      afterEach(() => {
+        sandbox.restore();
+      });
+
+      const sentAuction = () => {
+        id5AnalyticsAdapter.enableAnalytics(config);
+        server.respond();
+        events.emit(EVENTS.AUCTION_END, auction);
+        server.respond();
+        const request = server.requests.find((req) => req.requestBody && JSON.parse(req.requestBody).event === 'auctionEnd');
+        return JSON.parse(request.requestBody).payload;
+      };
+
+      it('leaves out an ad unit that names terms the adapter has not agreed', () => {
+        withRule(sandbox, []);
+        expect(sentAuction().adUnits).to.eql([]);
+      });
+
+      it('keeps that ad unit for an adapter paired for its terms', () => {
+        withRule(sandbox, ['analytics:id5Analytics']);
+        expect(sentAuction().adUnits[0].code).to.equal('user-728');
+      });
     });
 
     it('sends auction end events to the backend', () => {

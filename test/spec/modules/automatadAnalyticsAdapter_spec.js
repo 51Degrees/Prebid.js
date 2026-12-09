@@ -5,6 +5,7 @@ import spec, { self as exports } from 'modules/automatadAnalyticsAdapter.js';
 
 import { EVENTS } from 'src/constants.js';
 import { expect } from 'chai';
+import { labeled, withRule } from '../../helpers/tdlReads.js';
 
 const obj = {
   auctionInitHandler: (args) => {},
@@ -839,6 +840,28 @@ describe('Automatad Analytics Adapter', () => {
       spec.disableAnalytics();
       sandbox.restore();
       exports.qBeingUsed = false;
+    });
+
+    describe('video events under the TDL rule', () => {
+      // One past event replayed from the history and one emitted live, both
+      // naming terms only a paired adapter may have.
+      const handled = (receivers) => {
+        withRule(sandbox, receivers);
+        sandbox.stub(events, 'getEvents').returns([
+          { eventType: 'videoAdStarted', args: labeled({ type: 'videoAdStarted' }), sequence: 0 }
+        ]);
+        spec.enableAnalytics(CONFIG_WITH_VIDEO);
+        events.emit('videoAdStarted', labeled({ type: 'videoAdStarted' }));
+        return global.window.atmtdAnalytics.videoAdStartedHandler.callCount;
+      };
+
+      it('does not see video events that name terms the adapter has not agreed', () => {
+        expect(handled([])).to.equal(0);
+      });
+
+      it('sees them when the adapter is paired for their terms', () => {
+        expect(handled(['analytics:automatadAnalytics'])).to.equal(2);
+      });
     });
 
     it('Should replay matching video event history when adding video handlers', () => {

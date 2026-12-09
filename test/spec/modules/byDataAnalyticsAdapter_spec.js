@@ -1,6 +1,8 @@
 import ascAdapter from 'modules/byDataAnalyticsAdapter';
 import { expect } from 'chai';
 import { EVENTS } from 'src/constants.js';
+import { auctionManager } from 'src/auctionManager.js';
+import { labeled, withRule } from '../../helpers/tdlReads.js';
 
 const adapterManager = require('src/adapterManager').default;
 const events = require('src/events');
@@ -187,6 +189,37 @@ describe('byData Analytics Adapter ', () => {
       newBwData['visitor_data'] = userToken;
       expect(newAuData).to.deep.equal(expectedDataArgs);
       expect(newBwData).to.deep.equal(expectedBidWonArgs);
+    });
+  });
+
+  describe('winning bids under the TDL rule', function () {
+    let sandbox;
+
+    beforeEach(function () {
+      sandbox = sinon.createSandbox();
+      sandbox.stub(auctionManager, 'getBidsReceived').returns([]);
+      sandbox.stub(auctionManager, 'getAllWinningBids').returns([
+        labeled({ requestId: '14480e9832f2d2b', size: '300x250' })
+      ]);
+    });
+
+    afterEach(function () {
+      sandbox.restore();
+    });
+
+    // The bid is received as well as won, so the row carries its size.
+    const received = { requestId: '14480e9832f2d2b', bidder: 'appnexus', width: 300, height: 250, cpm: 1, currency: 'USD' };
+    const wonFlag = () => ascAdapter.dataProcess({ ...auctionEndArgs, bidsReceived: [received] }).auctionData
+      .find((row) => row.bid === '14480e9832f2d2b' && row.aus === '300x250').iwb;
+
+    it('does not mark a bid won from a winning bid that names terms the adapter has not agreed', function () {
+      withRule(sandbox, []);
+      expect(wonFlag()).to.equal(0);
+    });
+
+    it('marks it for an adapter paired for its terms', function () {
+      withRule(sandbox, ['analytics:bydata']);
+      expect(wonFlag()).to.equal(1);
     });
   });
 });
