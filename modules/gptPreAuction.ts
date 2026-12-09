@@ -33,6 +33,7 @@ export function getSignals(fpd) {
 
 export function getSignalsArrayByAuctionsIds(auctionIds, index = reads.auctionManager.index) {
   const signals = auctionIds
+    // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
     .map(auctionId => index.getAuction({ auctionId })?.getFPD()?.global)
     .map(getSignals)
     .filter(fpd => fpd);
@@ -203,7 +204,9 @@ const handleSetGptConfig = moduleConfig => {
 
   if (_currentConfig.enabled) {
     if (!hooksAdded) {
+      // eslint-disable-next-line prebid/no-unscoped-reads -- core hook, NOT DONE until a hook-level change
       getHook('makeBidRequests').before(makeBidRequestsHook);
+      // eslint-disable-next-line prebid/no-unscoped-reads -- core hook, NOT DONE until a hook-level change
       getHook('targetingDone').after(setPpsConfigFromTargetingSet);
       hooksAdded = true;
     }

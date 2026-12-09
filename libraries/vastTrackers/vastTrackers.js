@@ -28,6 +28,7 @@ export function reset() {
 
 export function enable() {
   if (!enabled) {
+    // eslint-disable-next-line prebid/no-unscoped-reads -- core hook, NOT DONE until a hook-level change
     updateVast.before(addTrackersToResponse);
     enabled = true;
   }

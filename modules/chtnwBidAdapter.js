@@ -33,6 +33,7 @@ export const spec = {
     if (storage.cookiesAreEnabled()) {
       storage.setCookie(COOKIE_NAME, chtnwId);
     }
+    // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
     const device = getConfig('device') || {};
     const { innerWidth, innerHeight } = getWinDimensions();
     device.w = device.w || innerWidth;

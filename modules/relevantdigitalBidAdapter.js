@@ -37,6 +37,7 @@ const getBidderConfig = (bids) => {
     return cfg; // Most common case, we already have the settings we need (and we won't re-read them)
   }
   configByBidder[bidder] = cfg;
+  // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
   const bidderConfiguration = config.getConfig(bidder) || {};
 
   // Read settings set by setConfig({ [bidder]: { ... }}) and if not available - from bid params

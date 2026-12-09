@@ -62,7 +62,7 @@ export function buildVideoUrl(options, callback) {
     // The Adloox analytics adapter checks the flag on the bid core holds, so
     // the flag is set there as well as on this module's version. Only the flag
     // is written, and nothing read from core's bid is sent.
-    // eslint-disable-next-line prebid/no-unscoped-reads
+    // eslint-disable-next-line prebid/no-unscoped-reads -- exception, writes only the flag back to core's bid
     const heldBid = targeting.getWinningBids(options.adUnit.code)[0];
     // same logic used in modules/gamAdServerVideo.js
     options.bid = reads.targeting.getWinningBids(options.adUnit.code)[0];

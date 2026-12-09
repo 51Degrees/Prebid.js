@@ -143,6 +143,7 @@ export function makeDevTools(deps: DevToolsDeps): DevToolsHandlers {
   } = deps;
 
   function getAuctions() {
+    // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
     return auctionManager.getAuctions().map(auction => auction.getProperties());
   }
 

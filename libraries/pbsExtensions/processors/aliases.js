@@ -4,6 +4,7 @@ import { deepSetValue } from '../../../src/utils.js';
 
 export function setRequestExtPrebidAliases(ortbRequest, bidderRequest, context, { am = adapterManager } = {}) {
   if (am.aliasRegistry[bidderRequest.bidderCode]) {
+    // eslint-disable-next-line prebid/no-unscoped-reads -- reaches adapters, not request data, NOT DONE
     const bidder = am.bidderRegistry[bidderRequest.bidderCode];
     // adding alias only if alias source bidder exists and alias isn't configured to be standalone
     // pbs adapter

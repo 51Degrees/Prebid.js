@@ -314,6 +314,7 @@ export function withFailover(ajax, bidderRequest) {
 
 function enableFailover(bidderCodes) {
   bidderCodes.forEach(code => {
+    // eslint-disable-next-line prebid/no-unscoped-reads -- reaches adapters, not request data, NOT DONE
     const bidder = adapterManager.getBidAdapter(code);
     if (!bidder || typeof bidder.callBids !== 'function') {
       utils.logWarn(`${BIDDER_CODE}: unable to enable failover for ${code}`);

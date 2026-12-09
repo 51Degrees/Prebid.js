@@ -28,9 +28,11 @@ let mgniConf = {};
 // For transition period we need to listen to both rubicon and magnite configs
 ['magnite', 'rubicon'].forEach(confName => {
   // get anything set as of now
+  // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
   mergeDeep(mgniConf, config.getConfig(confName) || {});
 
   // listen for future things
+  // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
   config.getConfig(confName, config => {
     mergeDeep(mgniConf, config[confName]);
   });

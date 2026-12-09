@@ -682,6 +682,7 @@ function enableMgniAnalytics(config = {}) {
   }
 
   // Edge case handler for client side video caching
+  // eslint-disable-next-line prebid/no-unscoped-reads -- core hook, NOT DONE until a hook-level change
   getHook('callPrebidCache').before(callPrebidCacheHook);
 };
 

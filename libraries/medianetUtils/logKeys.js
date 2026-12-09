@@ -131,6 +131,7 @@ export const KeysMap = {
       'latestTargetedAuctionId as lacid',
       'utime',
       'metrics as ltime', (metrics, logObj) => logObj.rests || calculateRoundTripTime(metrics),
+      // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
       'bidder as issec', (bidder) => config.getConfig(AUCTION_OPTIONS)?.secondaryBidders?.includes?.(bidder) ? 1 : 0,
       'sizes as szs', (sizes) => sizes.join('|'),
       'size', (size, _, bidObj) => (bidObj.res_sizes || [size]).join('|'),

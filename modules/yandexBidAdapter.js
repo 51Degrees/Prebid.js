@@ -621,6 +621,7 @@ function addRTT(url, rtt) {
 }
 
 function eventLog(name, resp) {
+  // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
   const bidderConfig = pbjsConfig.getConfig();
 
   const samplingRate = bidderConfig?.yandex?.sampling ?? DEFAULT_SAMPLING_RATE;
@@ -642,6 +643,7 @@ function eventLog(name, resp) {
 }
 
 function getBidderDomain() {
+  // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
   const bidderConfig = pbjsConfig.getConfig();
   return bidderConfig?.yandex?.domain ?? BIDDER_DOMAIN;
 }

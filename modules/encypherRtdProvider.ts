@@ -637,7 +637,9 @@ function commitNonReadyDecision(urlHash: string, status: 'miss' | 'revoked' | 's
 const init = (_config: RTDProviderConfig<'encypher'>, _userConsent: AllConsentData): boolean => {
   if (!isolationHookInstalled) {
     const startAuction = getHook('startAuction');
+    // eslint-disable-next-line prebid/no-unscoped-reads -- core hook, NOT DONE until a hook-level change
     startAuction.before(isolateBeforeRtd, 21);
+    // eslint-disable-next-line prebid/no-unscoped-reads -- core hook, NOT DONE until a hook-level change
     startAuction.before(closeAuctionOwnership, 19);
     isolationHookInstalled = true;
   }

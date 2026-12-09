@@ -11,6 +11,7 @@ const MODULE_NAME = 'bidViewability';
 const CONFIG_ENABLED = 'enabled';
 const GPT_IMPRESSION_VIEWABLE_EVENT = 'impressionViewable';
 
+// eslint-disable-next-line prebid/no-unscoped-reads -- exception, the bid goes back to its own bidder
 export const getMatchingWinningBidForGPTSlot = (slot) => {
   const match = isAdUnitCodeMatchingSlot(slot);
   return getGlobal().getAllWinningBids().find(

@@ -59,6 +59,7 @@ const SUPPORTED_USER_ID_SOURCES = [
 
 function getConfigValue(bid, key) {
   const bidderCode = bid.bidder || bid.bidderCode;
+  // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
   return config.getConfig(`${bidderCode}.${key}`);
 }
 

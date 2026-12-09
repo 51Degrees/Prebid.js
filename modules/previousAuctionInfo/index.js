@@ -40,6 +40,7 @@ export const initHandlers = () => {
   if (!handlersAttached) {
     reads.events.on(EVENTS.AUCTION_END, onAuctionEndHandler);
     reads.events.on(EVENTS.BID_WON, onBidWonHandler);
+    // eslint-disable-next-line prebid/no-unscoped-reads -- core hook, NOT DONE until a hook-level change
     startAuction.before(startAuctionHook);
     handlersAttached = true;
   }

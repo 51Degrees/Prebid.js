@@ -78,6 +78,7 @@ function isBidRequestValid(bid) {
 }
 
 function buildRequests(validBidRequests, bidderRequest) {
+  // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
   const currencyObj = config.getConfig(CURRENCY.KEY);
   const currency = (currencyObj && currencyObj.adServerCurrency) ? currencyObj.adServerCurrency : null;
   const impressions = [];

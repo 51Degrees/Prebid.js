@@ -1106,6 +1106,7 @@ to it without adding duplicate query parameters. Returns original referer URL if
 function getIxFirstPartyDataPageUrl (bidderRequest) {
   // Parse additional runtime configs.
   const bidderCode = (bidderRequest && bidderRequest.bidderCode) || 'ix';
+  // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
   const otherIxConfig = config.getConfig(bidderCode);
 
   let pageUrl;

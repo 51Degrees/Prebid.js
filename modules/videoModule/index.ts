@@ -360,9 +360,11 @@ export function pbVideoFactory() {
   const videoCore = videoCoreFactory();
   const adQueueCoordinator = AdQueueCoordinator(videoCore, events);
   const pbGlobal = getGlobal();
+  // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
   const pbVideo = PbVideo(videoCore, config.getConfig, reads.pbjs, getHook('requestBids'), events, allVideoEvents, gamSubmoduleFactory, videoImpressionVerifierFactory, adQueueCoordinator, reads.events);
   pbVideo.init();
   pbGlobal.videoModule = pbVideo;
+  // eslint-disable-next-line prebid/no-unscoped-reads -- core hook, NOT DONE until a hook-level change
   doRender.before(videoRenderHook);
   return pbVideo;
 }

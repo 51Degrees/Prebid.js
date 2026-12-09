@@ -90,6 +90,7 @@ const buildRequests = (validBidRequests = [], bidderRequest = {}) => {
     bidRequest.bidFloor = _getRequestBidFloor(mediaTypes, params.bidfloor, bidRequest);
     bidRequests.push(bidRequest);
   });
+  // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
   const config = pbjsConfig.getConfig();
   config.pbjsVersion = PREBID_VERSION;
   const { version, customer } = extractParameters(config);
@@ -212,6 +213,7 @@ const safeStringify = (data, keysToExclude = []) => {
 const logEvent = (eventType, data) => {
   try {
     // Get Config
+    // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
     const bidderConfig = pbjsConfig.getConfig();
     const { version, customer } = extractParameters(bidderConfig);
 

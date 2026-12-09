@@ -157,12 +157,15 @@ function getORTBCommon (bidderRequest) {
   let app, site;
   const commonFpd = bidderRequest.ortb2 || {};
   const { user } = commonFpd;
+  // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
   if (typeof getConfig('app') === 'object') {
+    // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
     app = getConfig('app') || {};
     if (commonFpd.app) {
       mergeDeep(app, commonFpd.app);
     }
   } else {
+    // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
     site = getConfig('site') || {};
     if (commonFpd.site) {
       mergeDeep(site, commonFpd.site);
@@ -171,6 +174,7 @@ function getORTBCommon (bidderRequest) {
       site.page = bidderRequest.refererInfo.page;
     }
   }
+  // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
   const device = getConfig('device') || {};
   const { innerWidth, innerHeight } = getWinDimensions();
 

@@ -406,6 +406,7 @@ function doBidderSync(type, url, bidder, done, timeout) {
  */
 function doClientSideSyncs(bidders, gdprConsent, uspConsent, gppConsent) {
   bidders.forEach(bidder => {
+    // eslint-disable-next-line prebid/no-unscoped-reads -- reaches adapters, not request data, NOT DONE
     const clientAdapter = adapterManager.getBidAdapter(bidder);
     if (clientAdapter && clientAdapter.registerSyncs) {
       config.runWithBidder(

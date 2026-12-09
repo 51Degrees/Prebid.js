@@ -601,6 +601,7 @@ function idSystemInitializer({ mkDelay = delay } = {}) {
       if (auctionDelay > 0) {
         startCallbacks.resolve();
       } else {
+        // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
         events.on(EVENTS.AUCTION_END, function auctionEndHandler() {
           events.off(EVENTS.AUCTION_END, auctionEndHandler);
           mkDelay(syncDelay).then(startCallbacks.resolve);
@@ -712,6 +713,7 @@ export function adUnitEidsHook(next, auction) {
   // they are not subject to the same activity checks (since they are not intended for bid adapters)
 
   const eidsByBidder = {};
+  // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
   const globalEids = auction.getFPD()?.global?.user?.ext?.eids ?? [];
   function getEids(bidderCode) {
     if (bidderCode == null) return globalEids;
@@ -719,11 +721,13 @@ export function adUnitEidsHook(next, auction) {
       eidsByBidder[bidderCode] = mergeDeep(
         { eids: [] },
         { eids: globalEids },
+        // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
         { eids: auction.getFPD()?.bidder?.[bidderCode]?.user?.ext?.eids ?? [] }
       ).eids;
     }
     return eidsByBidder[bidderCode];
   }
+  // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
   auction.getAdUnits()
     .flatMap(au => au.bids)
     .forEach(bid => {
@@ -1222,8 +1226,11 @@ function updateSubmodules(options = {}) {
 
   if (submodules.length) {
     if (!addedStartAuctionHook()) {
+      // eslint-disable-next-line prebid/no-unscoped-reads -- core hook, NOT DONE until a hook-level change
       startAuction.before(startAuctionHook, 100); // use higher priority than dataController / rtd
+      // eslint-disable-next-line prebid/no-unscoped-reads -- core hook, NOT DONE until a hook-level change
       adapterManager.callDataDeletionRequest.before(requestDataDeletion);
+      // eslint-disable-next-line prebid/no-unscoped-reads -- core hook, NOT DONE until a hook-level change
       coreGetPPID.after((next) => next(getPPID()));
     }
     logInfo(`${MODULE_NAME} - usersync config updated for ${submodules.length} submodules: `, submodules.map(a => a.submodule.name));
@@ -1362,7 +1369,9 @@ export function init(config, { mkDelay = delay } = {}) {
       }
     }
   });
+  // eslint-disable-next-line prebid/no-unscoped-reads -- core hook, NOT DONE until a hook-level change
   adapterManager.makeBidRequests.after(aliasEidsHook);
+  // eslint-disable-next-line prebid/no-unscoped-reads -- core hook, NOT DONE until a hook-level change
   beforeInitAuction.before(adUnitEidsHook);
 
   // exposing getUserIds function in global-name-space so that userIds stored in Prebid can be used by external codes.

@@ -44,6 +44,7 @@ export const startAuctionHook = timedAuctionHook('fpd', function startAuctionHoo
 });
 
 function setupHook() {
+  // eslint-disable-next-line prebid/no-unscoped-reads -- core hook, NOT DONE until a hook-level change
   getHook('startAuction').before(startAuctionHook, 10);
 }
 

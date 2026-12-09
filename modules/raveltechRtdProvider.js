@@ -117,6 +117,7 @@ const init = (config, _userConsent) => {
   const allowedBidders = config.params.bidders || [];
   const preserveOriginalBid = config.params.preserveOriginalBid ?? false;
 
+  // eslint-disable-next-line prebid/no-unscoped-reads -- core hook, NOT DONE until a hook-level change
   getHook('processBidderRequests').before(getBidderRequestsHook(config));
   logInfo(`Raveltech RTD ready - ${preserveOriginalBid ? 'will' : `won't`} duplicate bid requests - Allowed bidders : `, allowedBidders);
   return true;

@@ -27,6 +27,8 @@ function getRendererSourceHook(next, bidResponse) {
 }
 
 if (FEATURES.NATIVE) {
+  // eslint-disable-next-line prebid/no-unscoped-reads -- core hook, NOT DONE until a hook-level change
   getRenderingData.before(getRenderingDataHook);
+  // eslint-disable-next-line prebid/no-unscoped-reads -- core hook, NOT DONE until a hook-level change
   getCreativeDefaultRendererSource.before(getRendererSourceHook);
 }
