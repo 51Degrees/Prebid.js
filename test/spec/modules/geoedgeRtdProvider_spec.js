@@ -144,7 +144,11 @@ describe('Geoedge RTD module', function () {
       it('should hand the frame a reference to this prebid instance when outstream is on', function () {
         loadClientInIframe(key, undefined, true);
         const grumi = document.querySelector('#grumiFrame').contentWindow.grumi;
-        expect(grumi.pbjs).to.equal(getGlobal());
+        // the submodule's scoped view of this prebid instance, with no way
+        // to the global itself
+        expect(grumi.pbjs).to.not.equal(getGlobal());
+        expect(Object.getPrototypeOf(grumi.pbjs)).to.equal(null);
+        expect(grumi.pbjs.getConfig).to.be.a('function');
       });
       it('should not put the prebid instance in the frame without the outstream opt-in', function () {
         loadClientInIframe(key);

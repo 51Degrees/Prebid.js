@@ -5,7 +5,6 @@
  * @module modules/permutiveRtdProvider
  * @requires module:modules/realTimeData
  */
-import { getGlobal } from '../src/prebidGlobal.js';
 import { submodule } from '../src/hook.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { deepAccess, deepSetValue, isFn, logError, mergeDeep, isPlainObject, safeJSONParse, prefixLog } from '../src/utils.js';
@@ -13,6 +12,7 @@ import { VENDORLESS_GVLID } from '../src/consentHandler.js';
 import { hasPurposeConsent } from '../libraries/permutiveUtils/index.js';
 
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
+import { tdlScope } from '../src/tdlScope.js';
 
 /**
  * @typedef {import('../modules/rtdModule/index.js').RtdSubmodule} RtdSubmodule
@@ -23,6 +23,8 @@ import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
  */
 
 const MODULE_NAME = 'permutive';
+// Reads of the shared request data, in this submodule's own version.
+const reads = tdlScope(MODULE_TYPE_RTD, MODULE_NAME);
 
 const logger = prefixLog('[PermutiveRTD]');
 
@@ -266,7 +268,7 @@ function updateOrtbConfig(bidder, currConfig, segmentIDs, sspSegmentIDs, topics,
  * @param {Object} segmentData - Segment object
  */
 function setSegments (reqBidsConfigObj, moduleConfig, segmentData) {
-  const adUnits = (reqBidsConfigObj && reqBidsConfigObj.adUnits) || getGlobal().adUnits;
+  const adUnits = (reqBidsConfigObj && reqBidsConfigObj.adUnits) || reads.pbjs.adUnits;
   const utils = { deepSetValue, deepAccess, isFn, mergeDeep };
   const aliasMap = {
     appnexusAst: 'appnexus'

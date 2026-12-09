@@ -13,7 +13,8 @@ import { submodule } from '../src/hook.js';
 import { config } from '../src/config.js';
 import { ajaxBuilder } from '../src/ajax.js';
 import { deepAccess, logError, logWarn } from '../src/utils.js';
-import { getGlobal } from '../src/prebidGlobal.js';
+import { tdlScope } from '../src/tdlScope.js';
+import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('../modules/rtdModule/index.js').RtdSubmodule} RtdSubmodule
@@ -21,6 +22,8 @@ import { getGlobal } from '../src/prebidGlobal.js';
  */
 
 const SUBMODULE_NAME = 'jwplayer';
+// Reads of the shared request data, in this submodule's own version.
+const reads = tdlScope(MODULE_TYPE_RTD, SUBMODULE_NAME);
 const JWPLAYER_DOMAIN = SUBMODULE_NAME + '.com';
 const ENRICH_ALWAYS = 'always';
 const ENRICH_WHEN_EMPTY = 'whenEmpty';
@@ -161,7 +164,7 @@ function onRequestCompleted(mediaID, success) {
 
 function enrichBidRequest(bidReqConfig, onDone) {
   activeRequestCount = 0;
-  const adUnits = bidReqConfig.adUnits || getGlobal().adUnits;
+  const adUnits = bidReqConfig.adUnits || reads.pbjs.adUnits;
   enrichAdUnits(adUnits, bidReqConfig.ortb2Fragments);
   if (activeRequestCount <= 0) {
     onDone();

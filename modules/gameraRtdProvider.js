@@ -1,13 +1,16 @@
 import { submodule } from '../src/hook.js';
-import { getGlobal } from '../src/prebidGlobal.js';
 import {
   isPlainObject,
   logError,
   mergeDeep,
   deepClone,
 } from '../src/utils.js';
+import { tdlScope } from '../src/tdlScope.js';
+import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
 
 const MODULE_NAME = 'gamera';
+// Reads of the shared request data, in this submodule's own version.
+const reads = tdlScope(MODULE_TYPE_RTD, MODULE_NAME);
 const MODULE = `${MODULE_NAME}RtdProvider`;
 
 /**
@@ -81,7 +84,7 @@ function enrichAuction(reqBidsConfigObj, callback, config, userConsent) {
     }
 
     // Add adUnit-level data
-    const adUnits = reqBidsConfigObj.adUnits || getGlobal().adUnits || [];
+    const adUnits = reqBidsConfigObj.adUnits || reads.pbjs.adUnits || [];
     adUnits.forEach(adUnit => {
       const gameraData = segments.adUnits && segments.adUnits[adUnit.code];
       if (!gameraData || !isPlainObject(gameraData)) {

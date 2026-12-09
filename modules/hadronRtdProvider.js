@@ -6,12 +6,12 @@
  * @requires module:modules/realTimeData
  */
 import { config } from '../src/config.js';
-import { getGlobal } from '../src/prebidGlobal.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { submodule } from '../src/hook.js';
 import { isFn, isStr, isArray, deepEqual, isPlainObject, logInfo } from '../src/utils.js';
 import { loadExternalScript } from '../src/adloader.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
+import { tdlScope } from '../src/tdlScope.js';
 
 /**
  * @typedef {import('../modules/rtdModule/index.js').RtdSubmodule} RtdSubmodule
@@ -20,6 +20,8 @@ import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
 const LOG_PREFIX = '[HadronRtdProvider] ';
 const MODULE_NAME = 'realTimeData';
 const SUBMODULE_NAME = 'hadron';
+// Reads of the shared request data, in this submodule's own version.
+const reads = tdlScope(MODULE_TYPE_RTD, SUBMODULE_NAME);
 const AU_GVLID = 561;
 const HADRON_JS_URL = 'https://cdn.hadronid.net/hadron.js';
 const LS_TAM_KEY = 'auHadronId';
@@ -162,7 +164,7 @@ export function getRealTimeData(bidConfig, onDone, rtdConfig, userConsent) {
 
   const userIds = {};
 
-  const allUserIds = getGlobal().getUserIds();
+  const allUserIds = reads.pbjs.getUserIds();
   if (allUserIds.hasOwnProperty('hadronId')) {
     userIds['hadronId'] = allUserIds.hadronId;
     logInfo(LOG_PREFIX, 'hadronId user module found', allUserIds.hadronId);

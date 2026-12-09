@@ -16,9 +16,9 @@ import {
   getWindowSelf,
 } from '../src/utils.js';
 import { getRefererInfo } from '../src/refererDetection.js';
-import { getGlobal } from '../src/prebidGlobal.js';
 import { loadExternalScript } from '../src/adloader.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
+import { tdlScope } from '../src/tdlScope.js';
 
 /**
  * @typedef {import('../modules/rtdModule/index.js').RtdSubmodule} RtdSubmodule
@@ -27,6 +27,8 @@ import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
  */
 
 const SUBMODULE_NAME = 'panxo';
+// Reads of the shared request data, in this submodule's own version.
+const reads = tdlScope(MODULE_TYPE_RTD, SUBMODULE_NAME);
 const SCRIPT_URL = 'https://api.idsequoia.ai/rtd.js';
 
 const { logWarn, logError } = prefixLog(`[${SUBMODULE_NAME}]:`);
@@ -119,7 +121,7 @@ function onImplLoaded() {
 
   // Set up the bridge. The callback may be called multiple times as
   // more precise signal data becomes available.
-  impl.connect(getGlobal(), onImplMessage);
+  impl.connect(reads.pbjs, onImplMessage);
 }
 
 /**

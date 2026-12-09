@@ -8,7 +8,6 @@ import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
 import adapterManager from '../src/adapterManager.js';
 import { loadExternalScript } from '../src/adloader.js';
 import { submodule } from '../src/hook.js';
-import { getGlobal } from '../src/prebidGlobal.js';
 import { getStorageManager } from '../src/storageManager.js';
 import {
   canAccessWindowTop,
@@ -32,12 +31,15 @@ import { getGptSlotInfoForAdUnitCode } from '../libraries/gptUtils/gptUtils.js';
 import { getBoundingClientRect } from '../libraries/boundingClientRect/boundingClientRect.js';
 
 import { getGlobalVarName } from '../src/buildOptions.js';
+import { tdlScope } from '../src/tdlScope.js';
 
 /**
  * @typedef {import('../modules/rtdModule/index.js').RtdSubmodule} RtdSubmodule
  * @typedef {import('../modules/rtdModule/index.js').adUnit} adUnit
  */
 const SUBMODULE_NAME = 'adagio';
+// Reads of the shared request data, in this submodule's own version.
+const reads = tdlScope(MODULE_TYPE_RTD, SUBMODULE_NAME);
 const ADAGIO_BIDDER_CODE = 'adagio';
 const GVLID = 617;
 const SCRIPT_URL = 'https://script.4dex.io/a/latest/adagio.js';
@@ -349,7 +351,7 @@ function onGetBidRequestData(bidReqConfig, callback, config) {
 
   deepSetValue(ortb2Site, `ext.data.adg_rtd`, ext);
 
-  const adUnits = bidReqConfig.adUnits || getGlobal().adUnits || [];
+  const adUnits = bidReqConfig.adUnits || reads.pbjs.adUnits || [];
   adUnits.forEach(adUnit => {
     adUnit.ortb2Imp = adUnit.ortb2Imp || {};
     const ortb2Imp = deepAccess(adUnit, 'ortb2Imp');
@@ -455,7 +457,7 @@ function storeRequestInAdagioNS(bid, config) {
       ortb2: ortb2Data,
       ortb2Imp: ortb2ImpData,
       localPbjs: getGlobalVarName(),
-      localPbjsRef: getGlobal(),
+      localPbjsRef: reads.pbjs,
       organizationId,
       site
     };

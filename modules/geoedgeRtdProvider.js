@@ -20,18 +20,19 @@
  */
 
 import { submodule } from '../src/hook.js';
-import { getGlobal } from '../src/prebidGlobal.js';
 import { ajax } from '../src/ajax.js';
 import { generateUUID, createInvisibleIframe, insertElement, isEmpty, logError } from '../src/utils.js';
 import * as events from '../src/events.js';
 import { EVENTS } from '../src/constants.js';
 import { loadExternalScript } from '../src/adloader.js';
 import { isRendererRequired } from '../src/Renderer.js';
-import { auctionManager } from '../src/auctionManager.js';
 import { getRefererInfo } from '../src/refererDetection.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
+import { tdlScope } from '../src/tdlScope.js';
 
 const SUBMODULE_NAME = 'geoedge';
+// Reads of the shared request data, in this submodule's own version.
+const reads = tdlScope(MODULE_TYPE_RTD, SUBMODULE_NAME);
 /* eslint-disable no-template-curly-in-string */
 export const WRAPPER_URL = 'https://wrappers.geoedge.be/wrapper.html';
 export const HTML_PLACEHOLDER = '${creative}';
@@ -105,7 +106,7 @@ export function getInitialParams(key, display, outstream, bidders) {
   };
 
   if (outstream) {
-    params.pbjs = getGlobal();
+    params.pbjs = reads.pbjs;
     params.bidders = bidders;
   }
 
@@ -434,7 +435,7 @@ function fireBillableEventsForApplicableBids(params) {
     const data = message.data;
 
     if (isBillingMessage(data, params)) {
-      const winningBid = auctionManager.findBidByAdId(data.adId);
+      const winningBid = reads.auctionManager.findBidByAdId(data.adId);
 
       events.emit(EVENTS.BILLABLE_EVENT, {
         vendor: SUBMODULE_NAME,

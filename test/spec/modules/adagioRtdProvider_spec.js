@@ -721,7 +721,8 @@ describe('Adagio Rtd Provider', function () {
         organizationId: config.params.organizationId,
         site: config.params.site,
         localPbjs: getGlobalVarName(),
-        localPbjsRef: getGlobal()
+        // the submodule's scoped view of the global, which inherits from it
+        localPbjsRef: sinon.match((ref) => Object.getPrototypeOf(ref) === getGlobal(), 'scoped global')
       };
 
       expect(spy.withArgs({

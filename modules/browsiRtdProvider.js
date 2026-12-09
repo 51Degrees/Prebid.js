@@ -22,7 +22,6 @@ import { ajaxBuilder } from '../src/ajax.js';
 import { loadExternalScript } from '../src/adloader.js';
 import { getStorageManager } from '../src/storageManager.js';
 
-import { getGlobal } from '../src/prebidGlobal.js';
 import * as events from '../src/events.js';
 import { EVENTS } from '../src/constants.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
@@ -37,12 +36,15 @@ import {
   getMacroId,
   getSlotByCode
 } from '../libraries/browsiUtils/browsiUtils.js';
+import { tdlScope } from '../src/tdlScope.js';
 
 /**
  * @typedef {import('../modules/rtdModule/index.js').RtdSubmodule} RtdSubmodule
  */
 
 const MODULE_NAME = 'browsi';
+// Reads of the shared request data, in this submodule's own version.
+const reads = tdlScope(MODULE_TYPE_RTD, MODULE_NAME);
 
 const storage = getStorageManager({ moduleType: MODULE_TYPE_RTD, moduleName: MODULE_NAME });
 const RANDOM = Math.floor(Math.random() * 10) + 1;
@@ -304,7 +306,7 @@ function mergeAdUnitData(rtdData = {}, onPageData = {}) {
 
 function getAdUnitCodes(bidObj) {
   let adUnitCodes = bidObj.adUnitCodes;
-  let adUnits = bidObj.adUnits || getGlobal().adUnits || [];
+  let adUnits = bidObj.adUnits || reads.pbjs.adUnits || [];
   if (adUnitCodes) {
     adUnits = adUnits.filter(au => adUnitCodes.includes(au.code));
   } else {

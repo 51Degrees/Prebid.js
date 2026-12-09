@@ -1,12 +1,15 @@
 import { submodule } from '../src/hook.js';
 import { mergeDeep, logError, logMessage, deepSetValue, generateUUID } from '../src/utils.js';
-import { getGlobal } from '../src/prebidGlobal.js';
+import { tdlScope } from '../src/tdlScope.js';
+import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('../modules/rtdModule/index.js').RtdSubmodule} RtdSubmodule
  */
 
 const SUBMODULE_NAME = 'oneKey';
+// Reads of the shared request data, in this submodule's own version.
+const reads = tdlScope(MODULE_TYPE_RTD, SUBMODULE_NAME);
 const prefixLog = 'OneKey.RTD-module';
 
 // Pre-init OneKey if it has not load yet.
@@ -25,7 +28,7 @@ window.OneKey.queue = window.OneKey.queue || [];
  * @param {Object} rtdConfig
  */
 const getTransmissionInBidRequest = (reqBidsConfigObj, done, rtdConfig) => {
-  const adUnits = reqBidsConfigObj.adUnits || getGlobal().adUnits;
+  const adUnits = reqBidsConfigObj.adUnits || reads.pbjs.adUnits;
   const transactionIds = adUnits.map(() => generateUUID());
 
   logMessage(prefixLog, 'Queue seed generation.');

@@ -6,11 +6,11 @@
 import { submodule } from '../src/hook.js';
 import { loadExternalScript } from '../src/adloader.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
-import { auctionManager } from '../src/auctionManager.js';
 import { logError, logInfo } from '../src/utils.js';
 import type { Bid } from '../src/bidfactory.ts';
 import type { AllConsentData } from '../src/consentHandler.ts';
 import type { RTDProviderConfig, RtdProviderSpec } from './rtdModule/spec.ts';
+import { tdlScope } from '../src/tdlScope.js';
 
 type ModuleParams = {
   runtimeScriptUrl?: string;
@@ -86,6 +86,8 @@ type MileRtdProviderSpec = RtdProviderSpec<'mile'> & {
 
 const MODULE_NAME = 'realTimeData';
 const SUBMODULE_NAME = 'mile';
+// Reads of the shared request data, in this submodule's own version.
+const reads = tdlScope(MODULE_TYPE_RTD, SUBMODULE_NAME);
 const TARGETING_KEY = 'mile_rtd';
 const LOG_PREFIX = '[mileRtdProvider]';
 const DEFAULT_ENGINE_GLOBAL = 'mileRtdRuntime';
@@ -177,7 +179,9 @@ export function setAdUnitTargeting(
   return appliedTargeting;
 }
 
-function buildAuctionDetailsFromAuction(auction: AuctionLike | undefined): AuctionDetails {
+// The details of the auction the query finds, read in this submodule's version.
+function buildAuctionDetailsFromAuction(query: { auctionId?: string }): AuctionDetails {
+  const auction: AuctionLike | undefined = reads.auctionManager.index.getAuction(query);
   return {
     adUnitCodes: auction?.getAdUnitCodes?.() || [],
     adUnits: auction?.getAdUnits?.() || [],
@@ -209,9 +213,7 @@ function applyRuntimeTargeting(
 export function onAuctionInitEvent(auctionDetails: Partial<AuctionDetails> = {}): void {
   const snapshotDetails = auctionDetails.adUnitCodes?.length
     ? (auctionDetails as AuctionDetails)
-    : buildAuctionDetailsFromAuction(
-      auctionManager.index.getAuction({ auctionId: auctionManager.getLastAuctionId() }) as AuctionLike
-    );
+    : buildAuctionDetailsFromAuction({ auctionId: reads.auctionManager.getLastAuctionId() });
   if (!snapshotDetails.adUnitCodes?.length) return;
   const auctionSnapshot = extractAuctionSnapshot(snapshotDetails);
   applyRuntimeTargeting(auctionSnapshot, { mode: 'auctionInit' }, snapshotDetails.adUnits as AdUnitLike[]);
@@ -225,7 +227,7 @@ export function onBidResponseEvent(
 ): void {
   const adUnitCode = bidResponse?.adUnitCode;
   if (!adUnitCode) return;
-  const auctionDetails = auctionDetailsOverride || buildAuctionDetailsFromAuction(auctionManager.index.getAuction(bidResponse) as AuctionLike);
+  const auctionDetails = auctionDetailsOverride || buildAuctionDetailsFromAuction(bidResponse);
   const auctionSnapshot = extractAuctionSnapshot(auctionDetails as AuctionDetails);
   if (!auctionSnapshot.adUnitCodes?.includes(adUnitCode)) {
     auctionSnapshot.adUnitCodes = [...(auctionSnapshot.adUnitCodes || []), adUnitCode];

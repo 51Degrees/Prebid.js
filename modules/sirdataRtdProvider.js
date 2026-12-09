@@ -19,10 +19,13 @@ import { getStorageManager } from '../src/storageManager.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
 import { submodule } from '../src/hook.js';
 import { setSlotTargeting } from '../src/utils/gptTargeting.js';
+import { tdlScope } from '../src/tdlScope.js';
 
 /** @type {string} */
 const MODULE_NAME = 'realTimeData';
 const SUBMODULE_NAME = 'SirdataRTDModule';
+// Reads of the shared request data, in this submodule's own version.
+const reads = tdlScope(MODULE_TYPE_RTD, SUBMODULE_NAME);
 const ORTB2_NAME = 'sirdata.com';
 const LOG_PREFIX = 'Sirdata RTD: ';
 const EUIDS_STORAGE_NAME = 'SDDAN';
@@ -351,7 +354,7 @@ export function sanitizeContent(content) {
  */
 export function getSegmentsAndCategories(reqBidsConfigObj, onDone, moduleConfig, userConsent) {
   logInfo(LOG_PREFIX, 'get Segments And Categories');
-  const adUnits = (reqBidsConfigObj && reqBidsConfigObj.adUnits) || getGlobal().adUnits;
+  const adUnits = (reqBidsConfigObj && reqBidsConfigObj.adUnits) || reads.pbjs.adUnits;
   if (!adUnits) {
     logInfo(LOG_PREFIX, 'no ad unit, RTD processing is useless');
     onDone();
@@ -384,8 +387,8 @@ export function getSegmentsAndCategories(reqBidsConfigObj, onDone, moduleConfig,
     if (!isEmpty(params.authorizedEids) && typeof getGlobal().getUserIds === 'function') {
       let filteredEids = {};
       const authorizedEids = params.authorizedEids;
-      const globalUserIds = getGlobal().getUserIds();
-      const globalUserIdsAsEids = getGlobal().getUserIdsAsEids();
+      const globalUserIds = reads.pbjs.getUserIds();
+      const globalUserIdsAsEids = reads.pbjs.getUserIdsAsEids();
 
       const hasPubProvidedId = authorizedEids.indexOf('pubProvidedId') !== -1;
 

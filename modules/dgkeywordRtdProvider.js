@@ -9,9 +9,12 @@
 import { logMessage, deepSetValue, logError, logInfo, isStr, isArray } from '../src/utils.js';
 import { ajax } from '../src/ajax.js';
 import { submodule } from '../src/hook.js';
-import { getGlobal } from '../src/prebidGlobal.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
+import { tdlScope } from '../src/tdlScope.js';
+
+// Reads of the shared request data, in this submodule's own version.
+const reads = tdlScope(MODULE_TYPE_RTD, 'dgkeyword');
 
 /**
  * @typedef {import('../modules/rtdModule/index.js').RtdSubmodule} RtdSubmodule
@@ -27,7 +30,7 @@ import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
 export function getDgKeywordsAndSet(reqBidsConfigObj, callback, moduleConfig, userConsent) {
   const PROFILE_TIMEOUT_MS = 1000;
   const timeout = (moduleConfig && moduleConfig.params && moduleConfig.params.timeout && Number(moduleConfig.params.timeout) > 0) ? Number(moduleConfig.params.timeout) : PROFILE_TIMEOUT_MS;
-  const adUnits = reqBidsConfigObj.adUnits || getGlobal().adUnits;
+  const adUnits = reqBidsConfigObj.adUnits || reads.pbjs.adUnits;
   callback = (function(cb) {
     let done = false;
     return function () {

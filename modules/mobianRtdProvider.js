@@ -4,9 +4,13 @@
  */
 import { submodule } from '../src/hook.js';
 import { ajaxBuilder } from '../src/ajax.js';
-import { getGlobal } from '../src/prebidGlobal.js';
 import { safeJSONParse, logMessage as _logMessage } from '../src/utils.js';
 import { setKeyValue } from '../libraries/gptUtils/gptUtils.js';
+import { tdlScope } from '../src/tdlScope.js';
+import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
+
+// Reads of the shared request data, in this submodule's own version.
+const reads = tdlScope(MODULE_TYPE_RTD, 'mobianBrandSafety');
 
 /**
  * @typedef {import('../modules/rtdModule/index.js').RtdSubmodule} RtdSubmodule
@@ -464,7 +468,7 @@ function getBidRequestData(bidReqConfig, callback, rawConfig) {
   // Ad units are only available in `getBidRequestData`, so request and store
   // their viewability data here for the RTD getTargetingData hook.
   if (shouldRequestViewabilityData) {
-    const adUnits = bidReqConfig.adUnits || getGlobal().adUnits || [];
+    const adUnits = bidReqConfig.adUnits || reads.pbjs.adUnits || [];
     requests.push(storeViewabilityDataForAdUnits(adUnits, config));
   }
 

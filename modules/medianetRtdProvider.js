@@ -1,11 +1,13 @@
 import { isEmptyStr, isFn, isStr, logError, mergeDeep } from '../src/utils.js';
 import { loadExternalScript } from '../src/adloader.js';
 import { submodule } from '../src/hook.js';
-import { getGlobal } from '../src/prebidGlobal.js';
 
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
+import { tdlScope } from '../src/tdlScope.js';
 
 const MODULE_NAME = 'medianet';
+// Reads of the shared request data, in this submodule's own version.
+const reads = tdlScope(MODULE_TYPE_RTD, MODULE_NAME);
 const SOURCE = MODULE_NAME + 'rtd';
 const AD_UNIT_CODE_TARGETING_KEY = 'mnadc';
 const OPEN_RTB_FIELD = 'ortb2Imp';
@@ -26,7 +28,7 @@ function init(config) {
   executeCommand(() => window.mnjs.setData({
     module: 'iref',
     name: 'initIRefresh',
-    data: { config, prebidGlobal: getGlobal() },
+    data: { config, prebidGlobal: reads.pbjs },
   }, SOURCE));
   return true;
 }
@@ -89,7 +91,7 @@ function loadRtdScript(customerId) {
 }
 
 function getAdUnits(adUnits, adUnitCodes) {
-  adUnits = adUnits || getGlobal().adUnits || [];
+  adUnits = adUnits || reads.pbjs.adUnits || [];
   if (adUnitCodes && adUnitCodes.length) {
     adUnits = adUnits.filter(unit => adUnitCodes.includes(unit.code));
   }

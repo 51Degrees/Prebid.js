@@ -86,8 +86,9 @@ describe('panxo RTD module', function () {
       expect(connectSpy.calledOnce).to.be.true;
 
       const args = connectSpy.getCall(0).args;
-      expect(args[0]).to.haveOwnProperty('cmd'); // pbjs global
-      expect(args[0]).to.haveOwnProperty('que');
+      // the submodule's scoped view of the pbjs global, which inherits from it
+      expect(args[0]).to.have.property('cmd');
+      expect(args[0]).to.have.property('que');
       expect(args[1]).to.be.equal(onImplMessage);
     });
 

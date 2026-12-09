@@ -10,6 +10,7 @@ import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { getGlobal } from '../src/prebidGlobal.js';
 import { getHighEntropySUA, getLowEntropySUA } from '../src/fpd/sua.js';
+import { tdlScope } from '../src/tdlScope.js';
 
 export const dep = {
   fetch, sendBeacon
@@ -18,6 +19,8 @@ export const dep = {
 // Constants
 const REAL_TIME_MODULE = 'realTimeData';
 const MODULE_NAME = 'wurfl';
+// Reads of the shared request data, in this submodule's own version.
+const reads = tdlScope(MODULE_TYPE_RTD, MODULE_NAME);
 const MODULE_VERSION = '2.10.0';
 
 // WURFL_JS_HOST is the host for the WURFL service endpoints
@@ -1346,7 +1349,7 @@ function onAuctionEndEvent(auctionDetails, config, userConsent) {
   }
 
   // Build a lookup object for winning bid request IDs
-  const winningBids = getGlobal().getHighestCpmBids() || [];
+  const winningBids = reads.pbjs.getHighestCpmBids() || [];
   const winningBidIds = {};
   for (let i = 0; i < winningBids.length; i++) {
     const bid = winningBids[i];

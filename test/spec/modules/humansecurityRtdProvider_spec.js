@@ -52,8 +52,9 @@ describe('humansecurity RTD module', function () {
       const callback = loadExternalScriptStub.getCall(0).args[3];
       expect(callback).to.be.a('function');
       const args = connectSpy.getCall(0).args;
-      expect(args[0]).to.haveOwnProperty('cmd'); // pbjs global
-      expect(args[0]).to.haveOwnProperty('que');
+      // the submodule's scoped view of the pbjs global, which inherits from it
+      expect(args[0]).to.have.property('cmd');
+      expect(args[0]).to.have.property('que');
     });
 
     it('should accept valid configurations', function () {

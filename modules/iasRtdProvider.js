@@ -1,11 +1,12 @@
 import { submodule } from '../src/hook.js';
 import * as utils from '../src/utils.js';
 import { ajax } from '../src/ajax.js';
-import { getGlobal } from '../src/prebidGlobal.js';
 import { getAdUnitSizes } from '../libraries/sizeUtils/sizeUtils.js';
 import { getGptSlotInfoForAdUnitCode } from '../libraries/gptUtils/gptUtils.js';
 
 import { mergeDeep } from '../src/utils.js';
+import { tdlScope } from '../src/tdlScope.js';
+import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
 /**
  * @typedef {import('../modules/rtdModule/index.js').RtdSubmodule} RtdSubmodule
  */
@@ -13,6 +14,8 @@ import { mergeDeep } from '../src/utils.js';
 /** @type {string} */
 const MODULE_NAME = 'realTimeData';
 const SUBMODULE_NAME = 'ias';
+// Reads of the shared request data, in this submodule's own version.
+const reads = tdlScope(MODULE_TYPE_RTD, SUBMODULE_NAME);
 const IAS_HOST = 'https://pixel.adsafeprotected.com/services/pub';
 export let iasTargeting = {};
 const BRAND_SAFETY_OBJECT_FIELD_NAME = 'brandSafety';
@@ -307,7 +310,7 @@ export function getApiCallback(reqBidsConfigObj, callback) {
 }
 
 function getBidRequestData(reqBidsConfigObj, callback, config, userConsent) {
-  const adUnits = reqBidsConfigObj.adUnits || getGlobal().adUnits;
+  const adUnits = reqBidsConfigObj.adUnits || reads.pbjs.adUnits;
   const { pubId } = config.params;
   let { pageUrl } = config.params;
   const { adUnitPath } = config.params;

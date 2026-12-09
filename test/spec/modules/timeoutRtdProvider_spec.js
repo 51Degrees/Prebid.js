@@ -1,7 +1,7 @@
 import { timeoutRtdFunctions, timeoutSubmodule } from '../../../modules/timeoutRtdProvider.js';
 import { expect } from 'chai';
 import * as ajax from 'src/ajax.js';
-import * as prebidGlobal from 'src/prebidGlobal.js';
+import { config } from 'src/config.js';
 
 describe('Timeout RTD submodule', () => {
   let sandbox;
@@ -11,6 +11,7 @@ describe('Timeout RTD submodule', () => {
 
   afterEach(() => {
     sandbox.restore();
+    config.resetConfig();
   });
 
   it('should init successfully', () => {
@@ -94,12 +95,7 @@ describe('Timeout RTD submodule', () => {
 
   it('should be able to increment the timeout with the calculated timeout modifier', () => {
     const baseTimeout = 100;
-    const getConfigStub = sandbox.stub().returns(baseTimeout);
-    sandbox.stub(prebidGlobal, 'getGlobal').callsFake(() => {
-      return {
-        getConfig: getConfigStub
-      };
-    });
+    config.setConfig({ bidderTimeout: baseTimeout });
 
     const reqBidsConfigObj = { adUnits: [1, 2, 3] };
     const addedTimeout = 400;
@@ -115,12 +111,7 @@ describe('Timeout RTD submodule', () => {
 
   it('should be able to increment the timeout with the calculated timeout modifier when there are multiple matching rules', () => {
     const baseTimeout = 100;
-    const getConfigStub = sandbox.stub().returns(baseTimeout);
-    sandbox.stub(prebidGlobal, 'getGlobal').callsFake(() => {
-      return {
-        getConfig: getConfigStub
-      };
-    });
+    config.setConfig({ bidderTimeout: baseTimeout });
 
     const reqBidsConfigObj = { adUnits: [1, 2, 3] };
     const addedTimeout = 400;
