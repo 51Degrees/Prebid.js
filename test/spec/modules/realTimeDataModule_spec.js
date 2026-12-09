@@ -752,7 +752,7 @@ describe('Real time module', function () {
         dictionary: { [TERMS]: { 'publisher.example': ['analytics:paired', 'rtd:paired'] } },
         pageDomain: () => 'publisher.example',
       });
-      tdlSandbox.stub(tdlControl, 'viewFor').callsFake(rule.viewFor);
+      tdlSandbox.stub(tdlControl, 'versionFor').callsFake(rule.versionFor);
       paired = provider('paired');
       unpaired = provider('unpaired');
       [paired, unpaired].forEach((sm) => rtdModule.attachRealTimeDataProvider(sm));

@@ -19,7 +19,7 @@ describe('Analytics adapters, TDL control', () => {
       dictionary: { [TERMS]: { 'publisher.example': ['analytics:paired', 'rtd:paired'] } },
       pageDomain: () => 'publisher.example',
     });
-    sandbox.stub(tdlControl, 'viewFor').callsFake(rule.viewFor);
+    sandbox.stub(tdlControl, 'versionFor').callsFake(rule.versionFor);
     registered = [];
     adapters = [];
     clearEvents();
@@ -205,7 +205,7 @@ describe('Analytics adapters, TDL control', () => {
       const adapter = newAdapter();
       adapter.enableAnalytics({ provider: 'paired' });
       events.emit(EVENTS.BID_REQUESTED, bidderRequest());
-      sinon.assert.calledWith(tdlControl.viewFor, 'analytics', 'paired');
+      sinon.assert.calledWith(tdlControl.versionFor, 'analytics', 'paired');
       checks[EVENTS.BID_REQUESTED].kept(argsOf(adapter, EVENTS.BID_REQUESTED));
     });
 
@@ -214,7 +214,7 @@ describe('Analytics adapters, TDL control', () => {
       register(adapter, 'paired');
       adapter.enableAnalytics();
       events.emit(EVENTS.BID_REQUESTED, bidderRequest());
-      sinon.assert.calledWith(tdlControl.viewFor, 'analytics', 'paired');
+      sinon.assert.calledWith(tdlControl.versionFor, 'analytics', 'paired');
       checks[EVENTS.BID_REQUESTED].kept(argsOf(adapter, EVENTS.BID_REQUESTED));
     });
 
@@ -222,7 +222,7 @@ describe('Analytics adapters, TDL control', () => {
       const adapter = newAdapter();
       adapter.enableAnalytics();
       events.emit(EVENTS.BID_REQUESTED, bidderRequest());
-      sinon.assert.calledWith(tdlControl.viewFor, 'analytics', '');
+      sinon.assert.calledWith(tdlControl.versionFor, 'analytics', '');
       checks[EVENTS.BID_REQUESTED].withheld(argsOf(adapter, EVENTS.BID_REQUESTED));
     });
 

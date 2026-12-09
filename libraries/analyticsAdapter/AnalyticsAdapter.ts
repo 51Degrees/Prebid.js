@@ -224,11 +224,13 @@ export default function AnalyticsAdapter<PROVIDER extends AnalyticsProvider>(opt
       if (lastTrackedEvent == null || sequence > lastTrackedEvent) {
         lastTrackedEvent = sequence;
       }
-      // The adapter gets its own view of the payload, without the elements that
-      // name terms it may not have. The view is taken as the event is handed to
-      // `track`, after the debounce, so it reflects the payload as it is then.
-      // A payload that is itself such an element is not handed over at all.
-      let seen = tdlControl.viewFor(MODULE_TYPE_ANALYTICS, receiverName(this), args);
+      // The adapter gets its group's version of the payload, without the elements
+      // that name terms it may not have. Adapters that may have the same elements
+      // share one version, built once for the event. The version is taken as the
+      // event is handed to `track`, after the debounce, so it reflects the payload
+      // as it is then. A payload that is itself such an element is not handed over
+      // at all.
+      let seen = tdlControl.versionFor(MODULE_TYPE_ANALYTICS, receiverName(this), args);
       if (seen === undefined && args !== undefined) {
         return;
       }

@@ -264,6 +264,102 @@ describe('tdlControl', function() {
     });
   });
 
+  describe('versionFor', function() {
+    const DICTIONARY = {
+      [TERMS]: { 'publisher.example': ['analytics:paired', 'rtd:paired'] },
+      [OTHER_TERMS]: { 'publisher.example': ['analytics:paired'] },
+    };
+    const rule = () => tdlControlFactory({ dictionary: DICTIONARY, pageDomain: () => 'publisher.example' });
+    const payload = () => ({ ortb2: { user: { eids: [entry('open'), entry('closed', [TERMS]), entry('both', [TERMS, OTHER_TERMS])] } } });
+    const ids = (seen) => seen.ortb2.user.eids.map((eid) => eid.uids[0].id);
+
+    it('gives each receiver the same elements a single view would', function() {
+      const r = rule();
+      expect(ids(r.versionFor('analytics', 'paired', payload()))).to.deep.equal(['open', 'closed', 'both']);
+      expect(ids(r.versionFor('rtd', 'paired', payload()))).to.deep.equal(['open', 'closed']);
+      expect(ids(r.versionFor('analytics', 'other', payload()))).to.deep.equal(['open']);
+    });
+
+    it('shares one version between receivers of a group and builds one version per group', function() {
+      const r = rule();
+      const data = payload();
+      const firstUnpaired = r.versionFor('analytics', 'one', data);
+      const secondUnpaired = r.versionFor('analytics', 'two', data);
+      const paired = r.versionFor('analytics', 'paired', data);
+      expect(firstUnpaired).to.equal(secondUnpaired);
+      expect(ids(firstUnpaired)).to.deep.equal(['open']);
+      expect(paired).to.not.equal(firstUnpaired);
+      expect(ids(paired)).to.deep.equal(['open', 'closed', 'both']);
+    });
+
+    it('builds a group version once and keeps it for the hand-off', function() {
+      const r = rule();
+      const data = payload();
+      expect(r.versionFor('analytics', 'other', data)).to.equal(r.versionFor('analytics', 'other', data));
+    });
+
+    it('answers data that names no terms as the same object for every receiver', function() {
+      const r = rule();
+      const plain = { ortb2: { user: { eids: [entry('open')] } } };
+      expect(r.versionFor('analytics', 'paired', plain)).to.equal(plain);
+      expect(r.versionFor('analytics', 'other', plain)).to.equal(plain);
+    });
+
+    it('answers undefined where the data is itself an element the receiver may not have', function() {
+      const r = rule();
+      const data = { source: '51d.es', ext: { tdl: [TERMS] }, ortb2: { user: {} } };
+      expect(r.versionFor('analytics', 'other', data)).to.equal(undefined);
+    });
+
+    it('withholds an element a receiver adds to shared data before the next call', function() {
+      const r = rule();
+      const data = payload();
+      // analytics:paired may have everything, so it gets the data itself and the
+      // eids list it shares with the data.
+      const paired = r.versionFor('analytics', 'paired', data);
+      expect(paired).to.equal(data);
+      paired.ortb2.user.eids.push(entry('late', [OTHER_TERMS]));
+      // rtd:paired is listed for TERMS only, so the late element under OTHER_TERMS
+      // must not reach it even though the earlier call cached the hand-off.
+      const seen = r.versionFor('rtd', 'paired', data);
+      expect(ids(seen)).to.deep.equal(['open', 'closed']);
+    });
+
+    it('withholds an element a receiver gives terms to before the next call', function() {
+      const r = rule();
+      const data = { ortb2: { user: { eids: [entry('open'), entry('later')] } } };
+      // nothing names terms yet, so the first receiver gets the data itself.
+      expect(r.versionFor('analytics', 'paired', data)).to.equal(data);
+      data.ortb2.user.eids[1].ext = { tdl: [TERMS] };
+      expect(ids(r.versionFor('analytics', 'other', data))).to.deep.equal(['open']);
+    });
+
+    it('keeps the prototype and reads properties that are not enumerable when it copies', function() {
+      const r = rule();
+      const proto = { kind: 'user' };
+      const user = Object.create(proto);
+      user.eids = [entry('open'), entry('closed', [TERMS])];
+      Object.defineProperty(user, 'hidden', { value: 'h', enumerable: false, configurable: true });
+      const seen = r.versionFor('analytics', 'other', { ortb2: { user } });
+      expect(ids(seen)).to.deep.equal(['open']);
+      expect(Object.getPrototypeOf(seen.ortb2.user)).to.equal(proto);
+      expect(seen.ortb2.user.hidden).to.equal('h');
+    });
+
+    it('copies data that refers back to itself with the same shape', function() {
+      const r = rule();
+      const user = { eids: [entry('open'), entry('closed', [TERMS])] };
+      user.self = user;
+      const seen = r.versionFor('analytics', 'other', { ortb2: { user } });
+      expect(ids(seen)).to.deep.equal(['open']);
+      expect(seen.ortb2.user.self).to.equal(seen.ortb2.user);
+    });
+
+    it('is what core calls through tdlControl under the empty inlined dictionary', function() {
+      expect(ids(tdlControl.versionFor('analytics', 'paired', payload()))).to.deep.equal(['open']);
+    });
+  });
+
   describe('share', function() {
     const receiversFor = (trees = {}) => ({
       yes: { allowed: () => true, tree: trees.yes },

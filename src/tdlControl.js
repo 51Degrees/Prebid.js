@@ -366,6 +366,229 @@ export function share(shared, receivers) {
   walk(shared, []);
 }
 
+// A canonical key for a set of terms documents, so two elements created under
+// the same terms share one decision and one group. The addresses are sorted so
+// the order they are listed in does not matter, and joined on a newline, which
+// cannot appear in an address.
+function termsKey(terms) {
+  return terms.slice().sort().join('\n');
+}
+
+// The key used for an element whose terms cannot be read, which no receiver may
+// have. A null byte cannot be part of a real key.
+const UNREADABLE_KEY = '\u0000';
+
+// Whether an object names terms, and the terms where they can be read. An object
+// has terms where it has a `tdl` or an `ext.tdl` property. Reading them can
+// throw, through a getter, and then the object is one no receiver may have, so
+// that nothing is handed on that the rule could not judge.
+function labeledTerms(node) {
+  try {
+    if (node.tdl === undefined && (node.ext == null || node.ext.tdl === undefined)) {
+      return { labeled: false };
+    }
+    return { labeled: true, readable: true, terms: termsOf(node) };
+  } catch (e) {
+    return { labeled: true, readable: false };
+  }
+}
+
+// What a property of an object gives when it is read. A getter that throws gives
+// nothing, so that reading request data for the rule never stops an auction.
+function readProperty(node, key) {
+  try {
+    return node[key];
+  } catch (e) {
+    return undefined;
+  }
+}
+
+/**
+ * One pass over the data at a hand-off. It records, for every list and object,
+ * the value of each of its properties (`children`) and which lists and objects
+ * hold it (`holders`), so a version can be built for any group without reading
+ * the data again. It finds every element that names terms (`labeled`), with the
+ * index of its terms in `termSets`, or minus one where the terms cannot be read.
+ * An element whose terms cannot be read is not descended into, so a getter that
+ * throws is never reached twice. Every other labeled element is descended into,
+ * because a group that may have it still gets what it holds.
+ *
+ * @param {*} data the data handed off
+ * @returns {{children: Map, holders: Map, labeled: Array, termSets: Array}}
+ */
+function analyze(data) {
+  const children = new Map();
+  const holders = new Map();
+  const labeled = [];
+  const termSets = [];
+  const indexByKey = new Map();
+  const visit = (node, holder) => {
+    if (node == null || typeof node !== 'object') {
+      return;
+    }
+    const isList = Array.isArray(node);
+    if (!isList && !isPlainObject(node)) {
+      return;
+    }
+    if (holders.has(node)) {
+      holders.get(node).push(holder);
+      return;
+    }
+    holders.set(node, [holder]);
+    if (!isList) {
+      const read = labeledTerms(node);
+      if (read.labeled && !read.readable) {
+        labeled.push({ node, setIndex: -1, key: UNREADABLE_KEY });
+        return;
+      }
+      if (read.labeled) {
+        const key = termsKey(read.terms);
+        if (!indexByKey.has(key)) {
+          indexByKey.set(key, termSets.length);
+          termSets.push({ key, terms: read.terms });
+        }
+        labeled.push({ node, setIndex: indexByKey.get(key), key });
+      }
+    }
+    const found = [];
+    if (isList) {
+      node.forEach((item) => found.push([null, item]));
+    } else {
+      Object.getOwnPropertyNames(node).forEach((key) => found.push([key, readProperty(node, key)]));
+    }
+    children.set(node, found);
+    found.forEach(([, value]) => visit(value, node));
+  };
+  visit(data, null);
+  return { children, holders, labeled, termSets };
+}
+
+/**
+ * A light pass over the data that finds every element that names terms, and the
+ * distinct sets of terms they name, without the lists and objects a version is
+ * built from. It is taken at every hand-off call, so adding a labeled element,
+ * or giving an existing one terms, between two receivers is seen. Where it finds
+ * nothing labeled, every receiver gets the data itself and no heavier pass is
+ * ever taken. An element whose terms cannot be read is not descended into, so a
+ * getter that throws is never reached twice.
+ *
+ * @param {*} data the data handed off
+ * @returns {{labeled: Array, termSets: Array}}
+ */
+function surveyLabels(data) {
+  const labeled = [];
+  const termSets = [];
+  const indexByKey = new Map();
+  const seen = new Set();
+  const visit = (node) => {
+    if (node == null || typeof node !== 'object' || seen.has(node)) {
+      return;
+    }
+    seen.add(node);
+    if (Array.isArray(node)) {
+      node.forEach(visit);
+      return;
+    }
+    if (!isPlainObject(node)) {
+      return;
+    }
+    const read = labeledTerms(node);
+    if (read.labeled && !read.readable) {
+      labeled.push({ node, key: UNREADABLE_KEY });
+      return;
+    }
+    if (read.labeled) {
+      const key = termsKey(read.terms);
+      if (!indexByKey.has(key)) {
+        indexByKey.set(key, termSets.length);
+        termSets.push({ key, terms: read.terms });
+      }
+      labeled.push({ node, key });
+    }
+    Object.getOwnPropertyNames(node).forEach((k) => visit(readProperty(node, k)));
+  };
+  visit(data);
+  return { labeled, termSets };
+}
+
+// Whether two hand-off surveys found the same labeled elements, by identity and
+// by the terms each one names. A module can give an existing element terms, or
+// add a new labeled element, between two receivers of the same hand-off. Either
+// changes this, so a stale version is never shared, and nothing a module adds to
+// shared data reaches a receiver that is not paired for it.
+function sameLabeled(a, b) {
+  return a.length === b.length &&
+    a.every((element, i) => b[i].node === element.node && b[i].key === element.key);
+}
+
+/**
+ * Builds one version of the data from a hand-off pass. The data itself is
+ * answered where `withheld` is empty, with nothing copied. Undefined is answered
+ * where the data is itself a left out element. Otherwise only the lists and
+ * objects on a path from the root to a left out element are copied, and the rest
+ * are the same objects the data holds. A copy keeps the object's prototype, its
+ * symbol keys and the way each property is defined, data that refers back to
+ * itself keeps its shape, and a property that gave a left out part has in the
+ * copy the value it gave when the copy was made.
+ *
+ * @param {*} data the data handed off
+ * @param {{children: Map, holders: Map}} analysis the hand-off pass
+ * @param {Set} withheld the lists and objects the receiver may not have
+ * @returns {*} the data, the receiver's copy of it, or undefined
+ */
+function buildVersion(data, analysis, withheld) {
+  if (withheld.size === 0) {
+    return data;
+  }
+  if (withheld.has(data)) {
+    return undefined;
+  }
+  const { children, holders } = analysis;
+
+  // A list or object is copied where it holds a left out element, or holds
+  // something that is copied.
+  const copied = new Set();
+  const pending = Array.from(withheld);
+  while (pending.length > 0) {
+    holders.get(pending.pop()).forEach((holder) => {
+      if (holder != null && !copied.has(holder)) {
+        copied.add(holder);
+        pending.push(holder);
+      }
+    });
+  }
+
+  // Each copy is made empty first and filled afterwards, so that a reference
+  // back to an object that holds it leads to that object's copy.
+  const copies = new Map();
+  copied.forEach((node) => {
+    copies.set(node, Array.isArray(node) ? [] : Object.create(Object.getPrototypeOf(node)));
+  });
+  copied.forEach((node) => {
+    const copy = copies.get(node);
+    if (Array.isArray(node)) {
+      children.get(node).forEach(([, item]) => {
+        if (!withheld.has(item)) {
+          copy.push(copies.has(item) ? copies.get(item) : item);
+        }
+      });
+      return;
+    }
+    children.get(node).forEach(([key, value]) => {
+      const descriptor = Object.getOwnPropertyDescriptor(node, key);
+      if (copies.has(value)) {
+        Object.defineProperty(copy, key, { value: copies.get(value), enumerable: descriptor.enumerable, writable: true, configurable: true });
+      } else if (!withheld.has(value)) {
+        Object.defineProperty(copy, key, descriptor);
+      }
+    });
+    Object.getOwnPropertySymbols(node).forEach((symbol) => {
+      Object.defineProperty(copy, symbol, Object.getOwnPropertyDescriptor(node, symbol));
+    });
+  });
+  return copies.get(data);
+}
+
 /**
  * @param {Object} [options]
  * @param {Object} [options.dictionary] the agreed pairs, keyed by terms document
@@ -374,10 +597,11 @@ export function share(shared, receivers) {
  * @param {function(): Object} [options.deny] the `tdl.deny` map in force
  * @param {function(string): string[]} [options.hostsForBidder] the Prebid
  *        Server host receiver codes that can carry a given bidder's data
- * @returns {{applyToRequest: function, applyToImps: function, viewFor: function}}
- *          the two hooks core attaches to `adapterManager.makeBidRequests` at
- *          load, and the view of request data for a receiver that is not a
- *          bidder
+ * @returns {{applyToRequest: function, applyToImps: function, viewFor: function,
+ *          versionFor: function}} the two hooks core attaches to
+ *          `adapterManager.makeBidRequests` at load, the view of request data for
+ *          one receiver that is not a bidder, and the grouped version of request
+ *          data a module gets where core hands the same data to more than one
  */
 export function tdlControlFactory({
   dictionary,
@@ -508,7 +732,77 @@ export function tdlControlFactory({
     return view(data, (terms) => permits(code, terms));
   }
 
-  return { applyToRequest, applyToImps, viewFor };
+  // Each hand-off's survey, its heavier pass and the versions built from it, kept
+  // by the data object so every receiver of the same hand-off shares one pass and
+  // one version per group. A module can change the data between two receivers, so
+  // the survey is taken again at every call and the kept versions are dropped
+  // where it finds the labeled elements have changed.
+  const handoffs = new WeakMap();
+
+  /**
+   * A module's version of request data core hands to more than one module at the
+   * same point, such as an event to the analytics adapters or a hook call to the
+   * real time data submodules. Receivers that may have the same elements share
+   * one version, built once for the group. The module is a receiver under the
+   * code `<module type>:<module name>` from the `MODULE_TYPE_*` constants.
+   *
+   * The data is read once at each hand-off, not once for each receiver, and the
+   * version a group gets is built once and kept. The read is taken again at every
+   * call, so an element a receiver adds to shared data between two calls is seen,
+   * and no receiver is ever given an element it is not paired for.
+   *
+   * @param {string} moduleType the type of module, a `MODULE_TYPE_*` constant
+   * @param {string} moduleName the module's code or name
+   * @param {*} data the request data core is about to hand to the module
+   * @returns {*} the data, or the group's version of it with what the module may
+   *          not have left out, and undefined where the data is itself such an
+   *          element
+   */
+  function versionFor(moduleType, moduleName, data) {
+    if (data == null || typeof data !== 'object') {
+      return data;
+    }
+    const code = `${moduleType}:${moduleName}`;
+    const survey = surveyLabels(data);
+    if (survey.labeled.length === 0) {
+      return data;
+    }
+    let handoff = handoffs.get(data);
+    if (!handoff || !sameLabeled(handoff.survey.labeled, survey.labeled)) {
+      handoff = { survey, pass: null, versions: new Map() };
+      handoffs.set(data, handoff);
+    }
+    // One receiver of each group's signature over the hand-off's terms stands in
+    // for the group, so one version is built and shared.
+    const signature = handoff.survey.termSets.map((set) => permits(code, set.terms) ? '1' : '0').join(',');
+    if (!handoff.versions.has(signature)) {
+      // A group that may have every set of terms, and that is held back from no
+      // element whose terms cannot be read, gets the data itself with nothing
+      // copied and no heavier pass taken.
+      const withholdsNothing = !signature.includes('0') &&
+        !handoff.survey.labeled.some((element) => element.key === UNREADABLE_KEY);
+      if (withholdsNothing) {
+        handoff.versions.set(signature, data);
+      } else {
+        // The heavier pass that records the lists and objects is taken once per
+        // hand-off, the first time a version has to be built from it.
+        if (!handoff.pass) {
+          handoff.pass = analyze(data);
+        }
+        const pass = handoff.pass;
+        const withheld = new Set();
+        pass.labeled.forEach(({ node, setIndex }) => {
+          if (setIndex === -1 || !permits(code, pass.termSets[setIndex].terms)) {
+            withheld.add(node);
+          }
+        });
+        handoff.versions.set(signature, buildVersion(data, pass, withheld));
+      }
+    }
+    return handoff.versions.get(signature);
+  }
+
+  return { applyToRequest, applyToImps, viewFor, versionFor };
 }
 
 // Core puts the rule in force for every auction at load, so it covers every
@@ -520,9 +814,10 @@ adapterManager.makeBidRequests.before(installed.applyToRequest, 1);
 adapterManager.makeBidRequests.after(installed.applyToImps);
 
 /**
- * The rule core has in force, for the places where core hands request data to
- * a module that is not a bidder. They call `tdlControl.viewFor`, which is
- * `viewFor` of `tdlControlFactory`, through this object, so a test can put a
- * rule with its own dictionary in its place.
+ * The rule core has in force, for the places where core hands request data to a
+ * module that is not a bidder. Core hands one receiver its view with
+ * `tdlControl.viewFor`, and a group of receivers of the same hand-off their
+ * shared versions with `tdlControl.versionFor`. Both go through this object, so a
+ * test can put a rule with its own dictionary in their place.
  */
-export const tdlControl = { viewFor: installed.viewFor };
+export const tdlControl = { viewFor: installed.viewFor, versionFor: installed.versionFor };
