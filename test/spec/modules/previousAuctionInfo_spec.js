@@ -288,7 +288,7 @@ describe('previous auction info', () => {
       const versionFor = sandbox.stub(tdlControl, 'versionFor').callsFake((type, name, data) => data);
       endAuction(auctionDetails);
       const calls = versionFor.getCalls()
-        .filter(call => call.args[2] === auctionDetails)
+        .filter(call => call.args[0] === 'bidder' && call.args[2] === auctionDetails)
         .map(call => call.args.slice(0, 2));
       expect(calls).to.eql([
         ['bidder', 'testBidder1'],
