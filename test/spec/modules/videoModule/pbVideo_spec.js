@@ -6,6 +6,9 @@ import * as events from 'src/events.js';
 import { tdlScope } from 'src/tdlScope.js';
 import { tdlControl, tdlControlFactory } from 'src/tdlControl.js';
 import { MODULE_TYPE_PREBID } from 'src/activities/modules.js';
+import { doRender } from 'src/adRendering.js';
+import { auctionManager } from 'src/auctionManager.js';
+import { getGlobal } from 'src/prebidGlobal.js';
 
 let ortbVideoMock;
 let ortbContentMock;
@@ -474,6 +477,39 @@ describe('Prebid Video', function () {
     it('takes bid adjustments as core holds the bid', function () {
       pbVideoFactory();
       sinon.assert.calledWith(pbEventsMock.on, EVENTS.BID_ADJUSTMENT);
+    });
+  });
+
+  describe('render hook', function () {
+    let sandbox, renderBid;
+
+    beforeEach(function () {
+      sandbox = sinon.createSandbox();
+      renderBid = sinon.spy();
+      sandbox.stub(getGlobal(), 'videoModule').value({ renderBid });
+      sandbox.stub(auctionManager.index, 'getAdUnit').returns({ video: { divId: 'div1' } });
+    });
+
+    afterEach(function () {
+      sandbox.restore();
+    });
+
+    it('hands the player its own version of the bid', function () {
+      const bidResponse = { mediaType: 'video', adUnitId: 'au', vastXml: '<VAST/>' };
+      const version = { mediaType: 'video', adUnitId: 'au' };
+      const versionFor = sandbox.stub(tdlControl, 'versionFor')
+        .callsFake((type, name, data) => data === bidResponse ? version : data);
+      doRender({ bidResponse, renderFn: sinon.spy(), resizeFn: sinon.spy(), doc: document });
+      sinon.assert.calledWith(versionFor, MODULE_TYPE_PREBID, 'videoModule', bidResponse);
+      sinon.assert.calledWith(renderBid, 'div1', version);
+    });
+
+    it('leaves to core a bid that is itself withheld from the module', function () {
+      const bidResponse = { mediaType: 'video', adUnitId: 'au' };
+      sandbox.stub(tdlControl, 'versionFor')
+        .callsFake((type, name, data) => data === bidResponse ? undefined : data);
+      doRender({ bidResponse, renderFn: sinon.spy(), resizeFn: sinon.spy(), doc: document });
+      sinon.assert.notCalled(renderBid);
     });
   });
 });

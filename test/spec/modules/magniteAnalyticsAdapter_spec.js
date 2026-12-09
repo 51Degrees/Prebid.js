@@ -1281,6 +1281,34 @@ describe('magnite analytics adapter', function () {
       expect(message.bidsWon[0].bidId).to.equal(MOCK.BID_RESPONSE.requestId);
     });
 
+    it('reads the bid response the cache hook hands it in its own version', function () {
+      withUnpairedRule(sandbox);
+      // a bid response that is itself under terms the adapter has not agreed
+      const seatBidResponse = labeled(utils.deepClone(MOCK.BID_RESPONSE));
+      seatBidResponse.pbsBidId = 'use-me';
+
+      events.emit(AUCTION_INIT, MOCK.AUCTION_INIT);
+      events.emit(BID_REQUESTED, MOCK.BID_REQUESTED);
+
+      const next = sinon.spy();
+      callPrebidCacheHook(next, {}, seatBidResponse);
+      sinon.assert.calledOnce(next);
+
+      // the adapter is handed the plain bid response as its BID_RESPONSE, and
+      // has kept no ad ID from the one it may not have
+      const plain = utils.deepClone(MOCK.BID_RESPONSE);
+      plain.pbsBidId = 'use-me';
+      events.emit(BID_RESPONSE, plain);
+      events.emit(BIDDER_DONE, MOCK.BIDDER_DONE);
+      events.emit(AUCTION_END, MOCK.AUCTION_END);
+      mockGpt.emitEvent(gptSlotRenderEnded0.eventName, gptSlotRenderEnded0.params);
+      events.emit(BID_WON, MOCK.BID_WON);
+      clock.tick(rubiConf.analyticsEventDelay + rubiConf.analyticsProcessDelay);
+
+      const message = JSON.parse(server.requests[0].requestBody);
+      expect(message.auctions[0].adUnits[0].bids[0].bidId).to.equal('use-me');
+    });
+
     [0, '0'].forEach(pbsParam => {
       it(`should generate new bidId if incoming pbsBidId is ${pbsParam}`, function () {
         // bid response

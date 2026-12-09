@@ -1,10 +1,16 @@
 import { submodule, getHook } from '../src/hook.js';
 import adapterManager from '../src/adapterManager.js';
 import { logInfo, deepClone, isArray, isStr, isPlainObject, logError } from '../src/utils.js';
+import { tdlScope } from '../src/tdlScope.js';
+import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
 
 // Constants
 const MODULE_NAME = 'raveltech';
 const RAVEL_ENDPOINT = 'https://pb1.rvlproxy.net/bid/bid';
+// The requests it sends to its own endpoint are built from its own version of
+// what core hands the bidder, which leaves out what either of them may not
+// have.
+const reads = tdlScope(MODULE_TYPE_RTD, MODULE_NAME);
 
 const getAdapterNameForAlias = (aliasName) => adapterManager.aliasRegistry[aliasName] || aliasName;
 
@@ -61,7 +67,13 @@ const wrapBuildRequests = (aliasName, preserveOriginalBid, buildRequests) => {
     }
 
     try {
-      const ravelBidRequests = deepClone(validBidRequests);
+      const [bidderRequest, ...more] = rest;
+      const ownBidRequests = reads.versionOf(validBidRequests);
+      const ownBidderRequest = reads.versionOf(bidderRequest);
+      if (ownBidRequests === undefined || (ownBidderRequest === undefined && bidderRequest !== undefined)) {
+        return requests;
+      }
+      const ravelBidRequests = deepClone(ownBidRequests);
 
       // Anonymize eids for ravel proxified requests
       const anonymizedEids = getAnonymizedEids(ravelBidRequests[0]?.userIdAsEids);
@@ -71,7 +83,7 @@ const wrapBuildRequests = (aliasName, preserveOriginalBid, buildRequests) => {
         bidRequest.userIdAsEids = anonymizedEids;
       });
 
-      let ravelRequests = buildRequests(ravelBidRequests, ...rest);
+      let ravelRequests = buildRequests(ravelBidRequests, ownBidderRequest, ...more);
       if (!isArray(ravelRequests) && ravelRequests) {
         ravelRequests = [ravelRequests];
       }
@@ -117,7 +129,6 @@ const init = (config, _userConsent) => {
   const allowedBidders = config.params.bidders || [];
   const preserveOriginalBid = config.params.preserveOriginalBid ?? false;
 
-  // eslint-disable-next-line prebid/no-unscoped-reads -- core hook, NOT DONE until a hook-level change
   getHook('processBidderRequests').before(getBidderRequestsHook(config));
   logInfo(`Raveltech RTD ready - ${preserveOriginalBid ? 'will' : `won't`} duplicate bid requests - Allowed bidders : `, allowedBidders);
   return true;

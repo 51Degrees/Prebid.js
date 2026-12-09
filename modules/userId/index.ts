@@ -39,7 +39,8 @@ import { defer, delay, PbPromise } from '../../src/utils/promise.js';
 import { newMetrics, timedAuctionHook, useMetrics } from '../../src/utils/perfMetrics.js';
 import { findRootDomain } from '../../src/fpd/rootDomain.js';
 import { allConsent, GDPR_GVLIDS } from '../../src/consentHandler.js';
-import { MODULE_TYPE_UID } from '../../src/activities/modules.js';
+import { MODULE_TYPE_PREBID, MODULE_TYPE_UID } from '../../src/activities/modules.js';
+import { tdlScope } from '../../src/tdlScope.js';
 import { isActivityAllowed, registerActivityControl } from '../../src/activities/rules.js';
 import { ACTIVITY_ACCESS_DEVICE, ACTIVITY_ENRICH_EIDS } from '../../src/activities/activities.js';
 import { activityParams } from '../../src/activities/activityParams.js';
@@ -601,7 +602,6 @@ function idSystemInitializer({ mkDelay = delay } = {}) {
       if (auctionDelay > 0) {
         startCallbacks.resolve();
       } else {
-        // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
         events.on(EVENTS.AUCTION_END, function auctionEndHandler() {
           events.off(EVENTS.AUCTION_END, auctionEndHandler);
           mkDelay(syncDelay).then(startCallbacks.resolve);
@@ -651,7 +651,12 @@ function idSystemInitializer({ mkDelay = delay } = {}) {
 
 let initIdSystem;
 
-function getPPID(eids = getUserIdsAsEids() || []) {
+// This module's own reads. The PPID goes out to Google Ad Manager, to GPT and,
+// through core's getPPID, in the video ad tag URL, so the user IDs it is taken
+// from are read in this module's own version.
+const reads = tdlScope(MODULE_TYPE_PREBID, 'userId');
+
+function getPPID(eids = reads.versionOf(getUserIdsAsEids()) || []) {
   // userSync.ppid should be one of the 'source' values in getUserIdsAsEids() eg pubcid.org or id5-sync.com
   const matchingUserId = ppidSource && eids.find(userID => userID.source === ppidSource);
   if (matchingUserId && typeof matchingUserId?.uids?.[0]?.id === 'string') {
@@ -713,7 +718,6 @@ export function adUnitEidsHook(next, auction) {
   // they are not subject to the same activity checks (since they are not intended for bid adapters)
 
   const eidsByBidder = {};
-  // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
   const globalEids = auction.getFPD()?.global?.user?.ext?.eids ?? [];
   function getEids(bidderCode) {
     if (bidderCode == null) return globalEids;
@@ -721,13 +725,11 @@ export function adUnitEidsHook(next, auction) {
       eidsByBidder[bidderCode] = mergeDeep(
         { eids: [] },
         { eids: globalEids },
-        // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
         { eids: auction.getFPD()?.bidder?.[bidderCode]?.user?.ext?.eids ?? [] }
       ).eids;
     }
     return eidsByBidder[bidderCode];
   }
-  // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
   auction.getAdUnits()
     .flatMap(au => au.bids)
     .forEach(bid => {
@@ -968,7 +970,7 @@ function populateSubmoduleId(submodule: SubmoduleContainer<UserIdProvider>, forc
 }
 
 function updatePPID(priorityMaps) {
-  const eids = getEids(priorityMaps.combined);
+  const eids = reads.versionOf(getEids(priorityMaps.combined)) || [];
   if (eids.length && ppidSource) {
     const ppid = getPPID(eids);
     if (ppid) {
@@ -1226,11 +1228,8 @@ function updateSubmodules(options = {}) {
 
   if (submodules.length) {
     if (!addedStartAuctionHook()) {
-      // eslint-disable-next-line prebid/no-unscoped-reads -- core hook, NOT DONE until a hook-level change
       startAuction.before(startAuctionHook, 100); // use higher priority than dataController / rtd
-      // eslint-disable-next-line prebid/no-unscoped-reads -- core hook, NOT DONE until a hook-level change
       adapterManager.callDataDeletionRequest.before(requestDataDeletion);
-      // eslint-disable-next-line prebid/no-unscoped-reads -- core hook, NOT DONE until a hook-level change
       coreGetPPID.after((next) => next(getPPID()));
     }
     logInfo(`${MODULE_NAME} - usersync config updated for ${submodules.length} submodules: `, submodules.map(a => a.submodule.name));
@@ -1369,9 +1368,7 @@ export function init(config, { mkDelay = delay } = {}) {
       }
     }
   });
-  // eslint-disable-next-line prebid/no-unscoped-reads -- core hook, NOT DONE until a hook-level change
   adapterManager.makeBidRequests.after(aliasEidsHook);
-  // eslint-disable-next-line prebid/no-unscoped-reads -- core hook, NOT DONE until a hook-level change
   beforeInitAuction.before(adUnitEidsHook);
 
   // exposing getUserIds function in global-name-space so that userIds stored in Prebid can be used by external codes.
@@ -1386,10 +1383,10 @@ export function init(config, { mkDelay = delay } = {}) {
 
 export function resetUserIds() {
   config.setConfig({ userSync: {} });
-  init(config);
+  init(reads.config);
 }
 
 // init config update listener to start the application
-init(config);
+init(reads.config);
 
 module('userId', attachIdSystem, { postInstallAllowed: true });

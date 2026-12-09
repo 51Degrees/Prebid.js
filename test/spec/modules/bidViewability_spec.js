@@ -7,6 +7,7 @@ import { expect } from 'chai';
 import * as prebidGlobal from 'src/prebidGlobal.js';
 import { EVENTS } from 'src/constants.js';
 import adapterManager from 'src/adapterManager.js';
+import { tdlControl } from 'src/tdlControl.js';
 import 'url-parse';
 import { EVENT_TYPE_VIEWABLE, TRACKER_METHOD_IMG } from 'src/eventTrackers.js';
 
@@ -191,6 +192,30 @@ describe('#bidViewability', function() {
       bidViewability.impressionViewableHandler(moduleConfig, EVENT_OBJ);
       expect(triggerBillingSpy.callCount).to.equal(1);
       sinon.assert.calledWith(triggerBillingSpy, bid);
+    });
+
+    it('hands the bidder its own version of the viewed bid', function() {
+      const bid = { ...PBJS_WINNING_BID, deferBilling: true };
+      const version = { ...PBJS_WINNING_BID, eventtrackers: [] };
+      const versionFor = sandbox.stub(tdlControl, 'versionFor').callsFake((type, name, data) => data === bid ? version : data);
+      winningBidsArray.push(bid);
+      bidViewability.impressionViewableHandler({}, EVENT_OBJ);
+      sinon.assert.calledWith(versionFor, 'bidder', PBJS_WINNING_BID.bidder, bid);
+      expect(callBidViewableBidderSpy.getCall(0).args[1]).to.equal(version);
+      // the version holds no trackers, so none of the bid's own fire
+      expect(triggerPixelSpy.callCount).to.equal(0);
+      // billing and the event take core's bid
+      sinon.assert.calledWith(triggerBillingSpy, bid);
+      expect(eventsEmitSpy.getCall(0).args[1]).to.equal(bid);
+    });
+
+    it('does not hand the bidder a bid that is itself withheld from it', function() {
+      sandbox.stub(tdlControl, 'versionFor').callsFake((type, name, data) => data === PBJS_WINNING_BID ? undefined : data);
+      winningBidsArray.push(PBJS_WINNING_BID);
+      bidViewability.impressionViewableHandler({}, EVENT_OBJ);
+      expect(callBidViewableBidderSpy.callCount).to.equal(0);
+      expect(triggerPixelSpy.callCount).to.equal(0);
+      expect(eventsEmitSpy.getCall(0).args[1]).to.equal(PBJS_WINNING_BID);
     });
   });
 });

@@ -126,6 +126,29 @@ describe('vast trackers', () => {
       expect(unpaired.firstCall.args[1].bidRequest.ortb2Imp.ext.data).to.eql({ open: 1 });
       expect(bidRequest.ortb2Imp.ext.data.closed.id).to.equal('closed');
     });
+
+    it('gives each tracker the bid in its own module version', () => {
+      const labeledBid = {
+        requestId: 'bid',
+        auctionId: 'aid',
+        meta: { items: [{ id: 'open' }, { id: 'closed', ext: { tdl: [TERMS] } }] }
+      };
+      const paired = sinon.stub();
+      const unpaired = sinon.stub();
+      registerVastTrackers(MODULE_TYPE_ANALYTICS, 'paired', paired);
+      registerVastTrackers(MODULE_TYPE_ANALYTICS, 'unpaired', unpaired);
+      getVastTrackers(labeledBid);
+      expect(paired.firstCall.args[0].meta.items.map(item => item.id)).to.eql(['open', 'closed']);
+      expect(unpaired.firstCall.args[0].meta.items.map(item => item.id)).to.eql(['open']);
+      expect(labeledBid.meta.items).to.have.length(2);
+    });
+
+    it('does not call a tracker with a bid that is itself under terms its module has not agreed', () => {
+      const unpaired = sinon.stub();
+      registerVastTrackers(MODULE_TYPE_ANALYTICS, 'unpaired', unpaired);
+      getVastTrackers({ requestId: 'bid', auctionId: 'aid', tdl: [TERMS] });
+      sinon.assert.notCalled(unpaired);
+    });
   });
 
   it('should pass request and auction properties to trackerFn', () => {

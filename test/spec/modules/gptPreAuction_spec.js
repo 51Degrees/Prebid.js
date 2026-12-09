@@ -522,7 +522,7 @@ describe('GPT pre-auction module', () => {
       });
 
       it('hands GPT segments that name terms it has agreed', () => {
-        useRule(['prebid:gam']);
+        useRule(['prebid:gptPreAuction']);
         expect(signals()).to.eql([[{ taxonomy: taxonomies[0], values: ['1', '9'] }]]);
       });
     });

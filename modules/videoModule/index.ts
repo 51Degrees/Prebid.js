@@ -346,9 +346,13 @@ declare module '../../src/prebidGlobal' {
 
 function videoRenderHook(next, args) {
   if (args.bidResponse.mediaType === VIDEO) {
+    // The bid goes to the video player, outside the bundle, so the player is
+    // handed this module's version of it. A bid that is itself an element the
+    // module may not have is left to core.
+    const bid = reads.versionOf(args.bidResponse);
     const adUnit = reads.auctionManager.index.getAdUnit(args.bidResponse);
-    if (adUnit?.video) {
-      getGlobal().videoModule.renderBid(adUnit.video.divId, args.bidResponse);
+    if (bid !== undefined && adUnit?.video) {
+      getGlobal().videoModule.renderBid(adUnit.video.divId, bid);
       next.bail();
       return;
     }
@@ -360,11 +364,9 @@ export function pbVideoFactory() {
   const videoCore = videoCoreFactory();
   const adQueueCoordinator = AdQueueCoordinator(videoCore, events);
   const pbGlobal = getGlobal();
-  // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
-  const pbVideo = PbVideo(videoCore, config.getConfig, reads.pbjs, getHook('requestBids'), events, allVideoEvents, gamSubmoduleFactory, videoImpressionVerifierFactory, adQueueCoordinator, reads.events);
+  const pbVideo = PbVideo(videoCore, reads.config.getConfig, reads.pbjs, getHook('requestBids'), events, allVideoEvents, gamSubmoduleFactory, videoImpressionVerifierFactory, adQueueCoordinator, reads.events);
   pbVideo.init();
   pbGlobal.videoModule = pbVideo;
-  // eslint-disable-next-line prebid/no-unscoped-reads -- core hook, NOT DONE until a hook-level change
   doRender.before(videoRenderHook);
   return pbVideo;
 }

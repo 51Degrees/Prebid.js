@@ -5,6 +5,8 @@ import { attributeValue } from '../../src/utils/xml.js';
 import * as events from '../../src/events.js';
 import { EVENTS } from '../../src/constants.js';
 import adapterManager from '../../src/adapterManager.js';
+import { tdlScope } from '../../src/tdlScope.js';
+import { MODULE_TYPE_BIDDER } from '../../src/activities/modules.js';
 
 /**
  * Collects viewable tracking URLs from bid.eventtrackers for EVENT_TYPE_VIEWABLE (IMG and JS methods).
@@ -52,9 +54,16 @@ export function fireViewabilityPixels(bid) {
 }
 
 export function triggerBidViewable(bid) {
-  fireViewabilityPixels(bid);
-  // trigger respective bidder's onBidViewable handler
-  adapterManager.callBidViewableBidder(bid.adapterCode || bid.bidder, bid);
+  // The bid's own pixels and its bidder's onBidViewable handler send the bid
+  // out to the bidder, so both get the bidder's version of it. Billing and the
+  // BID_VIEWABLE event take core's bid, and the event's receivers get their
+  // own versions where the event is handed to them.
+  const bidder = bid.adapterCode || bid.bidder;
+  const version = tdlScope(MODULE_TYPE_BIDDER, bidder).versionOf(bid);
+  if (version !== undefined) {
+    fireViewabilityPixels(version);
+    adapterManager.callBidViewableBidder(bidder, version);
+  }
   if (bid.deferBilling) {
     adapterManager.triggerBilling(bid);
   }

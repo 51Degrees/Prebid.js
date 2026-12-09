@@ -28,7 +28,6 @@ export function reset() {
 
 export function enable() {
   if (!enabled) {
-    // eslint-disable-next-line prebid/no-unscoped-reads -- core hook, NOT DONE until a hook-level change
     updateVast.before(addTrackersToResponse);
     enabled = true;
   }
@@ -59,14 +58,16 @@ enable();
 
 export function registerVastTrackers(moduleType, moduleName, trackerFn) {
   if (typeof trackerFn === 'function') {
-    // Each tracker reads the auction and the bid request in the version of the
-    // module that registered it.
+    // Each tracker gets the bid, and reads the auction and the bid request, in
+    // the version of the module that registered it, because the URLs it gives
+    // back go into the VAST that the video player loads.
     const reads = tdlScope(moduleType, moduleName);
+    const readBid = (bid) => reads.versionOf(bid);
     const readRequest = (bid) => ({
       auction: reads.auctionManager.index.getAuction(bid).getProperties(),
       bidRequest: reads.auctionManager.index.getBidRequest(bid),
     });
-    vastTrackers.push({ 'moduleType': moduleType, 'moduleName': moduleName, 'trackerFn': trackerFn, readRequest });
+    vastTrackers.push({ 'moduleType': moduleType, 'moduleName': moduleName, 'trackerFn': trackerFn, readBid, readRequest });
   }
 }
 
@@ -180,9 +181,13 @@ export function getVastTrackers(bid) {
       moduleName,
       trackerFn
     }) => isActivityAllowed(ACTIVITY_REPORT_ANALYTICS, activityParams(moduleType, moduleName))
-  ).forEach(({ trackerFn, readRequest }) => {
-    const trackersToAdd = trackerFn(bid, readRequest(bid));
-    mergeTrackersInto(mergedTrackers, trackersToAdd);
+  ).forEach(({ trackerFn, readBid, readRequest }) => {
+    // A tracker is not called for a bid that is itself an element its module
+    // may not have.
+    const version = readBid(bid);
+    if (version !== undefined) {
+      mergeTrackersInto(mergedTrackers, trackerFn(version, readRequest(bid)));
+    }
   });
 
   // Include trackers from bidResponse (vastTrackers and vastImpUrl)

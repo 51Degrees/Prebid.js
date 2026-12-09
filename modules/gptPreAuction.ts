@@ -19,9 +19,8 @@ import type { AdUnit } from '../src/adUnits.ts';
 const MODULE_NAME = 'GPT Pre-Auction';
 export let _currentConfig: any = {};
 let hooksAdded = false;
-// The signals it hands to GPT go to the same ad server as the GAM video
-// module's URL, so it reads under the same receiver name.
-const reads = tdlScope(MODULE_TYPE_PREBID, 'gam');
+// The signals it hands to GPT are made from its own version of the auctions.
+const reads = tdlScope(MODULE_TYPE_PREBID, 'gptPreAuction');
 
 export function getSegments(fpd, sections, segtax) {
   return getSegmentsFn(fpd, sections, segtax);
@@ -33,7 +32,6 @@ export function getSignals(fpd) {
 
 export function getSignalsArrayByAuctionsIds(auctionIds, index = reads.auctionManager.index) {
   const signals = auctionIds
-    // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
     .map(auctionId => index.getAuction({ auctionId })?.getFPD()?.global)
     .map(getSignals)
     .filter(fpd => fpd);
@@ -160,8 +158,9 @@ export const makeBidRequestsHook = (fn, adUnits, ...args) => {
 };
 
 const setPpsConfigFromTargetingSet = (next, targetingSet) => {
-  // set gpt config
-  const auctionsIds = getAuctionsIdsFromTargeting(targetingSet);
+  // The signals go to GPT, so the targeting is read in this module's version
+  // and each auction is found through its scoped reads.
+  const auctionsIds = getAuctionsIdsFromTargeting(reads.versionOf(targetingSet) || {});
   const signals = getSignalsIntersection(getSignalsArrayByAuctionsIds(auctionsIds));
   window.googletag.setConfig && window.googletag.setConfig({ pps: { taxonomies: signals } });
   next(targetingSet);
@@ -204,9 +203,7 @@ const handleSetGptConfig = moduleConfig => {
 
   if (_currentConfig.enabled) {
     if (!hooksAdded) {
-      // eslint-disable-next-line prebid/no-unscoped-reads -- core hook, NOT DONE until a hook-level change
       getHook('makeBidRequests').before(makeBidRequestsHook);
-      // eslint-disable-next-line prebid/no-unscoped-reads -- core hook, NOT DONE until a hook-level change
       getHook('targetingDone').after(setPpsConfigFromTargetingSet);
       hooksAdded = true;
     }

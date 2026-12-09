@@ -26,6 +26,7 @@ import { getGlobal } from '../src/prebidGlobal.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 import { getHook } from '../src/hook.js';
+import { tdlScope } from '../src/tdlScope.js';
 
 const RUBICON_GVL_ID = 52;
 export const storage = getStorageManager({ moduleType: MODULE_TYPE_ANALYTICS, moduleName: 'magnite' });
@@ -653,10 +654,15 @@ export const detectBrowserFromUa = userAgent => {
 };
 
 const magniteAdapter = adapter({ analyticsType: 'endpoint' });
+// The adapter's reads of what the cache hook hands it, under the code the page
+// enables it as.
+let provider;
+const cacheReads = tdlScope(MODULE_TYPE_ANALYTICS, () => provider ?? 'magnite');
 
 magniteAdapter.originEnableAnalytics = magniteAdapter.enableAnalytics;
 function enableMgniAnalytics(config = {}) {
   let error = false;
+  provider = config.provider;
   // endpoint
   endpoint = deepAccess(config, 'options.endpoint');
   if (!endpoint) {
@@ -682,7 +688,6 @@ function enableMgniAnalytics(config = {}) {
   }
 
   // Edge case handler for client side video caching
-  // eslint-disable-next-line prebid/no-unscoped-reads -- core hook, NOT DONE until a hook-level change
   getHook('callPrebidCache').before(callPrebidCacheHook);
 };
 
@@ -691,7 +696,11 @@ function enableMgniAnalytics(config = {}) {
     And if it was we will use the actual bidId instead of the pbsBidId override in our BID_RESPONSE handler
 */
 export function callPrebidCacheHook(fn, auctionInstance, bidResponse, afterBidAdded, videoMediaType) {
-  cache.bidsCachedClientSide.add(bidResponse.adId);
+  // The ad ID is read from this adapter's own version of the bid response.
+  const seen = cacheReads.versionOf(bidResponse);
+  if (seen !== undefined) {
+    cache.bidsCachedClientSide.add(seen.adId);
+  }
   fn.call(this, auctionInstance, bidResponse, afterBidAdded, videoMediaType);
 }
 
