@@ -82,7 +82,10 @@ const resetConfs = () => {
     eventPending: false,
     elementIdMap: {},
     sessionData: {},
-    bidsCachedClientSide: new WeakSet()
+    // ad IDs of the bid responses cached client side. The ID, not the object,
+    // because the BID_RESPONSE event can hand this adapter its own version of
+    // the bid response rather than the object the cache hook sees.
+    bidsCachedClientSide: new Set()
   };
   rubiConf = {
     pvid: generateUUID().slice(0, 8),
@@ -687,7 +690,7 @@ function enableMgniAnalytics(config = {}) {
     And if it was we will use the actual bidId instead of the pbsBidId override in our BID_RESPONSE handler
 */
 export function callPrebidCacheHook(fn, auctionInstance, bidResponse, afterBidAdded, videoMediaType) {
-  cache.bidsCachedClientSide.add(bidResponse);
+  cache.bidsCachedClientSide.add(bidResponse.adId);
   fn.call(this, auctionInstance, bidResponse, afterBidAdded, videoMediaType);
 }
 
@@ -769,7 +772,7 @@ const handleBidResponse = (args, bidStatus) => {
 
   // if pbs gave us back a bidId, we need to use it and update our bidId to PBA
   const pbsBidId = (Number(args.pbsBidId) === 0 ? generateUUID() : args.pbsBidId) || (Number(args.seatBidId) === 0 ? generateUUID() : args.seatBidId);
-  if (pbsBidId && !cache.bidsCachedClientSide.has(args)) {
+  if (pbsBidId && !cache.bidsCachedClientSide.has(args.adId)) {
     bid.pbsBidId = pbsBidId;
   }
 };

@@ -12,6 +12,7 @@ import { server } from 'test/mocks/xhr.js';
 import * as mockGpt from '../integration/faker/googletag.js';
 import { getGlobal } from '../../../src/prebidGlobal.js';
 import { deepAccess } from '../../../src/utils.js';
+import { labeled, withUnpairedRule } from '../../helpers/tdlReads.js';
 
 const events = require('src/events.js');
 const utils = require('src/utils.js');
@@ -1250,6 +1251,32 @@ describe('magnite analytics adapter', function () {
       const message = JSON.parse(request.requestBody);
 
       // Expect the ids sent to server to use the original bidId not the pbsBidId thing
+      expect(message.auctions[0].adUnits[0].bids[0].bidId).to.equal(MOCK.BID_RESPONSE.requestId);
+      expect(message.bidsWon[0].bidId).to.equal(MOCK.BID_RESPONSE.requestId);
+    });
+
+    it('should not use pbsBidId if the bid was client side cached and it is given its own version', function () {
+      withUnpairedRule(sandbox);
+      // bid response holding an element that names terms the adapter has
+      // not agreed, so the adapter's BID_RESPONSE is a copy of it
+      const seatBidResponse = utils.deepClone(MOCK.BID_RESPONSE);
+      seatBidResponse.pbsBidId = 'do-not-use-me';
+      seatBidResponse.labeledData = labeled({ id: 'closed' });
+
+      events.emit(AUCTION_INIT, MOCK.AUCTION_INIT);
+      events.emit(BID_REQUESTED, MOCK.BID_REQUESTED);
+
+      callPrebidCacheHook(() => {}, {}, seatBidResponse);
+
+      events.emit(BID_RESPONSE, seatBidResponse);
+      events.emit(BIDDER_DONE, MOCK.BIDDER_DONE);
+      events.emit(AUCTION_END, MOCK.AUCTION_END);
+      mockGpt.emitEvent(gptSlotRenderEnded0.eventName, gptSlotRenderEnded0.params);
+      events.emit(BID_WON, MOCK.BID_WON);
+      clock.tick(rubiConf.analyticsEventDelay + rubiConf.analyticsProcessDelay);
+
+      expect(server.requests.length).to.equal(1);
+      const message = JSON.parse(server.requests[0].requestBody);
       expect(message.auctions[0].adUnits[0].bids[0].bidId).to.equal(MOCK.BID_RESPONSE.requestId);
       expect(message.bidsWon[0].bidId).to.equal(MOCK.BID_RESPONSE.requestId);
     });
