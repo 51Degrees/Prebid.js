@@ -207,6 +207,8 @@ export const setBidRequestsData = timedAuctionHook('rtd', function setBidRequest
 
   const relevantSubModules = [];
   const prioritySubModules = [];
+  // Each submodule's write scopes, merged back into the request in exitHook.
+  const scopes = [];
   subModules.forEach(sm => {
     if (typeof sm.getBidRequestData !== 'function') {
       return;
@@ -233,20 +235,38 @@ export const setBidRequestsData = timedAuctionHook('rtd', function setBidRequest
   const timeout = shouldDelayAuction ? _moduleConfig.auctionDelay : 0;
   waitTimeout = setTimeout(exitHook, timeout);
   const fpdKey = 'ortb2Fragments';
+  const adUnitsKey = 'adUnits';
 
   relevantSubModules.forEach(sm => {
-    const fpdGuard = guardOrtb2Fragments(reqBidsConfigObj[fpdKey] ?? {}, activityParams(MODULE_TYPE_RTD, sm.name));
-    // submodules need to be able to modify the request object, but we need
-    // to protect the FPD portion of it. Use a proxy that passes through everything
-    // except 'ortb2Fragments'.
+    // The submodule gets its own version of the first party data and the ad units,
+    // under the receiver code rtd:<name>, with every element it may not have left
+    // out. A write to a part the version shares with the request reaches the
+    // request at once, and the next submodule reading shared data sees it. A write
+    // to a copied part is taken back into the request in exitHook, where the left
+    // out elements are kept and one submodule's writes never undo another's.
+    const fpdScope = tdlControl.writeScopeFor(MODULE_TYPE_RTD, sm.name, reqBidsConfigObj[fpdKey] ?? {});
+    const adUnitsScope = tdlControl.writeScopeFor(MODULE_TYPE_RTD, sm.name, reqBidsConfigObj[adUnitsKey]);
+    scopes.push(fpdScope, adUnitsScope);
+    const fpdGuard = guardOrtb2Fragments(fpdScope.version, activityParams(MODULE_TYPE_RTD, sm.name));
+    // submodules need to be able to modify the request object, but we need to
+    // protect the FPD portion of it and give the ad units as the submodule's
+    // version. Use a proxy that passes through everything except those two.
     const request = new Proxy(reqBidsConfigObj, {
       get(target, prop, receiver) {
         if (prop === fpdKey) return fpdGuard;
+        if (prop === adUnitsKey) return adUnitsScope.version;
         return Reflect.get(target, prop, receiver);
       },
       set(target, prop, value, receiver) {
         if (prop === fpdKey) {
           mergeDeep(fpdGuard, value);
+          return true;
+        }
+        if (prop === adUnitsKey && Array.isArray(adUnitsScope.version) && Array.isArray(value)) {
+          // Keep the submodule's ad units in the version it was given, so the merge
+          // back takes them into the request and keeps the left out ad unit elements.
+          adUnitsScope.version.length = 0;
+          value.forEach((adUnit) => adUnitsScope.version.push(adUnit));
           return true;
         }
         return Reflect.set(target, prop, value, receiver);
@@ -291,6 +311,10 @@ export const setBidRequestsData = timedAuctionHook('rtd', function setBidRequest
     }
     isDone = true;
     clearTimeout(waitTimeout);
+    // Take each submodule's writes on its version back into the request, keeping
+    // the elements left out of its version, before the auction goes on. Each
+    // submodule's own changes are applied, so one never undoes another's.
+    scopes.forEach((scope) => scope.mergeBack());
     fn.call(this, reqBidsConfigObj);
   }
 });

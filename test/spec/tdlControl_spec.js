@@ -360,6 +360,278 @@ describe('tdlControl', function() {
     });
   });
 
+  describe('writeScopeFor', function() {
+    // rtd:paired is listed for both terms documents, so it may have everything
+    // and gets the data itself. No other receiver code is listed, so an unpaired
+    // module has every labeled element left out of its version.
+    const DICTIONARY = {
+      [TERMS]: { 'publisher.example': ['rtd:paired'] },
+      [OTHER_TERMS]: { 'publisher.example': ['rtd:paired'] },
+    };
+    const rule = () => tdlControlFactory({ dictionary: DICTIONARY, pageDomain: () => 'publisher.example' });
+    const ids = (list) => list.map((eid) => eid.uids[0].id);
+
+    it('returns the value itself with a no-op mergeBack where the data is not an object', function() {
+      [null, undefined, 5, 'x'].forEach((value) => {
+        const scope = rule().writeScopeFor('rtd', 'unpaired', value);
+        expect(scope.version).to.equal(value);
+        expect(() => scope.mergeBack()).to.not.throw();
+      });
+    });
+
+    it('gives the data itself and a mergeBack with no effect where nothing names terms', function() {
+      const data = { ortb2: { user: { eids: [entry('open')] } } };
+      const before = deepClone(data);
+      const scope = rule().writeScopeFor('rtd', 'unpaired', data);
+      expect(scope.version).to.equal(data);
+      scope.mergeBack();
+      expect(data).to.deep.equal(before);
+    });
+
+    it('gives a paired receiver the data itself so its writes reach the real data', function() {
+      const data = { ortb2: { user: { eids: [entry('open'), entry('closed', [TERMS])] } } };
+      const scope = rule().writeScopeFor('rtd', 'paired', data);
+      expect(scope.version).to.equal(data);
+      scope.version.ortb2.user.eids.push(entry('mine'));
+      scope.mergeBack();
+      expect(ids(data.ortb2.user.eids)).to.deep.equal(['open', 'closed', 'mine']);
+    });
+
+    it('leaves the hidden element out of an unpaired version and keeps it in the real data after mergeBack', function() {
+      const closed = entry('closed', [TERMS]);
+      const data = { ortb2: { user: { eids: [entry('open'), closed] } } };
+      const scope = rule().writeScopeFor('rtd', 'unpaired', data);
+      expect(scope.version).to.not.equal(data);
+      expect(ids(scope.version.ortb2.user.eids)).to.deep.equal(['open']);
+      expect(scope.version.ortb2.user.eids).to.not.include(closed);
+      scope.mergeBack();
+      expect(ids(data.ortb2.user.eids)).to.deep.equal(['open', 'closed']);
+      expect(data.ortb2.user.eids).to.include(closed);
+    });
+
+    it('gives an empty copy where the data itself names terms the receiver may not have', function() {
+      const data = { source: '51d.es', ext: { tdl: [TERMS] }, uids: [{ id: 'closed', atype: 1 }] };
+      const scope = rule().writeScopeFor('rtd', 'unpaired', data);
+      expect(scope.version).to.not.equal(data);
+      expect(scope.version).to.deep.equal({});
+      scope.version.added = 1;
+      expect(() => scope.mergeBack()).to.not.throw();
+      // the real data keeps its own hidden contents
+      expect(data.ext.tdl).to.deep.equal([TERMS]);
+    });
+
+    it('fault 1: an object the receiver writes naming terms cannot expose a hidden sibling, which survives', function() {
+      const closed = entry('closed', [TERMS]);
+      const data = { ortb2: { user: { eids: [entry('open'), closed], name: 'u' } } };
+      const scope = rule().writeScopeFor('rtd', 'unpaired', data);
+      // the hidden sibling is nowhere in the receiver's version
+      expect(ids(scope.version.ortb2.user.eids)).to.deep.equal(['open']);
+      expect(scope.version.ortb2.user.eids).to.not.include(closed);
+      // the receiver writes its own object that names terms
+      scope.version.ortb2.user.mine = { ext: { tdl: [TERMS] }, secret: 1 };
+      // that write gives it no access to the hidden sibling
+      expect(scope.version.ortb2.user.eids).to.not.include(closed);
+      scope.mergeBack();
+      // the hidden element is still in the real data, and the receiver's write is applied
+      expect(data.ortb2.user.eids).to.include(closed);
+      expect(ids(data.ortb2.user.eids)).to.deep.equal(['open', 'closed']);
+      expect(data.ortb2.user.mine).to.deep.equal({ ext: { tdl: [TERMS] }, secret: 1 });
+    });
+
+    it('fault 2: a receiver push and reorder keeps the hidden array item exactly once', function() {
+      const closed = entry('closed', [TERMS]);
+      const data = { ortb2: { user: { eids: [entry('a'), closed, entry('b')] } } };
+      const scope = rule().writeScopeFor('rtd', 'unpaired', data);
+      expect(ids(scope.version.ortb2.user.eids)).to.deep.equal(['a', 'b']);
+      scope.version.ortb2.user.eids.push(entry('mine'));
+      scope.version.ortb2.user.eids.reverse();
+      scope.mergeBack();
+      const result = ids(data.ortb2.user.eids);
+      expect(result.filter((id) => id === 'closed')).to.have.length(1);
+      expect(result).to.have.members(['a', 'b', 'mine', 'closed']);
+      expect(result).to.have.length(4);
+      expect(data.ortb2.user.eids).to.include(closed);
+    });
+
+    it('fault 3: replacing a copied container keeps a deeper hidden element', function() {
+      const closed = entry('closed', [TERMS]);
+      const data = { ortb2: { user: { id: 'u', eids: [entry('open'), closed] } } };
+      const scope = rule().writeScopeFor('rtd', 'unpaired', data);
+      // the receiver throws away the whole user object and writes a fresh one
+      scope.version.ortb2.user = { id: 'fresh', eids: [entry('mine')] };
+      scope.mergeBack();
+      // the receiver's replacement is there
+      expect(data.ortb2.user.id).to.equal('fresh');
+      // but the hidden element deeper inside the replaced container survives, appended once
+      expect(data.ortb2.user.eids).to.include(closed);
+      expect(ids(data.ortb2.user.eids)).to.have.members(['mine', 'closed']);
+      expect(data.ortb2.user.eids.filter((eid) => eid === closed)).to.have.length(1);
+    });
+
+    it('fault 4: a copied container keeps its prototype and non-enumerable keys through write and mergeBack', function() {
+      const proto = { kind: 'user' };
+      const user = Object.create(proto);
+      user.eids = [entry('open'), entry('closed', [TERMS])];
+      Object.defineProperty(user, 'hidden', { value: 'h', enumerable: false, configurable: true, writable: true });
+      const data = { ortb2: { user } };
+      const scope = rule().writeScopeFor('rtd', 'unpaired', data);
+      // the version's copy carries the prototype and the non-enumerable key
+      expect(scope.version.ortb2.user).to.not.equal(user);
+      expect(Object.getPrototypeOf(scope.version.ortb2.user)).to.equal(proto);
+      expect(scope.version.ortb2.user.hidden).to.equal('h');
+      scope.version.ortb2.user.eids.push(entry('mine'));
+      scope.mergeBack();
+      // the real object is reconciled in place, keeping its prototype and non-enumerable key
+      expect(data.ortb2.user).to.equal(user);
+      expect(Object.getPrototypeOf(data.ortb2.user)).to.equal(proto);
+      expect(data.ortb2.user.kind).to.equal('user');
+      expect(data.ortb2.user.hidden).to.equal('h');
+      expect(ids(data.ortb2.user.eids)).to.deep.equal(['open', 'closed', 'mine']);
+    });
+
+    it('fault 5: data that refers back to itself keeps its shape through the version and mergeBack', function() {
+      const user = { eids: [entry('open'), entry('closed', [TERMS])] };
+      user.self = user;
+      const data = { ortb2: { user } };
+      const scope = rule().writeScopeFor('rtd', 'unpaired', data);
+      expect(scope.version.ortb2.user.self).to.equal(scope.version.ortb2.user);
+      expect(ids(scope.version.ortb2.user.eids)).to.deep.equal(['open']);
+      scope.version.ortb2.user.eids.push(entry('mine'));
+      scope.mergeBack();
+      expect(data.ortb2.user.self).to.equal(data.ortb2.user);
+      expect(ids(data.ortb2.user.eids)).to.deep.equal(['open', 'closed', 'mine']);
+    });
+
+    it('fault 6: a throwing getter does not throw during build or mergeBack', function() {
+      const closed = entry('closed', [TERMS]);
+      const unreadable = { source: 'x' };
+      Object.defineProperty(unreadable, 'ext', { enumerable: true, get: () => { throw new Error('getter'); } });
+      const data = { ortb2: { user: { eids: [entry('open'), closed, unreadable] } } };
+      let scope;
+      expect(() => { scope = rule().writeScopeFor('rtd', 'unpaired', data); }).to.not.throw();
+      // both the withheld element and the one whose terms cannot be read are gone from the version
+      expect(ids(scope.version.ortb2.user.eids)).to.deep.equal(['open']);
+      scope.version.ortb2.user.eids.push(entry('mine'));
+      expect(() => scope.mergeBack()).to.not.throw();
+      // both hidden ones survive in the real data, with the receiver's write.
+      // indexOf is used rather than chai include, which reads every property to
+      // build its message and would itself trip the throwing getter.
+      expect(data.ortb2.user.eids.indexOf(closed)).to.be.greaterThan(-1);
+      expect(data.ortb2.user.eids.indexOf(unreadable)).to.be.greaterThan(-1);
+      expect(ids(data.ortb2.user.eids.filter((eid) => eid !== unreadable))).to.have.members(['open', 'closed', 'mine']);
+    });
+
+    it('reaches the real data through both a shared part and a copied part', function() {
+      const closed = entry('closed', [TERMS]);
+      const data = { ortb2: { site: { page: 'p' }, user: { eids: [entry('open'), closed] } } };
+      const scope = rule().writeScopeFor('rtd', 'unpaired', data);
+      // site holds no hidden element, so it is shared with the real data
+      expect(scope.version.ortb2.site).to.equal(data.ortb2.site);
+      // user is on the path to the hidden element, so it is a copy
+      expect(scope.version.ortb2.user).to.not.equal(data.ortb2.user);
+      // a write through the shared part reaches the real data at once
+      scope.version.ortb2.site.keywords = 'k';
+      expect(data.ortb2.site.keywords).to.equal('k');
+      // a write through the copied part reaches the real data after mergeBack
+      scope.version.ortb2.user.eids.push(entry('mine'));
+      scope.mergeBack();
+      expect(data.ortb2.site.keywords).to.equal('k');
+      expect(ids(data.ortb2.user.eids)).to.have.members(['open', 'closed', 'mine']);
+    });
+
+    it('keeps a hidden element deeper inside an array item the module rebuilds', function() {
+      const hidden = { seg: 1, ext: { tdl: [TERMS] } };
+      const adUnits = [{ code: 'slot', ortb2Imp: { ext: { data: hidden, other: 1 } } }];
+      const scope = rule().writeScopeFor('rtd', 'unpaired', adUnits);
+      expect(scope.version[0].ortb2Imp.ext.data).to.equal(undefined);
+      // the module rebuilds the ad unit from what it was handed (a common idiom)
+      scope.version[0] = { code: 'slot', ortb2Imp: { ext: { enriched: 1 } } };
+      scope.mergeBack();
+      // the hidden element is still somewhere in the real ad units
+      const found = adUnits.some((adUnit) => adUnit && adUnit.ortb2Imp && adUnit.ortb2Imp.ext && adUnit.ortb2Imp.ext.data === hidden);
+      expect(found).to.equal(true);
+      // the module's rebuilt ad unit is there too
+      expect(adUnits.some((adUnit) => adUnit.ortb2Imp && adUnit.ortb2Imp.ext && adUnit.ortb2Imp.ext.enriched === 1)).to.equal(true);
+    });
+
+    it('keeps a hidden element deeper inside a copied container the module deletes', function() {
+      const hidden = { x: 1, ext: { tdl: [TERMS] } };
+      const data = { a: { inner: { data: hidden, other: 2 } }, keep: 1 };
+      const scope = rule().writeScopeFor('rtd', 'unpaired', data);
+      // the module deletes the whole container it was handed
+      delete scope.version.a;
+      scope.mergeBack();
+      // the hidden element survives, and the unrelated key is untouched
+      expect(data.a.inner.data).to.equal(hidden);
+      expect(data.keep).to.equal(1);
+    });
+
+    it('does not undo another module writing the same copied container', function() {
+      const r = rule();
+      const data = { user: { eids: [entry('open'), entry('closed', [TERMS])], name: 'u' } };
+      const first = r.writeScopeFor('rtd', 'unpaired', data);
+      const second = r.writeScopeFor('rtd', 'unpaired', data);
+      // both modules were handed their own version before either merged back
+      first.version.user.fromFirst = 1;
+      first.version.user.eids.push(entry('a'));
+      second.version.user.fromSecond = 2;
+      second.version.user.eids.push(entry('b'));
+      first.mergeBack();
+      second.mergeBack();
+      // both modules' writes land, and the hidden element is kept once
+      expect(data.user.fromFirst).to.equal(1);
+      expect(data.user.fromSecond).to.equal(2);
+      expect(ids(data.user.eids)).to.have.members(['open', 'closed', 'a', 'b']);
+      expect(ids(data.user.eids).filter((id) => id === 'closed')).to.have.length(1);
+    });
+
+    it('does not loop forever salvaging a copied container that refers back to itself', function() {
+      const hidden = { ext: { tdl: [TERMS] } };
+      const cycle = { data: hidden };
+      cycle.self = cycle;
+      const data = { holder: cycle, keep: 1 };
+      const scope = rule().writeScopeFor('rtd', 'unpaired', data);
+      delete scope.version.holder;
+      expect(() => scope.mergeBack()).to.not.throw();
+      expect(data.keep).to.equal(1);
+    });
+
+    const occurrences = (root, target) => {
+      let count = 0;
+      const seen = new Set();
+      const visit = (node) => {
+        if (node == null || typeof node !== 'object' || seen.has(node)) return;
+        seen.add(node);
+        if (node === target) count += 1;
+        Object.keys(node).forEach((key) => visit(node[key]));
+      };
+      visit(root);
+      return count;
+    };
+
+    it('does not duplicate a hidden element when the module moves a copied container to another key', function() {
+      const closed = entry('closed', [TERMS]);
+      const data = { user: { eids: [entry('open'), closed], name: 'u' }, keep: 1 };
+      const scope = rule().writeScopeFor('rtd', 'unpaired', data);
+      scope.version.user2 = scope.version.user;
+      delete scope.version.user;
+      scope.mergeBack();
+      expect(occurrences(data, closed)).to.equal(1);
+      expect(data.user).to.equal(undefined);
+      expect(data.user2.eids.indexOf(closed)).to.be.greaterThan(-1);
+    });
+
+    it('keeps a hidden element when the module overwrites a copied slot with another copied one', function() {
+      const w = { seg: 'secret', ext: { tdl: [TERMS] } };
+      const p = { v: 1, ext: { tdl: [TERMS] } };
+      const data = { user: { id: 'u', holder: { data: w } }, site: { id: 's', holder: { priv: p } } };
+      const scope = rule().writeScopeFor('rtd', 'unpaired', data);
+      scope.version.user = scope.version.site;
+      expect(() => scope.mergeBack()).to.not.throw();
+      expect(occurrences(data, w)).to.be.greaterThan(0);
+    });
+  });
+
   describe('share', function() {
     const receiversFor = (trees = {}) => ({
       yes: { allowed: () => true, tree: trees.yes },

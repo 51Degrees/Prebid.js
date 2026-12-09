@@ -860,4 +860,100 @@ describe('Real time module', function () {
       });
     });
   });
+
+  describe('TDL control in setBidRequestsData', () => {
+    const TERMS = 'https://m4ow.uk/mtm/2.txt';
+    let tdlSandbox, paired, unpaired;
+
+    // Drives the getBidRequestData hook and resolves once core proceeds, which is
+    // after every collected scope has been merged back into the real request.
+    function runHook(reqBidsConfigObj) {
+      return new Promise((resolve) => {
+        rtdModule.setBidRequestsData(() => resolve(reqBidsConfigObj), reqBidsConfigObj);
+      });
+    }
+
+    beforeEach(() => {
+      tdlSandbox = sinon.createSandbox();
+      // rtd:paired is listed for the publisher, rtd:unpaired is not, so a labeled
+      // element reaches the paired submodule but is left out of the unpaired one.
+      const rule = tdlControlFactory({
+        dictionary: { [TERMS]: { 'publisher.example': ['rtd:paired'] } },
+        pageDomain: () => 'publisher.example',
+      });
+      tdlSandbox.stub(tdlControl, 'writeScopeFor').callsFake(rule.writeScopeFor);
+      paired = { name: 'paired', init: () => true, getBidRequestData: (req, done) => done() };
+      unpaired = { name: 'unpaired', init: () => true, getBidRequestData: (req, done) => done() };
+      [paired, unpaired].forEach((sm) => rtdModule.attachRealTimeDataProvider(sm));
+      rtdModule.init(config);
+      // paired is configured first, so it hands off before unpaired.
+      config.setConfig({ realTimeData: { dataProviders: [{ name: 'paired' }, { name: 'unpaired' }] } });
+    });
+
+    afterEach(() => {
+      [paired, unpaired].forEach((sm) => rtdModule.detachRealTimeDataProvider(sm));
+      config.resetConfig();
+      tdlSandbox.restore();
+    });
+
+    it('gives an unpaired submodule adUnits with the hidden element removed, which it cannot expose', async () => {
+      const seg = { seg: 1, tdl: [TERMS] };
+      const reqBidsConfigObj = {
+        adUnits: [{ code: 'slot', ortb2Imp: { ext: { data: seg } } }],
+        ortb2Fragments: { global: {}, bidder: {} },
+      };
+      let seenByUnpaired = 'unset';
+      unpaired.getBidRequestData = (req, done) => {
+        seenByUnpaired = req.adUnits[0].ortb2Imp.ext.data;
+        // writing an object that names the same terms must not bring the hidden one back
+        req.adUnits[0].ortb2Imp.ext.mine = { tdl: [TERMS], note: 'x' };
+        done();
+      };
+      await runHook(reqBidsConfigObj);
+      expect(seenByUnpaired).to.not.exist;
+      // the hidden element survives in the real adUnits
+      expect(reqBidsConfigObj.adUnits[0].ortb2Imp.ext.data).to.eql(seg);
+      // the unpaired submodule's own write is applied
+      expect(reqBidsConfigObj.adUnits[0].ortb2Imp.ext.mine).to.eql({ tdl: [TERMS], note: 'x' });
+    });
+
+    it('lets a paired submodule write to the real fragments and keeps hidden elements after the hook', async () => {
+      const hidden = { seg: 1, tdl: [TERMS] };
+      const reqBidsConfigObj = {
+        adUnits: [],
+        ortb2Fragments: { global: { site: { ext: { data: hidden } } }, bidder: {} },
+      };
+      paired.getBidRequestData = (req, done) => {
+        // a write a paired submodule makes on an unprotected path reaches the real fragments
+        req.ortb2Fragments.global.site.name = 'paired-site';
+        done();
+      };
+      await runHook(reqBidsConfigObj);
+      expect(reqBidsConfigObj.ortb2Fragments.global.site.name).to.equal('paired-site');
+      // the hidden element is still in the real fragments after the hook completes
+      expect(reqBidsConfigObj.ortb2Fragments.global.site.ext.data).to.eql(hidden);
+    });
+
+    it('does not give a later unpaired submodule a labeled element an earlier paired submodule added', async () => {
+      const reqBidsConfigObj = {
+        adUnits: [{ code: 'slot', ortb2Imp: { ext: {} } }],
+        ortb2Fragments: { global: {}, bidder: {} },
+      };
+      let unpairedSaw = 'unset';
+      paired.getBidRequestData = (req, done) => {
+        // paired may have the terms, so it adds a labeled element to the shared adUnits
+        req.adUnits[0].ortb2Imp.ext.data = { seg: 9, tdl: [TERMS] };
+        done();
+      };
+      unpaired.getBidRequestData = (req, done) => {
+        unpairedSaw = req.adUnits[0].ortb2Imp.ext.data;
+        done();
+      };
+      await runHook(reqBidsConfigObj);
+      // the labeled element the paired submodule added in the same hand-off must not reach the unpaired one
+      expect(unpairedSaw).to.not.exist;
+      // but it is present in the real adUnits
+      expect(reqBidsConfigObj.adUnits[0].ortb2Imp.ext.data).to.eql({ seg: 9, tdl: [TERMS] });
+    });
+  });
 });
