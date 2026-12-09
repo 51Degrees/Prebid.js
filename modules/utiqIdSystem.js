@@ -9,7 +9,7 @@ import { submodule } from '../src/hook.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { MODULE_TYPE_UID } from '../src/activities/modules.js';
 import { findUtiqService } from "../libraries/utiqUtils/utiqUtils.ts";
-import { getGlobal } from '../src/prebidGlobal.js';
+import { tdlScope } from '../src/tdlScope.js';
 
 /**
  * @typedef {import('../modules/userId/index.js').Submodule} Submodule
@@ -181,7 +181,7 @@ export const utiqIdSubmodule = {
   }
 };
 
-const pbjsGlobal = getGlobal();
+const pbjsGlobal = tdlScope(MODULE_TYPE_UID, MODULE_NAME).pbjs;
 const refreshUserIds = pbjsGlobal && typeof pbjsGlobal.refreshUserIds === 'function'
   ? pbjsGlobal.refreshUserIds.bind(pbjsGlobal)
   : () => {};
