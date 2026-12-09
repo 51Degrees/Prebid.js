@@ -3,6 +3,8 @@ import { loadExternalScriptStub } from 'test/mocks/adloaderStub.js';
 import * as utils from '../../../src/utils.js';
 import * as hook from '../../../src/hook.js';
 import * as refererDetection from '../../../src/refererDetection.js';
+import { getGlobal } from '../../../src/prebidGlobal.js';
+import { tdlControl, tdlControlFactory } from '../../../src/tdlControl.js';
 
 import { __TEST__ } from '../../../modules/panxoRtdProvider.js';
 
@@ -86,10 +88,34 @@ describe('panxo RTD module', function () {
       expect(connectSpy.calledOnce).to.be.true;
 
       const args = connectSpy.getCall(0).args;
-      // the submodule's scoped view of the pbjs global, which inherits from it
-      expect(args[0]).to.have.property('cmd');
-      expect(args[0]).to.have.property('que');
+      // the submodule's own view of the pbjs global, with no way to the
+      // global itself, whose command queue pushes onto the page's queue
+      expect(Object.getPrototypeOf(args[0])).to.equal(null);
+      const command = () => {};
+      const pushed = sandbox.stub(getGlobal().cmd, 'push');
+      args[0].cmd.push(command);
+      sinon.assert.calledOnceWithExactly(pushed, command);
       expect(args[1]).to.be.equal(onImplMessage);
+    });
+
+    it('hands the script a global whose ad units leave out unpaired data', function () {
+      const TERMS = 'https://m4ow.uk/mtm/2.txt';
+      sandbox.stub(tdlControl, 'versionFor').callsFake(tdlControlFactory({
+        dictionary: { [TERMS]: { 'publisher.example': [] } },
+        pageDomain: () => 'www.publisher.example',
+        deny: () => ({}),
+        hostsForBidder: () => [],
+      }).versionFor);
+      const savedAdUnits = getGlobal().adUnits;
+      getGlobal().adUnits = [{ code: 'slot', ortb2Imp: { ext: { data: { tdl: [TERMS], segment: 's' } } } }];
+      try {
+        load({ params: { siteId: validSiteId } });
+        const handed = connectSpy.getCall(0).args[0];
+        expect(handed.adUnits[0].ortb2Imp.ext).to.deep.equal({});
+        expect(getGlobal().adUnits[0].ortb2Imp.ext.data.segment).to.equal('s');
+      } finally {
+        getGlobal().adUnits = savedAdUnits;
+      }
     });
 
     it('should flush pending callbacks when bridge is unavailable', function () {

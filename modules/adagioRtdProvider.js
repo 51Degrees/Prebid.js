@@ -30,7 +30,6 @@ import { _ADAGIO, getBestWindowForAdagio } from '../libraries/adagioUtils/adagio
 import { getGptSlotInfoForAdUnitCode } from '../libraries/gptUtils/gptUtils.js';
 import { getBoundingClientRect } from '../libraries/boundingClientRect/boundingClientRect.js';
 
-import { getGlobalVarName } from '../src/buildOptions.js';
 import { tdlScope } from '../src/tdlScope.js';
 
 /**
@@ -456,7 +455,6 @@ function storeRequestInAdagioNS(bid, config) {
       bidderRequestsCount,
       ortb2: ortb2Data,
       ortb2Imp: ortb2ImpData,
-      localPbjs: getGlobalVarName(),
       localPbjsRef: reads.pbjs,
       organizationId,
       site

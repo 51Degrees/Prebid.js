@@ -93,6 +93,12 @@ const LOG_PREFIX = '[mileRtdProvider]';
 const DEFAULT_ENGINE_GLOBAL = 'mileRtdRuntime';
 
 let moduleParams: ModuleParams = {};
+// The targeting each auction's ad units get, by auction ID and ad unit code.
+// The RTD module writes it onto the auction's own ad units at auction end,
+// through getTargetingData. The ad units this submodule reads can be copies
+// where they hold data it may not have, so a write to them can miss the
+// auction.
+const targetingByAuction = new Map<string, Record<string, Record<string, TargetingValue>>>();
 let engineLoadPromise: Promise<boolean> | null = null;
 
 function isRuntimeEngine(value: unknown): value is MileRuntimeEngine {
@@ -198,25 +204,66 @@ function extractAuctionSnapshot(auctionDetails: AuctionDetails): AuctionSnapshot
   return { adUnitCodes: auctionDetails.adUnitCodes || [] };
 }
 
+function keepTargeting(
+  auctionId: string | undefined,
+  targetingByAdUnit: TargetingByAdUnit,
+  adUnits: AdUnitLike[]
+): void {
+  if (auctionId == null) return;
+  const kept = targetingByAuction.get(auctionId) || {};
+  adUnits.forEach((adUnit) => {
+    const targetingValue = getAdUnitTargetingValue(adUnit, targetingByAdUnit);
+    if (adUnit.code != null && targetingValue != null) {
+      kept[adUnit.code] = { [TARGETING_KEY]: targetingValue };
+    }
+  });
+  targetingByAuction.set(auctionId, kept);
+}
+
 function applyRuntimeTargeting(
   auctionSnapshot: AuctionSnapshot,
   context: RuntimeContext,
-  adUnits: AdUnitLike[] = []
+  adUnits: AdUnitLike[] = [],
+  auctionId?: string
 ): Promise<void> {
   return getTargetingFromRuntime(auctionSnapshot, context).then((targetingByAdUnit) => {
     if (targetingByAdUnit && Object.keys(targetingByAdUnit).length > 0) {
       setAdUnitTargeting(targetingByAdUnit, adUnits);
+      keepTargeting(auctionId, targetingByAdUnit, adUnits);
     }
   });
 }
 
-export function onAuctionInitEvent(auctionDetails: Partial<AuctionDetails> = {}): void {
+/**
+ * The targeting kept for the auction's ad units, which the RTD module writes
+ * onto the auction's own ad units.
+ */
+export function getTargetingData(
+  adUnitCodes: string[],
+  _config?: unknown,
+  _userConsent?: unknown,
+  auction?: { auctionId?: string }
+): Record<string, Record<string, TargetingValue>> {
+  const auctionId = auction?.auctionId;
+  const kept = (auctionId != null && targetingByAuction.get(auctionId)) || {};
+  if (auctionId != null) targetingByAuction.delete(auctionId);
+  const targeting: Record<string, Record<string, TargetingValue>> = {};
+  (adUnitCodes || []).forEach((code) => {
+    if (kept[code]) targeting[code] = kept[code];
+  });
+  return targeting;
+}
+
+export function onAuctionInitEvent(auctionDetails: Partial<AuctionDetails> & { auctionId?: string } = {}): void {
+  const auctionId = auctionDetails.adUnitCodes?.length
+    ? auctionDetails.auctionId
+    : reads.auctionManager.getLastAuctionId();
   const snapshotDetails = auctionDetails.adUnitCodes?.length
     ? (auctionDetails as AuctionDetails)
-    : buildAuctionDetailsFromAuction({ auctionId: reads.auctionManager.getLastAuctionId() });
+    : buildAuctionDetailsFromAuction({ auctionId });
   if (!snapshotDetails.adUnitCodes?.length) return;
   const auctionSnapshot = extractAuctionSnapshot(snapshotDetails);
-  applyRuntimeTargeting(auctionSnapshot, { mode: 'auctionInit' }, snapshotDetails.adUnits as AdUnitLike[]);
+  applyRuntimeTargeting(auctionSnapshot, { mode: 'auctionInit' }, snapshotDetails.adUnits as AdUnitLike[], auctionId);
 }
 
 export function onBidResponseEvent(
@@ -235,7 +282,8 @@ export function onBidResponseEvent(
   applyRuntimeTargeting(
     auctionSnapshot,
     { mode: 'bidResponse', bidResponse: bidResponse as Bid },
-    auctionDetails.adUnits as AdUnitLike[]
+    auctionDetails.adUnits as AdUnitLike[],
+    bidResponse.auctionId
   );
 }
 
@@ -253,6 +301,7 @@ export const mileRtdSubmodule: MileRtdProviderSpec = {
   name: SUBMODULE_NAME,
   init,
   onAuctionInitEvent,
+  getTargetingData,
   onBidResponseEvent: (bidResponse, config, userConsent) => onBidResponseEvent(bidResponse, config, userConsent),
 };
 

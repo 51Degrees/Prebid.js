@@ -3,6 +3,8 @@ import { loadExternalScriptStub } from 'test/mocks/adloaderStub.js';
 import * as utils from '../../../src/utils.js';
 import * as hook from '../../../src/hook.js';
 import * as refererDetection from '../../../src/refererDetection.js';
+import { getGlobal } from '../../../src/prebidGlobal.js';
+import { tdlControl, tdlControlFactory } from '../../../src/tdlControl.js';
 
 import { __TEST__ } from '../../../modules/humansecurityRtdProvider.js';
 
@@ -52,9 +54,33 @@ describe('humansecurity RTD module', function () {
       const callback = loadExternalScriptStub.getCall(0).args[3];
       expect(callback).to.be.a('function');
       const args = connectSpy.getCall(0).args;
-      // the submodule's scoped view of the pbjs global, which inherits from it
-      expect(args[0]).to.have.property('cmd');
-      expect(args[0]).to.have.property('que');
+      // the submodule's own view of the pbjs global, with no way to the
+      // global itself, whose command queue pushes onto the page's queue
+      expect(Object.getPrototypeOf(args[0])).to.equal(null);
+      const command = () => {};
+      const pushed = sandbox.stub(getGlobal().cmd, 'push');
+      args[0].cmd.push(command);
+      sinon.assert.calledOnceWithExactly(pushed, command);
+    });
+
+    it('hands the script a global whose ad units leave out unpaired data', function () {
+      const TERMS = 'https://m4ow.uk/mtm/2.txt';
+      sandbox.stub(tdlControl, 'versionFor').callsFake(tdlControlFactory({
+        dictionary: { [TERMS]: { 'publisher.example': [] } },
+        pageDomain: () => 'www.publisher.example',
+        deny: () => ({}),
+        hostsForBidder: () => [],
+      }).versionFor);
+      const savedAdUnits = getGlobal().adUnits;
+      getGlobal().adUnits = [{ code: 'slot', ortb2Imp: { ext: { data: { tdl: [TERMS], segment: 's' } } } }];
+      try {
+        load({});
+        const handed = connectSpy.getCall(0).args[0];
+        expect(handed.adUnits[0].ortb2Imp.ext).to.deep.equal({});
+        expect(getGlobal().adUnits[0].ortb2Imp.ext.data.segment).to.equal('s');
+      } finally {
+        getGlobal().adUnits = savedAdUnits;
+      }
     });
 
     it('should accept valid configurations', function () {

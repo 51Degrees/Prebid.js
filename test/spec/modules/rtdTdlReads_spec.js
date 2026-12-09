@@ -8,7 +8,7 @@ import { getGlobal } from 'src/prebidGlobal.js';
 import { tdlControl, tdlControlFactory } from 'src/tdlControl.js';
 import { medianetRtdModule } from 'modules/medianetRtdProvider.js';
 import { createRtdSubmodule } from 'modules/humansecurityMalvDefenseRtdProvider.js';
-import { onBidResponseEvent as mileOnBidResponse } from 'modules/mileRtdProvider.js';
+import { mileRtdSubmodule, onBidResponseEvent as mileOnBidResponse } from 'modules/mileRtdProvider.js';
 
 // RTD submodules that read shared request data themselves get their own
 // version of it, with every element that names terms the submodule and the
@@ -106,10 +106,15 @@ describe('RTD submodule reads of shared request data', function () {
       events.off(EVENTS.BILLABLE_EVENT, onBillable);
     });
 
-    it('is not told of a winning bid that names unpaired terms', function () {
-      events.emit(EVENTS.BID_WON, { auctionId: 'labeled', ext: { tdl: [TERMS] } });
-      events.emit(EVENTS.BID_WON, { auctionId: 'plain' });
-      expect(billable.map((event) => event.auctionId)).to.deep.equal(['plain']);
+    it('bills a winning bid that holds unpaired data under the bid\'s own ids', function () {
+      events.emit(EVENTS.BID_WON, {
+        auctionId: 'a1',
+        transactionId: 't1',
+        requestId: 'r1',
+        meta: { tdl: [TERMS], segment: 's' },
+      });
+      expect(billable.map(({ auctionId, transactionId, bidId }) => ({ auctionId, transactionId, bidId })))
+        .to.deep.equal([{ auctionId: 'a1', transactionId: 't1', bidId: 'r1' }]);
     });
   });
 
@@ -129,11 +134,21 @@ describe('RTD submodule reads of shared request data', function () {
 
     afterEach(function () {
       delete window.mileRtdRuntimeUtils;
+      delete window.mileRtdRuntime;
     });
 
     it('reads the auction ad units in its version', function () {
       mileOnBidResponse({ adUnitCode: 'slot', auctionId: 'a1' }, {}, {});
       expect(snapshotOf.args[0][0].adUnits[0].ortb2Imp.ext).to.deep.equal({});
+    });
+
+    it('gives its targeting for a labeled ad unit to the auction, not to its copy', async function () {
+      window.mileRtdRuntime = { getMileTargetingByAdUnit: () => ({ slot: 'segA' }) };
+      mileOnBidResponse({ adUnitCode: 'slot', auctionId: 'a1' }, {}, {});
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      // The RTD module writes this answer onto the auction's own ad units.
+      expect(mileRtdSubmodule.getTargetingData(['slot'], {}, {}, { auctionId: 'a1' }))
+        .to.deep.equal({ slot: { mile_rtd: 'segA' } });
     });
 
     it('reads the labeled data where it is paired', function () {
