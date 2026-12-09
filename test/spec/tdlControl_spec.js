@@ -127,14 +127,60 @@ describe('tdlControl', function() {
       expect(seen.first.user).to.equal(seen.second.user);
     });
 
-    it('ends on data that refers back to itself, leaving the reference out of the copy', function() {
-      const auction = { adUnits: [{ code: 'slot', ortb2Imp: { ext: { data: { tdl: [TERMS] } } } }] };
+    it('copies data that refers back to itself with the same shape', function() {
+      const auction = { adUnits: [{ code: 'slot', ortb2Imp: { ext: { data: { tdl: [TERMS] } } } }], other: { kept: 1 } };
       auction.adUnits[0].auction = auction;
+      auction.other.auction = auction;
       const seen = view(auction, only());
-      expect(seen.adUnits[0]).to.deep.equal({ code: 'slot', ortb2Imp: { ext: {} } });
+      expect(seen).to.not.equal(auction);
+      expect(seen.adUnits[0].ortb2Imp).to.deep.equal({ ext: {} });
+      expect(seen.adUnits[0].auction).to.equal(seen);
+      expect(seen.other.auction).to.equal(seen);
+      expect(seen.other.kept).to.equal(1);
+      expect(auction.adUnits[0].auction).to.equal(auction);
+      expect(auction.adUnits[0].ortb2Imp.ext.data).to.deep.equal({ tdl: [TERMS] });
       const plain = { adUnits: [{ code: 'slot' }] };
       plain.adUnits[0].auction = plain;
       expect(view(plain, only())).to.equal(plain);
+    });
+
+    it('gives a copied object the prototype and the symbol properties of the object', function() {
+      class Metrics {
+        constructor() {
+          this.eids = [entry('closed', [TERMS])];
+        }
+
+        count() {
+          return this.eids.length;
+        }
+      }
+      const mark = Symbol('mark');
+      const metrics = new Metrics();
+      metrics[mark] = 'kept';
+      const seen = view({ metrics }, only());
+      expect(seen.metrics).to.not.equal(metrics);
+      expect(seen.metrics).to.be.instanceOf(Metrics);
+      expect(seen.metrics.count()).to.equal(0);
+      expect(seen.metrics[mark]).to.equal('kept');
+      expect(metrics.count()).to.equal(1);
+    });
+
+    it('takes a getter that throws to give nothing', function() {
+      const broken = { bidder: 'a' };
+      Object.defineProperty(broken, 'fails', { get: () => { throw new Error('getter'); } });
+      const plain = { bids: [broken] };
+      expect(view(plain, only())).to.equal(plain);
+      const payload = { bids: [broken], eids: [entry('closed', [TERMS])] };
+      const seen = view(payload, only());
+      expect(seen.eids).to.deep.equal([]);
+      expect(seen.bids).to.equal(payload.bids);
+    });
+
+    it('leaves out each element a getter gives, also where it gives a new list each time', function() {
+      const bid = { bidder: 'a' };
+      Object.defineProperty(bid, 'userIdAsEids', { configurable: true, get: () => [entry('open'), entry('closed', [TERMS])] });
+      const seen = view({ bids: [bid] }, only());
+      expect(seen.bids[0].userIdAsEids).to.deep.equal([entry('open')]);
     });
 
     it('reads a property that is not enumerable, and keeps it so in the copy', function() {

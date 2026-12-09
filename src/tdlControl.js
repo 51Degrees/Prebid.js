@@ -176,24 +176,18 @@ function holdsWithheld(node, allowed, seen = new Set()) {
       return true;
     }
   }
-  return Object.getOwnPropertyNames(node).some((key) => holdsWithheld(node[key], allowed, seen));
+  return Object.getOwnPropertyNames(node).some((key) => holdsWithheld(read(node, key), allowed, seen));
 }
 
-// A copy of an object in which each property named in `kept` has the value
-// given there, or is absent where that value is `withheld`. Every other
-// property the object has of its own is carried over as it is defined, so one
-// that is not enumerable, or is read through a getter, stays that way.
-function copyWith(node, kept, withheld) {
-  const copy = {};
-  Object.getOwnPropertyNames(node).forEach((key) => {
-    const descriptor = Object.getOwnPropertyDescriptor(node, key);
-    if (!kept.has(key)) {
-      Object.defineProperty(copy, key, descriptor);
-    } else if (kept.get(key) !== withheld) {
-      Object.defineProperty(copy, key, { value: kept.get(key), enumerable: descriptor.enumerable, writable: true, configurable: true });
-    }
-  });
-  return copy;
+// What a property of an object gives when it is read. A getter that throws
+// gives nothing, so that reading request data for the rule never stops an
+// auction.
+function read(node, key) {
+  try {
+    return node[key];
+  } catch (e) {
+    return undefined;
+  }
 }
 
 /**
@@ -202,12 +196,13 @@ function copyWith(node, kept, withheld) {
  * such an element holds. The data itself is not changed.
  *
  * Data in which the receiver may have everything is answered as it is, with
- * nothing copied. Otherwise each list and object on the way to a left out
- * element is copied, and the parts that hold none are the same objects the
- * data holds. A property read through a getter has the value it gave when the
- * copy was made. A reference from inside the data back to an object that
- * holds it is left out of the copy, because the copy of that object is not
- * complete when the reference is reached.
+ * nothing copied. Otherwise each list and object that holds a left out
+ * element, at any depth, is copied, and the parts that hold none are the same
+ * objects the data holds. A copy of an object has the object's prototype and
+ * its other properties as they are defined. A property read through a getter
+ * that gave a part with a left out element has, in the copy, the value it gave
+ * when the copy was made. Data that refers back to itself is copied with the
+ * same shape, each reference leading to the copy of what it led to.
  *
  * @param {*} data the data, such as the payload of an event
  * @param {function(string[]): boolean} allowed whether the receiver may have
@@ -219,57 +214,89 @@ export function view(data, allowed) {
   if (!holdsWithheld(data, allowed)) {
     return data;
   }
-  const WITHHELD = {};
-  const open = new Set();
-  const copies = new Map();
-  const walk = (node) => {
+
+  // Every list and object in the data is read once, keeping what each of its
+  // properties gave, which of them are elements the receiver may not have,
+  // and which lists and objects hold each one.
+  const children = new Map();
+  const holders = new Map();
+  const withheld = new Set();
+  const visit = (node, holder) => {
+    if (node == null || typeof node !== 'object') {
+      return;
+    }
     const isList = Array.isArray(node);
     if (!isList && !isPlainObject(node)) {
-      return node;
+      return;
     }
-    if (open.has(node)) {
-      return WITHHELD;
+    if (holders.has(node)) {
+      holders.get(node).push(holder);
+      return;
     }
-    if (copies.has(node)) {
-      return copies.get(node);
-    }
+    holders.set(node, [holder]);
     if (!isList) {
       const terms = termsOf(node);
       if (terms.length > 0 && !allowed(terms)) {
-        return WITHHELD;
+        withheld.add(node);
+        return;
       }
     }
-    open.add(node);
-    let copy = null;
+    const found = [];
     if (isList) {
-      node.forEach((item, i) => {
-        const kept = walk(item);
-        if (kept !== item && copy == null) {
-          copy = node.slice(0, i);
-        }
-        if (copy != null && kept !== WITHHELD) {
-          copy.push(kept);
-        }
-      });
+      node.forEach((item) => found.push([null, item]));
     } else {
-      const changed = new Map();
-      Object.getOwnPropertyNames(node).forEach((key) => {
-        const value = node[key];
-        const kept = walk(value);
-        if (kept !== value) {
-          changed.set(key, kept);
+      Object.getOwnPropertyNames(node).forEach((key) => found.push([key, read(node, key)]));
+    }
+    children.set(node, found);
+    found.forEach(([, value]) => visit(value, node));
+  };
+  visit(data, null);
+  if (withheld.has(data)) {
+    return undefined;
+  }
+
+  // A list or object is copied where it holds a left out element, or holds
+  // something that is copied.
+  const copied = new Set();
+  const pending = Array.from(withheld);
+  while (pending.length > 0) {
+    holders.get(pending.pop()).forEach((holder) => {
+      if (holder != null && !copied.has(holder)) {
+        copied.add(holder);
+        pending.push(holder);
+      }
+    });
+  }
+
+  // Each copy is made empty first and filled afterwards, so that a reference
+  // back to an object that holds it leads to that object's copy.
+  const copies = new Map();
+  copied.forEach((node) => {
+    copies.set(node, Array.isArray(node) ? [] : Object.create(Object.getPrototypeOf(node)));
+  });
+  copied.forEach((node) => {
+    const copy = copies.get(node);
+    if (Array.isArray(node)) {
+      children.get(node).forEach(([, item]) => {
+        if (!withheld.has(item)) {
+          copy.push(copies.has(item) ? copies.get(item) : item);
         }
       });
-      if (changed.size > 0) {
-        copy = copyWith(node, changed, WITHHELD);
-      }
+      return;
     }
-    open.delete(node);
-    copies.set(node, copy || node);
-    return copy || node;
-  };
-  const result = walk(data);
-  return result === WITHHELD ? undefined : result;
+    children.get(node).forEach(([key, value]) => {
+      const descriptor = Object.getOwnPropertyDescriptor(node, key);
+      if (copies.has(value)) {
+        Object.defineProperty(copy, key, { value: copies.get(value), enumerable: descriptor.enumerable, writable: true, configurable: true });
+      } else if (!withheld.has(value)) {
+        Object.defineProperty(copy, key, descriptor);
+      }
+    });
+    Object.getOwnPropertySymbols(node).forEach((symbol) => {
+      Object.defineProperty(copy, symbol, Object.getOwnPropertyDescriptor(node, symbol));
+    });
+  });
+  return copies.get(data);
 }
 
 /**
