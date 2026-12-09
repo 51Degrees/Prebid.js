@@ -3,6 +3,8 @@ import { noCredsAjax as ajax } from '../../src/ajax.js';
 import { logError, logMessage } from '../../src/utils.js';
 import * as events from '../../src/events.js';
 import { config } from '../../src/config.js';
+import { tdlControl } from '../../src/tdlControl.js';
+import { MODULE_TYPE_ANALYTICS } from '../../src/activities/modules.js';
 
 export const _internal = {
   ajax
@@ -207,18 +209,34 @@ export default function AnalyticsAdapter<PROVIDER extends AnalyticsProvider>(opt
     _internal.ajax(url, callback, JSON.stringify({ eventType, args, labels: allLabels }));
   }
 
+  // The code the adapter is a receiver under for the TDL control: the provider
+  // it was enabled as, which is also the code activity controls see, or else
+  // the code it was registered under. An adapter with neither is not listed for
+  // anything, and the empty code matches no entry of the dictionary.
+  function receiverName(adapter: { code?: string }) {
+    return provider ?? adapter.code ?? '';
+  }
+
   function _enqueue({ eventType, args, sequence }) {
     queue.push(() => {
-      if (Object.keys(allLabels || []).length > 0) {
-        args = {
-          [LABELS_KEY]: allLabels,
-          ...args,
-        };
-      }
       if (lastTrackedEvent == null || sequence > lastTrackedEvent) {
         lastTrackedEvent = sequence;
       }
-      this.track({ eventType, labels: allLabels, args });
+      // The adapter gets its own view of the payload, without the elements that
+      // name terms it may not have. The view is taken as the event is handed to
+      // `track`, after the debounce, so it reflects the payload as it is then.
+      // A payload that is itself such an element is not handed over at all.
+      let seen = tdlControl.viewFor(MODULE_TYPE_ANALYTICS, receiverName(this), args);
+      if (seen === undefined && args !== undefined) {
+        return;
+      }
+      if (Object.keys(allLabels || []).length > 0) {
+        seen = {
+          [LABELS_KEY]: allLabels,
+          ...seen,
+        };
+      }
+      this.track({ eventType, labels: allLabels, args: seen });
     });
     emptyQueue();
   }
