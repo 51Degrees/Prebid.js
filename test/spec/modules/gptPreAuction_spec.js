@@ -11,6 +11,9 @@ import {
 import { config } from 'src/config.js';
 import { makeSlot } from '../integration/faker/googletag.js';
 import { taxonomies } from '../../../libraries/gptUtils/gptUtils.js';
+import { auctionManager } from 'src/auctionManager.js';
+import { AuctionIndex } from '../../../src/auctionIndex.js';
+import { tdlControl, tdlControlFactory } from '../../../src/tdlControl.js';
 
 describe('GPT pre-auction module', () => {
   let sandbox;
@@ -481,6 +484,47 @@ describe('GPT pre-auction module', () => {
     it('should return properly formatted object for getSignalsIntersection invoked with empty array', () => {
       const signals = getSignalsIntersection([]);
       expect(Object.keys(signals)).to.contain.members(taxonomies);
+    });
+
+    describe('auction data read through its TDL scope', () => {
+      const TERMS = 'https://m4ow.uk/mtm/2.txt';
+
+      function useRule(paired) {
+        const rule = tdlControlFactory({
+          dictionary: { [TERMS]: { 'publisher.example': paired } },
+          pageDomain: () => 'publisher.example',
+          deny: () => ({}),
+          hostsForBidder: () => [],
+        });
+        sandbox.stub(tdlControl, 'versionFor').callsFake(rule.versionFor);
+      }
+
+      // The signals of an auction with one segment list that names terms.
+      function signals() {
+        const global = {
+          user: {
+            data: [
+              { ext: { segtax: 4 }, segment: [{ id: '1' }] },
+              { ext: { segtax: 4, tdl: [TERMS] }, segment: [{ id: '9' }] },
+            ]
+          }
+        };
+        sandbox.stub(auctionManager, 'index').get(() => new AuctionIndex(() => [{
+          getAuctionId: () => 'auid',
+          getFPD: () => ({ global })
+        }]));
+        return getSignalsArrayByAuctionsIds(['auid']);
+      }
+
+      it('leaves out segments that name terms it has not agreed', () => {
+        useRule([]);
+        expect(signals()).to.eql([[{ taxonomy: taxonomies[0], values: ['1'] }]]);
+      });
+
+      it('hands GPT segments that name terms it has agreed', () => {
+        useRule(['prebid:gam']);
+        expect(signals()).to.eql([[{ taxonomy: taxonomies[0], values: ['1', '9'] }]]);
+      });
     });
   });
 });

@@ -6,6 +6,7 @@ import { clearEvents, emit } from '../../src/events.js';
 import { EVENTS } from '../../src/constants.js';
 import { newMetrics } from '../../src/utils/perfMetrics.js';
 import adapterManager from '../../src/adapterManager.js';
+import { tdlControl, tdlControlFactory } from '../../src/tdlControl.js';
 
 describe('devtoolsMcp', function () {
   afterEach(function () {
@@ -209,5 +210,53 @@ describe('devtoolsMcp', function () {
     expect(summary).to.have.length(1);
     expect(summary[0].byBidder.bidderA).to.include({ bids: 1, wins: 1 });
     expect(summary[0].latestAuction.auctionId).to.equal('auction-1');
+  });
+
+  describe('event history read through its TDL scope', function () {
+    const TERMS = 'https://m4ow.uk/mtm/2.txt';
+    let sandbox;
+
+    function useRule(paired) {
+      const rule = tdlControlFactory({
+        dictionary: { [TERMS]: { 'publisher.example': paired } },
+        pageDomain: () => 'publisher.example',
+        deny: () => ({}),
+        hostsForBidder: () => [],
+      });
+      sandbox.stub(tdlControl, 'versionFor').callsFake(rule.versionFor);
+    }
+
+    // The bidder codes the events tool gives for an auction where one
+    // bidder request names terms.
+    function bidderCodes() {
+      emit(EVENTS.AUCTION_INIT, {
+        auctionId: 'auction-tdl',
+        bidderRequests: [
+          { bidderCode: 'open' },
+          { bidderCode: 'closed', tdl: [TERMS] },
+        ],
+      });
+      const tools = Object.fromEntries(getPrebidDevTools().tools.map(tool => [tool.name, tool]));
+      const [event] = tools.events.execute({ auctionId: 'auction-tdl' });
+      return event.args.bidderRequests.map(request => request.bidderCode);
+    }
+
+    beforeEach(function () {
+      sandbox = sinon.createSandbox();
+    });
+
+    afterEach(function () {
+      sandbox.restore();
+    });
+
+    it('leaves out what names terms it has not agreed', function () {
+      useRule([]);
+      expect(bidderCodes()).to.eql(['open']);
+    });
+
+    it('gives what names terms it has agreed', function () {
+      useRule(['prebid:devtoolsMcp']);
+      expect(bidderCodes()).to.eql(['open', 'closed']);
+    });
   });
 });

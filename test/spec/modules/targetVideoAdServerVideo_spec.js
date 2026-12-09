@@ -4,6 +4,7 @@ import { targeting } from 'src/targeting.js';
 import * as utils from 'src/utils.js';
 import { hook } from '../../../src/hook.js';
 import AD_UNIT from 'test/fixtures/video/adUnit.json';
+import { tdlControl, tdlControlFactory } from '../../../src/tdlControl.js';
 
 describe('TargetVideo Ad Server Video', function() {
   before(() => {
@@ -207,5 +208,36 @@ describe('TargetVideo Ad Server Video', function() {
 
     getWinningBidsStub.restore();
     getAllTargetingDataStub.restore();
+  });
+
+  describe('winning bid read through its TDL scope', () => {
+    const TERMS = 'https://m4ow.uk/mtm/2.txt';
+
+    function useRule(paired) {
+      const rule = tdlControlFactory({
+        dictionary: { [TERMS]: { 'publisher.example': paired } },
+        pageDomain: () => 'publisher.example',
+        deny: () => ({}),
+        hostsForBidder: () => [],
+      });
+      sandbox.stub(tdlControl, 'versionFor').callsFake(rule.versionFor);
+    }
+
+    function buildWithLabeledBid() {
+      bid.tdl = [TERMS];
+      sandbox.stub(targeting, 'getWinningBids').returns([bid]);
+      sandbox.stub(targeting, 'getAllTargeting').returns({});
+      return buildVideoUrl({ params: { ...unitId }, adUnit });
+    }
+
+    it('leaves out a winning bid that names terms it has not agreed', () => {
+      useRule([]);
+      expect(buildWithLabeledBid()).to.not.include('hb_adid=ad_id');
+    });
+
+    it('uses a winning bid that names terms it has agreed', () => {
+      useRule(['prebid:targetVideo']);
+      expect(buildWithLabeledBid()).to.include('hb_adid=ad_id');
+    });
   });
 });

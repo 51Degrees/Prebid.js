@@ -5,10 +5,12 @@ import { MODULE_TYPE_PREBID } from '../src/activities/modules.js';
 import { isActivityAllowed } from '../src/activities/rules.js';
 import { qualifiedAjaxBuilder } from '../src/ajax.js';
 import { config } from '../src/config.js';
-import { getGlobal } from '../src/prebidGlobal.js';
+import { tdlScope } from '../src/tdlScope.js';
 import { logError, logInfo } from '../src/utils.js';
 
 const moduleName = 'idImportLibrary';
+// The user IDs it posts to the configured URL are its own version of them.
+const reads = tdlScope(MODULE_TYPE_PREBID, moduleName);
 let email;
 let conf;
 const LOG_PRE_FIX = 'ID-Library: ';
@@ -224,8 +226,8 @@ function syncCallback() {
 }
 
 function postData() {
-  (getGlobal()).refreshUserIds();
-  const userIds = (getGlobal()).getUserIds();
+  reads.pbjs.refreshUserIds();
+  const userIds = reads.pbjs.getUserIds();
   if (Object.keys(userIds).length === 0) {
     _logInfo('No user ids');
     return;

@@ -6,6 +6,7 @@ import * as events from 'src/events.js';
 import { targeting } from 'src/targeting.js';
 import * as utils from 'src/utils.js';
 import { server } from '../../mocks/xhr.js';
+import { tdlControl, tdlControlFactory } from '../../../src/tdlControl.js';
 
 const analyticsAdapterName = 'adloox';
 
@@ -194,6 +195,50 @@ describe('Adloox Ad Server Video', function () {
         expect(ret).is.false;
 
         done();
+      });
+    });
+
+    describe('winning bid read through its TDL scope', function () {
+      const TERMS = 'https://m4ow.uk/mtm/2.txt';
+      let tdlSandbox;
+
+      function useRule(paired) {
+        const rule = tdlControlFactory({
+          dictionary: { [TERMS]: { 'publisher.example': paired } },
+          pageDomain: () => 'publisher.example',
+          deny: () => ({}),
+          hostsForBidder: () => [],
+        });
+        tdlSandbox.stub(tdlControl, 'versionFor').callsFake(rule.versionFor);
+      }
+
+      // The bid Adloox is sent, from a winning bid with one part that names
+      // terms.
+      function sentBid() {
+        const BID = utils.deepClone(bid);
+        BID.labeled = { ext: { tdl: [TERMS] } };
+        tdlSandbox.stub(targeting, 'getWinningBids').withArgs(adUnit.code).returns([BID]);
+        const options = { url: vastUrl, wrap: false, adUnit: utils.deepClone(adUnit) };
+        expect(buildVideoUrl(options, function () {})).is.true;
+        return options.bid;
+      }
+
+      beforeEach(function () {
+        tdlSandbox = sinon.createSandbox();
+      });
+
+      afterEach(function () {
+        tdlSandbox.restore();
+      });
+
+      it('leaves out the part that names terms it has not agreed', function () {
+        useRule([]);
+        expect(sentBid()).to.not.have.property('labeled');
+      });
+
+      it('keeps the part that names terms it has agreed', function () {
+        useRule(['analytics:adloox']);
+        expect(sentBid()).to.have.property('labeled');
       });
     });
 

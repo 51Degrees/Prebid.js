@@ -1,9 +1,12 @@
-import { on as onEvent, off as offEvent } from '../../src/events.js';
 import { EVENTS } from '../../src/constants.js';
 import { config } from '../../src/config.js';
 import { deepSetValue } from '../../src/utils.js';
 import { startAuction } from '../../src/prebid.js';
+import { tdlScope } from '../../src/tdlScope.js';
+import { MODULE_TYPE_PREBID } from '../../src/activities/modules.js';
 export const CONFIG_NS = 'previousAuctionInfo';
+// What it sends the bidders is made from its own version of the auctions.
+const reads = tdlScope(MODULE_TYPE_PREBID, CONFIG_NS);
 export let previousAuctionInfoEnabled = false;
 let enabledBidders = [];
 let maxQueueLength = 10;
@@ -35,8 +38,8 @@ function initPreviousAuctionInfo() {
 
 export const initHandlers = () => {
   if (!handlersAttached) {
-    onEvent(EVENTS.AUCTION_END, onAuctionEndHandler);
-    onEvent(EVENTS.BID_WON, onBidWonHandler);
+    reads.events.on(EVENTS.AUCTION_END, onAuctionEndHandler);
+    reads.events.on(EVENTS.BID_WON, onBidWonHandler);
     startAuction.before(startAuctionHook);
     handlersAttached = true;
   }
@@ -44,8 +47,8 @@ export const initHandlers = () => {
 
 const deinitHandlers = () => {
   if (handlersAttached) {
-    offEvent(EVENTS.AUCTION_END, onAuctionEndHandler);
-    offEvent(EVENTS.BID_WON, onBidWonHandler);
+    reads.events.off(EVENTS.AUCTION_END, onAuctionEndHandler);
+    reads.events.off(EVENTS.BID_WON, onBidWonHandler);
     startAuction.getHooks({ hook: startAuctionHook }).remove();
     handlersAttached = false;
   }

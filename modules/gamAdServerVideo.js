@@ -5,12 +5,12 @@
 import { getSignals } from '../libraries/gptUtils/gptUtils.js';
 import { registerVideoSupport } from '../src/adServerManager.js';
 import { getPPID } from '../src/adserver.js';
-import { auctionManager } from '../src/auctionManager.js';
 import { config } from '../src/config.js';
 import { EVENTS } from '../src/constants.js';
 import * as events from '../src/events.js';
 import { getRefererInfo } from '../src/refererDetection.js';
-import { targeting } from '../src/targeting.js';
+import { tdlScope } from '../src/tdlScope.js';
+import { MODULE_TYPE_PREBID } from '../src/activities/modules.js';
 import { DEFAULT_GAM_PARAMS, GAM_ENDPOINT, gdprParams, gppParams } from '../libraries/gamUtils/gamUtils.js';
 import { buildUrl, isEmpty, isNumber, logError, logWarn, parseSizesInput, parseUrl } from '../src/utils.js';
 import { vastLocalCache } from '../src/videoCache.js';
@@ -23,6 +23,11 @@ import { gppDataHandler, uspDataHandler } from '../src/consentHandler.js';
 /**
  * @typedef {import('./gamAdServerVideo.d.ts').GamVideoOptions} GamVideoOptions
  */
+
+// The ad server code it registers under names it as a receiver. What it puts
+// in the ad server URL is its own version of the bids, targeting and first
+// party data.
+const reads = tdlScope(MODULE_TYPE_PREBID, 'gam');
 
 export const dep = {
   ri: getRefererInfo
@@ -48,7 +53,7 @@ export function buildGamVideoUrl(options) {
   }
 
   const adUnit = options.adUnit;
-  const bid = options.bid || targeting.getWinningBids(adUnit.code)[0];
+  const bid = options.bid || reads.targeting.getWinningBids(adUnit.code)[0];
 
   let urlComponents = {};
 
@@ -152,8 +157,8 @@ export function buildGamVideoUrl(options) {
       }
     }
   });
-  const fpd = auctionManager.index.getBidRequest(options.bid || {})?.ortb2 ??
-    auctionManager.index.getAuction(options.bid || {})?.getFPD()?.global;
+  const fpd = reads.auctionManager.index.getBidRequest(options.bid || {})?.ortb2 ??
+    reads.auctionManager.index.getAuction(options.bid || {})?.getFPD()?.global;
 
   const signals = getSignals(fpd);
 
@@ -208,7 +213,7 @@ function getCustParams(bid, options, urlCustParams) {
   let allTargetingData = {};
   const adUnit = options && options.adUnit;
   if (adUnit) {
-    const allTargeting = targeting.getAllTargeting(adUnit.code);
+    const allTargeting = reads.targeting.getAllTargeting(adUnit.code);
     allTargetingData = (allTargeting) ? allTargeting[adUnit.code] : {};
   }
 

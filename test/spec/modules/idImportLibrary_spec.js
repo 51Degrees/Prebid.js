@@ -8,6 +8,7 @@ import * as activities from '../../../src/activities/rules.js';
 import { ACTIVITY_ENRICH_UFPD } from '../../../src/activities/activities.js';
 import { CONF_DEFAULT_FULL_BODY_SCAN, CONF_DEFAULT_INPUT_SCAN } from '../../../modules/idImportLibrary.js';
 import { server } from 'test/mocks/xhr.js';
+import { tdlControl, tdlControlFactory } from '../../../src/tdlControl.js';
 
 var expect = require('chai').expect;
 
@@ -106,7 +107,8 @@ describe('IdImportLibrary Tests', function () {
     let refreshUserIdSpy;
     beforeEach(function() {
       const sandbox = sinon.createSandbox();
-      refreshUserIdSpy = sinon.stub(getGlobal(), 'refreshUserIds');
+      // refreshUserIds answers a promise, as the user ID module's does.
+      refreshUserIdSpy = sinon.stub(getGlobal(), 'refreshUserIds').resolves();
       clock = sinon.useFakeTimers(1046952000000); // 2003-03-06T12:00:00Z
       mutationObserverStub = sinon.stub(window, 'MutationObserver').returns(mockMutationObserver);
       userId = sandbox.stub(getGlobal(), 'getUserIds').returns({ id: { 'MOCKID': '1111' } });
@@ -263,6 +265,53 @@ describe('IdImportLibrary Tests', function () {
       idImportlibrary.setConfig(config);
       expect(config.inputscan).to.be.equal(true);
       expect(jsonSpy.calledOnce).to.equal(false);
+    });
+  });
+  describe('user IDs read through its TDL scope', function () {
+    const TERMS = 'https://m4ow.uk/mtm/2.txt';
+    const IMPORT_URL = 'https://ids.example/import';
+    let tdlSandbox;
+
+    function useRule(paired) {
+      const rule = tdlControlFactory({
+        dictionary: { [TERMS]: { 'publisher.example': paired } },
+        pageDomain: () => 'publisher.example',
+        deny: () => ({}),
+        hostsForBidder: () => [],
+      });
+      tdlSandbox.stub(tdlControl, 'versionFor').callsFake(rule.versionFor);
+    }
+
+    function postIds() {
+      document.body.innerHTML = '<body><div>test@test.com</div></body>';
+      idImportlibrary.setConfig({ 'url': IMPORT_URL, 'fullscan': true, 'debounce': 0 });
+      const posts = server.requests.filter((request) => request.url === IMPORT_URL);
+      return Object.keys(JSON.parse(posts[posts.length - 1].requestBody).uids);
+    }
+
+    beforeEach(function () {
+      tdlSandbox = sinon.createSandbox();
+      tdlSandbox.stub(window, 'MutationObserver').returns(mockMutationObserver);
+      tdlSandbox.stub(getGlobal(), 'refreshUserIds').resolves();
+      tdlSandbox.stub(getGlobal(), 'getUserIds').returns({
+        open: 'open-id',
+        closed: { id: 'closed-id', ext: { tdl: [TERMS] } },
+      });
+    });
+
+    afterEach(function () {
+      tdlSandbox.restore();
+      document.body.innerHTML = '';
+    });
+
+    it('leaves out an ID that names terms it has not agreed', function () {
+      useRule([]);
+      expect(postIds()).to.eql(['open']);
+    });
+
+    it('posts an ID that names terms it has agreed', function () {
+      useRule(['prebid:idImportLibrary']);
+      expect(postIds()).to.eql(['open', 'closed']);
     });
   });
 });

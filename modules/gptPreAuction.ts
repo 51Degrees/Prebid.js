@@ -1,8 +1,9 @@
 import { getSignals as getSignalsFn, getSegments as getSegmentsFn, taxonomies } from '../libraries/gptUtils/gptUtils.js';
-import { auctionManager } from '../src/auctionManager.js';
 import { config } from '../src/config.js';
 import { TARGETING_KEYS } from '../src/constants.js';
 import { getHook } from '../src/hook.js';
+import { tdlScope } from '../src/tdlScope.js';
+import { MODULE_TYPE_PREBID } from '../src/activities/modules.js';
 import {
   deepAccess,
   deepSetValue,
@@ -18,6 +19,9 @@ import type { AdUnit } from '../src/adUnits.ts';
 const MODULE_NAME = 'GPT Pre-Auction';
 export let _currentConfig: any = {};
 let hooksAdded = false;
+// The signals it hands to GPT go to the same ad server as the GAM video
+// module's URL, so it reads under the same receiver name.
+const reads = tdlScope(MODULE_TYPE_PREBID, 'gam');
 
 export function getSegments(fpd, sections, segtax) {
   return getSegmentsFn(fpd, sections, segtax);
@@ -27,7 +31,7 @@ export function getSignals(fpd) {
   return getSignalsFn(fpd);
 }
 
-export function getSignalsArrayByAuctionsIds(auctionIds, index = auctionManager.index) {
+export function getSignalsArrayByAuctionsIds(auctionIds, index = reads.auctionManager.index) {
   const signals = auctionIds
     .map(auctionId => index.getAuction({ auctionId })?.getFPD()?.global)
     .map(getSignals)
@@ -53,7 +57,7 @@ export function getSignalsIntersection(signals) {
   return result;
 }
 
-export function getAuctionsIdsFromTargeting(targeting, am = auctionManager) {
+export function getAuctionsIdsFromTargeting(targeting, am = reads.auctionManager) {
   return Object.values(targeting)
     .flatMap(x => Object.entries(x))
     .filter((entry) => entry[0] === TARGETING_KEYS.AD_ID || entry[0].startsWith(TARGETING_KEYS.AD_ID + '_'))

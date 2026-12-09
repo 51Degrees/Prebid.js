@@ -10,11 +10,13 @@ import { registerVideoSupport } from '../src/adServerManager.js';
 import { command as analyticsCommand, COMMAND } from './adlooxAnalyticsAdapter.js';
 import { qualifiedAjaxBuilder } from '../src/ajax.js';
 import { EVENTS } from '../src/constants.js';
-import { targeting } from '../src/targeting.js';
+import { tdlScope } from '../src/tdlScope.js';
 import { logInfo, isFn, logError, isPlainObject, isStr, isBoolean, deepSetValue, deepClone, timestamp, logWarn } from '../src/utils.js';
 import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 
 const ajax = qualifiedAjaxBuilder(MODULE_TYPE_ANALYTICS, 'adloox');
+// The winning bid it sends to Adloox is Adloox's own version of it.
+const reads = tdlScope(MODULE_TYPE_ANALYTICS, 'adloox');
 
 const MODULE = 'adlooxAdserverVideo';
 
@@ -53,7 +55,7 @@ export function buildVideoUrl(options, callback) {
   }
 
   // same logic used in modules/gamAdServerVideo.js
-  options.bid = options.bid || targeting.getWinningBids(options.adUnit.code)[0];
+  options.bid = options.bid || reads.targeting.getWinningBids(options.adUnit.code)[0];
 
   deepSetValue(options.bid, 'ext.adloox.video.adserver', true);
 

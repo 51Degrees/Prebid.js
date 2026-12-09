@@ -3,8 +3,10 @@ import sinon from 'sinon';
 import { expect } from 'chai';
 import { config } from 'src/config.js';
 import * as events from 'src/events.js';
+import * as utils from 'src/utils.js';
 import { CONFIG_NS, resetPreviousAuctionInfo, startAuctionHook } from '../../../modules/previousAuctionInfo/index.js';
-import { REJECTION_REASON } from '../../../src/constants.js';
+import { EVENTS, REJECTION_REASON } from '../../../src/constants.js';
+import { tdlControl, tdlControlFactory } from '../../../src/tdlControl.js';
 
 describe('previous auction info', () => {
   let sandbox;
@@ -253,6 +255,39 @@ describe('previous auction info', () => {
       previousAuctionInfo.onBidWonHandler(winningBid);
 
       expect(previousAuctionInfo.auctionState['testBidder3'][0]).to.include({ rendered: 0 });
+    });
+  });
+
+  describe('auction end read through its TDL scope', () => {
+    const TERMS = 'https://m4ow.uk/mtm/2.txt';
+
+    function useRule(paired) {
+      const rule = tdlControlFactory({
+        dictionary: { [TERMS]: { 'publisher.example': paired } },
+        pageDomain: () => 'publisher.example',
+        deny: () => ({}),
+        hostsForBidder: () => [],
+      });
+      sandbox.stub(tdlControl, 'versionFor').callsFake(rule.versionFor);
+    }
+
+    // The auction with the second bidder's request naming terms.
+    function endAuction() {
+      const labeled = utils.deepClone(auctionDetails);
+      labeled.bidderRequests[1].tdl = [TERMS];
+      config.setConfig({ [CONFIG_NS]: { enabled: true } });
+      events.emit(EVENTS.AUCTION_END, labeled);
+      return Object.keys(previousAuctionInfo.auctionState).sort();
+    }
+
+    it('leaves out a bidder request that names terms it has not agreed', () => {
+      useRule([]);
+      expect(endAuction()).to.eql(['testBidder1', 'testBidder3']);
+    });
+
+    it('keeps a bidder request that names terms it has agreed', () => {
+      useRule(['prebid:previousAuctionInfo']);
+      expect(endAuction()).to.eql(['testBidder1', 'testBidder2', 'testBidder3']);
     });
   });
 });

@@ -20,9 +20,10 @@ import { videoImpressionVerifierFactory } from './videoImpressionVerifier.js';
 import { AdQueueCoordinator } from './adQueue.js';
 import { getExternalVideoEventName, getExternalVideoEventPayload } from '../../libraries/video/shared/helpers.js';
 import { VIDEO } from '../../src/mediaTypes.js';
-import { auctionManager } from '../../src/auctionManager.js';
 import { doRender } from '../../src/adRendering.js';
 import { getHook } from '../../src/hook.js';
+import { tdlScope } from '../../src/tdlScope.js';
+import { MODULE_TYPE_PREBID } from '../../src/activities/modules.js';
 import { type VideoBid } from '../../src/bidfactory.js';
 import type { BidderCode } from "../../src/types/common.d.ts";
 import type { ORTBImp, ORTBRequest } from "../../src/types/ortb/request.d.ts";
@@ -31,6 +32,10 @@ import type { AdServerVendor } from "../../libraries/video/constants/vendorCodes
 import type { VideoEvent } from "../../libraries/video/constants/events.ts";
 
 const allVideoEvents = Object.keys(videoEvents).map(eventKey => videoEvents[eventKey]);
+
+// The bids it hands to the video players, and the ad units it reads, are its
+// own version of them.
+const reads = tdlScope(MODULE_TYPE_PREBID, 'videoModule');
 
 events.addEvents(allVideoEvents.concat(additionalEvents).map(getExternalVideoEventName) as any);
 
@@ -335,7 +340,7 @@ declare module '../../src/prebidGlobal' {
 
 function videoRenderHook(next, args) {
   if (args.bidResponse.mediaType === VIDEO) {
-    const adUnit = auctionManager.index.getAdUnit(args.bidResponse);
+    const adUnit = reads.auctionManager.index.getAdUnit(args.bidResponse);
     if (adUnit?.video) {
       getGlobal().videoModule.renderBid(adUnit.video.divId, args.bidResponse);
       next.bail();
@@ -349,7 +354,7 @@ export function pbVideoFactory() {
   const videoCore = videoCoreFactory();
   const adQueueCoordinator = AdQueueCoordinator(videoCore, events);
   const pbGlobal = getGlobal();
-  const pbVideo = PbVideo(videoCore, config.getConfig, pbGlobal, getHook('requestBids'), events, allVideoEvents, gamSubmoduleFactory, videoImpressionVerifierFactory, adQueueCoordinator);
+  const pbVideo = PbVideo(videoCore, config.getConfig, reads.pbjs, getHook('requestBids'), events, allVideoEvents, gamSubmoduleFactory, videoImpressionVerifierFactory, adQueueCoordinator);
   pbVideo.init();
   pbGlobal.videoModule = pbVideo;
   doRender.before(videoRenderHook);

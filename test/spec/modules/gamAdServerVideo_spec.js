@@ -16,6 +16,7 @@ import { stubAuctionIndex } from '../../helpers/indexStub.js';
 import { AuctionIndex } from '../../../src/auctionIndex.js';
 import { server } from '../../mocks/xhr.js';
 import { uspDataHandler, gppDataHandler } from '../../../src/consentHandler.js';
+import { tdlControl, tdlControlFactory } from '../../../src/tdlControl.js';
 
 /**
  * Responds to the two requests getVastXml makes for a locally cached bid: first to the ad server for
@@ -497,6 +498,41 @@ describe('The DFP video support module', function () {
           };
           expect(getSignals()).to.eql({
             IAB_CONTENT_2_2: ['6-1', '6-2', '6-3']
+          });
+        });
+
+        describe('read through its TDL scope', () => {
+          const TERMS = 'https://m4ow.uk/mtm/2.txt';
+
+          function useRule(paired) {
+            const rule = tdlControlFactory({
+              dictionary: { [TERMS]: { 'publisher.example': paired } },
+              pageDomain: () => 'publisher.example',
+              deny: () => ({}),
+              hostsForBidder: () => [],
+            });
+            sandbox.stub(tdlControl, 'versionFor').callsFake(rule.versionFor);
+          }
+
+          beforeEach(() => {
+            ortb2 = {
+              user: {
+                data: [
+                  SEGMENTS[0],
+                  { ext: { segtax: 4, tdl: [TERMS] }, segment: [{ id: '4-9' }] }
+                ]
+              }
+            };
+          });
+
+          it('leaves out segments that name terms it has not agreed', () => {
+            useRule([]);
+            expect(getSignals()).to.eql({ IAB_AUDIENCE_1_1: ['4-1', '4-2'] });
+          });
+
+          it('sends segments that name terms it has agreed', () => {
+            useRule(['prebid:gam']);
+            expect(getSignals()).to.eql({ IAB_AUDIENCE_1_1: ['4-1', '4-2', '4-9'] });
           });
         });
       });

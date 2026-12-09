@@ -1,6 +1,11 @@
 import { registerVideoSupport } from '../src/adServerManager.js';
-import { targeting } from '../src/targeting.js';
+import { tdlScope } from '../src/tdlScope.js';
+import { MODULE_TYPE_PREBID } from '../src/activities/modules.js';
 import { buildUrl, isEmpty, isPlainObject, logError, parseUrl } from '../src/utils.js';
+
+// The ad server code it registers under names it as a receiver. What it puts
+// in the ad server URL is its own version of the bids and targeting.
+const reads = tdlScope(MODULE_TYPE_PREBID, 'targetVideo');
 
 /**
  * Merge all the bid data and publisher-supplied options into a single URL, and then return it.
@@ -32,7 +37,7 @@ export function buildVideoUrl(options) {
   };
 
   const adUnit = options.adUnit;
-  const bid = options.bid || targeting.getWinningBids(adUnit.code)[0];
+  const bid = options.bid || reads.targeting.getWinningBids(adUnit.code)[0];
   const adserverTargeting = (bid && bid.adserverTargeting) || {};
   const allTargetingData = getAllTargetingData(options);
   const custParams = options.params.cust_params || {};
@@ -85,7 +90,7 @@ function getAllTargetingData(options) {
   let allTargetingData = {};
   const adUnit = options && options.adUnit;
   if (adUnit) {
-    const allTargeting = targeting.getAllTargeting(adUnit.code);
+    const allTargeting = reads.targeting.getAllTargeting(adUnit.code);
     allTargetingData = allTargeting ? allTargeting[adUnit.code] : {};
   }
 
