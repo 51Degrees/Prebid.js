@@ -5,6 +5,9 @@ import * as prebidGlobal from '../../../../../src/prebidGlobal.js';
 import * as dynamicTimeout from '../../../../../libraries/pubmaticUtils/plugins/dynamicTimeout.js';
 import { bidderTimeoutFunctions } from '../../../../../libraries/bidderTimeoutUtils/bidderTimeoutUtils.js';
 import * as pubmaticUtils from '../../../../../libraries/pubmaticUtils/pubmaticUtils.js';
+import { tdlScope } from '../../../../../src/tdlScope.js';
+import { tdlControl, tdlControlFactory } from '../../../../../src/tdlControl.js';
+import { MODULE_TYPE_RTD } from '../../../../../src/activities/modules.js';
 
 describe('DynamicTimeout Plugin', () => {
   let sandbox;
@@ -125,6 +128,32 @@ describe('DynamicTimeout Plugin', () => {
 
       // Set up default config for most tests
       dynamicTimeout.setDynamicTimeoutConfig(enabledConfig);
+      dynamicTimeout.setScopedReads(tdlScope(MODULE_TYPE_RTD, 'pubmatic'));
+    });
+
+    it('reads the global ad units in the version of the submodule that set it up', async () => {
+      const TERMS = 'https://terms.example/timeout/1.txt';
+      const rule = tdlControlFactory({
+        dictionary: { [TERMS]: { 'publisher.example': ['rtd:paired'] } },
+        pageDomain: () => 'www.publisher.example',
+        deny: () => ({}),
+        hostsForBidder: () => [],
+      });
+      sandbox.stub(tdlControl, 'versionFor').callsFake(rule.versionFor);
+      shouldThrottleStub.returns(false);
+      getGlobalStub.returns({
+        getConfig: sandbox.stub().returns(800),
+        adUnits: [{ code: 'open' }, { code: 'closed', ext: { tdl: [TERMS] } }]
+      });
+
+      dynamicTimeout.setScopedReads(tdlScope(MODULE_TYPE_RTD, 'paired'));
+      await dynamicTimeout.processBidRequest({ timeout: 800 });
+      dynamicTimeout.setScopedReads(tdlScope(MODULE_TYPE_RTD, 'unpaired'));
+      await dynamicTimeout.processBidRequest({ timeout: 800 });
+
+      const codes = (call) => call.args[0].map((adUnit) => adUnit.code);
+      expect(codes(calculateTimeoutModifierStub.firstCall)).to.eql(['open', 'closed']);
+      expect(codes(calculateTimeoutModifierStub.secondCall)).to.eql(['open']);
     });
 
     it('should skip processing if throttled by skipRate', async () => {

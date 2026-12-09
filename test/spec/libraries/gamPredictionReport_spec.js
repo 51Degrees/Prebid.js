@@ -29,10 +29,34 @@ describe('gamPredictionReport', function () {
       })
     };
 
-    gamPredictionReport(gamObjectReference, sendData);
+    gamPredictionReport(gamObjectReference, sendData, events);
     gamObjectReference.cmd.forEach((fn) => fn());
     handler({ isEmpty: false, slot });
   }
+
+  it('reads the event history through the reads the caller gives it', () => {
+    const reads = { getEvents: sinon.stub().returns([]) };
+    let handler;
+    const gamObjectReference = {
+      cmd: [],
+      pubads: () => ({ addEventListener: (eventName, callback) => { handler = callback; } })
+    };
+    gamPredictionReport(gamObjectReference, sinon.spy(), reads);
+    gamObjectReference.cmd.forEach((fn) => fn());
+    handler({
+      isEmpty: false,
+      slot: {
+        getSlotElementId: () => 'slot',
+        getAdUnitPath: () => '/1/slot',
+        getConfig: () => ({ targeting: {} }),
+        getTargetingMap: () => ({}),
+        getTargetingKeys: () => [],
+        getTargeting: () => [],
+      }
+    });
+    sinon.assert.called(reads.getEvents);
+    sinon.assert.notCalled(getEventsStub);
+  });
 
   it('reads targeting from slot.getConfig targeting wrapper', () => {
     const sendData = sinon.spy();

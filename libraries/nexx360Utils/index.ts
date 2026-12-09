@@ -1,6 +1,7 @@
 import { deepAccess, deepSetValue, generateUUID, getParameterByName, logInfo, sizesToSizeTuples } from '../../src/utils.js';
 import { Renderer } from '../../src/Renderer.js';
-import { config } from '../../src/config.js';
+import { tdlScope } from '../../src/tdlScope.js';
+import { MODULE_TYPE_BIDDER } from '../../src/activities/modules.js';
 import { getCurrencyFromBidderRequest } from '../ortb2Utils/currency.js';
 import { INSTREAM, OUTSTREAM } from '../../src/video.js';
 import { BANNER, MediaType, NATIVE, VIDEO } from '../../src/mediaTypes.js';
@@ -284,12 +285,23 @@ export const getAmxId = (
   return amxId || null;
 };
 
+// Scoped reads for each bidder code that asks, made once per code. The code
+// is the calling bidder's own, so each bidder reads its own version.
+const bidderReads = new Map<string, ReturnType<typeof tdlScope>>();
+
+function readsFor(bidderCode: string) {
+  if (!bidderReads.has(bidderCode)) {
+    bidderReads.set(bidderCode, tdlScope(MODULE_TYPE_BIDDER, bidderCode));
+  }
+  return bidderReads.get(bidderCode);
+}
+
 export const getGzipSetting = (
   bidderCode: string,
   defaultEnabled: boolean = true,
 ): boolean => {
   if (getParameterByName('nexx360_debug') === '1') return false;
-  const bidderConfig = config.getBidderConfig();
+  const bidderConfig = readsFor(bidderCode).config.getBidderConfig();
   const gzipEnabled = bidderConfig[bidderCode]?.gzipEnabled;
   if (gzipEnabled === true || gzipEnabled === 'true') return true;
   if (gzipEnabled === false || gzipEnabled === 'false') return false;

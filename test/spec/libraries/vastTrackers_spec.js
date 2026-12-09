@@ -8,6 +8,8 @@ import {
 } from 'libraries/vastTrackers/vastTrackers.js';
 import { MODULE_TYPE_ANALYTICS } from '../../../src/activities/modules.js';
 import { AuctionIndex } from '../../../src/auctionIndex.js';
+import { auctionManager } from '../../../src/auctionManager.js';
+import { tdlControl, tdlControlFactory } from '../../../src/tdlControl.js';
 
 // Helper functions to reduce code duplication
 function createPlaybackTracker() {
@@ -69,6 +71,7 @@ describe('vast trackers', () => {
     };
     sandbox = sinon.createSandbox();
     index = new AuctionIndex(() => [auction]);
+    sandbox.stub(auctionManager, 'index').value(index);
     tracker = sinon.stub().callsFake(function (bidResponse) {
       return {
         impression: [`https://vasttracking.mydomain.com/vast?cpm=${bidResponse.cpm}`],
@@ -86,28 +89,54 @@ describe('vast trackers', () => {
   after(disable);
 
   it('insert into tracker list', function () {
-    const trackers = getVastTrackers(bid, { index });
+    const trackers = getVastTrackers(bid);
     expect(trackers).to.be.an('object');
     expect(trackers.impression).to.be.an('array');
     expect(trackers.impression).to.include('https://vasttracking.mydomain.com/vast?cpm=1');
   });
 
   it('insert trackers in vastXml', function () {
-    const trackers = getVastTrackers(bid, { index });
+    const trackers = getVastTrackers(bid);
     let vastXml = '<VAST><Ad><Wrapper></Wrapper></Ad></VAST>';
     vastXml = insertVastTrackers(trackers, vastXml);
     expect(vastXml).to.equal('<VAST><Ad><Wrapper><Impression><![CDATA[https://vasttracking.mydomain.com/vast?cpm=1]]></Impression></Wrapper></Ad></VAST>');
   });
 
+  describe('TDL rule', () => {
+    const TERMS = 'https://terms.example/vast/1.txt';
+
+    beforeEach(() => {
+      const rule = tdlControlFactory({
+        dictionary: { [TERMS]: { 'publisher.example': ['analytics:paired'] } },
+        pageDomain: () => 'www.publisher.example',
+        deny: () => ({}),
+        hostsForBidder: () => [],
+      });
+      sandbox.stub(tdlControl, 'versionFor').callsFake(rule.versionFor);
+      bidRequest.ortb2Imp = { ext: { data: { open: 1, closed: { id: 'closed', ext: { tdl: [TERMS] } } } } };
+    });
+
+    it('gives each tracker the bid request in its own module version', () => {
+      const paired = sinon.stub();
+      const unpaired = sinon.stub();
+      registerVastTrackers(MODULE_TYPE_ANALYTICS, 'paired', paired);
+      registerVastTrackers(MODULE_TYPE_ANALYTICS, 'unpaired', unpaired);
+      getVastTrackers(bid);
+      expect(paired.firstCall.args[1].bidRequest.ortb2Imp.ext.data.closed.id).to.equal('closed');
+      expect(unpaired.firstCall.args[1].bidRequest.ortb2Imp.ext.data).to.eql({ open: 1 });
+      expect(bidRequest.ortb2Imp.ext.data.closed.id).to.equal('closed');
+    });
+  });
+
   it('should pass request and auction properties to trackerFn', () => {
     const bid = { requestId: 'bid', auctionId: 'aid' };
-    getVastTrackers(bid, { index });
+    getVastTrackers(bid);
     sinon.assert.calledWith(tracker, bid, sinon.match({ auction: auction.getProperties(), bidRequest }));
   });
 
   if (FEATURES.VIDEO) {
     it('should add trackers to bid response', () => {
-      updateVastHook({ index })(sinon.stub(), bid);
+      updateVastHook()(sinon.stub(), bid);
       expect(bid.vastTrackers).to.be.an('object');
       expect(bid.vastTrackers.impression).to.eql([
         'https://vasttracking.mydomain.com/vast?cpm=1'
@@ -132,7 +161,7 @@ describe('vast trackers', () => {
       });
       registerVastTrackers(MODULE_TYPE_ANALYTICS, 'errorTest', errorTracker);
 
-      const trackers = getVastTrackers(bid, { index });
+      const trackers = getVastTrackers(bid);
       let vastXml = '<VAST><Ad><Wrapper></Wrapper></Ad></VAST>';
       vastXml = insertVastTrackers(trackers, vastXml);
       expect(vastXml).to.contain('<Error><![CDATA[https://error.mydomain.com/error?cpm=1]]></Error>');
@@ -148,7 +177,7 @@ describe('vast trackers', () => {
       });
       registerVastTrackers(MODULE_TYPE_ANALYTICS, 'errorTest', errorTracker);
 
-      const trackers = getVastTrackers(bid, { index });
+      const trackers = getVastTrackers(bid);
       let vastXml = '<VAST><Ad><InLine></InLine></Ad></VAST>';
       vastXml = insertVastTrackers(trackers, vastXml);
       expect(vastXml).to.contain('<Error><![CDATA[https://error1.mydomain.com/error]]></Error>');
@@ -165,7 +194,7 @@ describe('vast trackers', () => {
       });
       registerVastTrackers(MODULE_TYPE_ANALYTICS, 'mixedTest', mixedTracker);
 
-      const trackers = getVastTrackers(bid, { index });
+      const trackers = getVastTrackers(bid);
       let vastXml = '<VAST><Ad><Wrapper></Wrapper></Ad></VAST>';
       vastXml = insertVastTrackers(trackers, vastXml);
       expect(vastXml).to.contain('<Impression><![CDATA[https://impression.mydomain.com/imp]]></Impression>');
@@ -181,7 +210,7 @@ describe('vast trackers', () => {
     it('should insert video playback tracker in vastXml with existing Linear element', function () {
       registerVastTrackers(MODULE_TYPE_ANALYTICS, 'playbackTest', createPlaybackTracker());
 
-      const trackers = getVastTrackers(bid, { index });
+      const trackers = getVastTrackers(bid);
       let vastXml = '<VAST><Ad><InLine><Creatives><Creative><Linear><Duration>00:00:30</Duration></Linear></Creative></Creatives></InLine></Ad></VAST>';
       vastXml = insertVastTrackers(trackers, vastXml);
       expect(vastXml).to.contain('<Tracking event="start"><![CDATA[https://tracking.mydomain.com/start]]></Tracking>');
@@ -191,7 +220,7 @@ describe('vast trackers', () => {
     it('should append to existing TrackingEvents element', function () {
       registerVastTrackers(MODULE_TYPE_ANALYTICS, 'appendTest', createPlaybackTracker());
 
-      const trackers = getVastTrackers(bid, { index });
+      const trackers = getVastTrackers(bid);
       let vastXml = '<VAST><Ad><InLine><Creatives><Creative><Linear><Duration>00:00:30</Duration><TrackingEvents><Tracking event="complete"><![CDATA[https://existing.com/complete]]></Tracking></TrackingEvents></Linear></Creative></Creatives></InLine></Ad></VAST>';
       vastXml = insertVastTrackers(trackers, vastXml);
       expect(vastXml).to.contain('<Tracking event="complete"><![CDATA[https://existing.com/complete]]></Tracking>');
@@ -201,7 +230,7 @@ describe('vast trackers', () => {
     it('should create Linear structure when not present', function () {
       registerVastTrackers(MODULE_TYPE_ANALYTICS, 'createStructureTest', createPlaybackTracker());
 
-      const trackers = getVastTrackers(bid, { index });
+      const trackers = getVastTrackers(bid);
       let vastXml = '<VAST><Ad><Wrapper></Wrapper></Ad></VAST>';
       vastXml = insertVastTrackers(trackers, vastXml);
       expect(vastXml).to.contain('<Creatives>');
@@ -227,7 +256,7 @@ describe('vast trackers', () => {
       });
       registerVastTrackers(MODULE_TYPE_ANALYTICS, 'validationTest', invalidTracker);
 
-      const trackers = getVastTrackers(bid, { index });
+      const trackers = getVastTrackers(bid);
       // Only the valid tracker should be included
       expect(trackers.trackingEvents).to.have.lengthOf(1);
       expect(trackers.trackingEvents[0].event).to.equal('start');
@@ -247,7 +276,7 @@ describe('vast trackers', () => {
         vastImpUrl: 'https://bidder.com/impression'
       };
 
-      const trackers = getVastTrackers(bidWithImpUrl, { index });
+      const trackers = getVastTrackers(bidWithImpUrl);
       expect(trackers).to.be.an('object');
       expect(trackers.impression).to.include('https://bidder.com/impression');
     });
@@ -260,7 +289,7 @@ describe('vast trackers', () => {
         vastImpUrl: ['https://bidder1.com/impression', 'https://bidder2.com/impression']
       };
 
-      const trackers = getVastTrackers(bidWithImpUrls, { index });
+      const trackers = getVastTrackers(bidWithImpUrls);
       expect(trackers).to.be.an('object');
       expect(trackers.impression).to.include('https://bidder1.com/impression');
       expect(trackers.impression).to.include('https://bidder2.com/impression');
@@ -281,7 +310,7 @@ describe('vast trackers', () => {
         vastImpUrl: ''
       };
 
-      const trackers = getVastTrackers(bidWithEmptyImpUrl, { index });
+      const trackers = getVastTrackers(bidWithEmptyImpUrl);
       expect(trackers.impression).to.have.lengthOf(1);
       expect(trackers.impression).to.include('https://analytics.com/impression');
     });
@@ -331,7 +360,7 @@ describe('vast trackers', () => {
     it('should include vastTrackers from bid response', function () {
       registerVastTrackers(MODULE_TYPE_ANALYTICS, 'emptyTest', createEmptyTracker());
 
-      const trackers = getVastTrackers(createBidWithTrackers(bid), { index });
+      const trackers = getVastTrackers(createBidWithTrackers(bid));
       expect(trackers).to.be.an('object');
       expect(trackers.impression).to.include('https://bidder.com/impression');
       expect(trackers.error).to.include('https://bidder.com/error');
@@ -349,7 +378,7 @@ describe('vast trackers', () => {
       });
       registerVastTrackers(MODULE_TYPE_ANALYTICS, 'analyticsTest', analyticsTracker);
 
-      const trackers = getVastTrackers(createBidWithTrackers(bid), { index });
+      const trackers = getVastTrackers(createBidWithTrackers(bid));
       expect(trackers.impression).to.have.lengthOf(2);
       expect(trackers.impression).to.include('https://analytics.com/impression');
       expect(trackers.impression).to.include('https://bidder.com/impression');

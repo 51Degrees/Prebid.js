@@ -5,7 +5,7 @@ import { isArray, isPlainObject, isStr } from '../../src/utils/objects.js';
 import { isActivityAllowed } from '../../src/activities/rules.js';
 import { ACTIVITY_REPORT_ANALYTICS } from '../../src/activities/activities.js';
 import { activityParams } from '../../src/activities/activityParams.js';
-import { auctionManager } from '../../src/auctionManager.js';
+import { tdlScope } from '../../src/tdlScope.js';
 
 /**
  * VAST Trackers Structure:
@@ -40,10 +40,10 @@ export function disable() {
   }
 }
 
-export function updateVastHook({ index = auctionManager.index } = {}) {
+export function updateVastHook() {
   return function addTrackersToResponse(next, bidResponse) {
     if (FEATURES.VIDEO && bidResponse.mediaType === VIDEO) {
-      const vastTrackers = getVastTrackers(bidResponse, { index });
+      const vastTrackers = getVastTrackers(bidResponse);
       if (vastTrackers) {
         bidResponse.vastXml = insertVastTrackers(vastTrackers, bidResponse.vastXml);
         bidResponse.vastTrackers = vastTrackers;
@@ -58,7 +58,14 @@ enable();
 
 export function registerVastTrackers(moduleType, moduleName, trackerFn) {
   if (typeof trackerFn === 'function') {
-    vastTrackers.push({ 'moduleType': moduleType, 'moduleName': moduleName, 'trackerFn': trackerFn });
+    // Each tracker reads the auction and the bid request in the version of the
+    // module that registered it.
+    const reads = tdlScope(moduleType, moduleName);
+    const readRequest = (bid) => ({
+      auction: reads.auctionManager.index.getAuction(bid).getProperties(),
+      bidRequest: reads.auctionManager.index.getBidRequest(bid),
+    });
+    vastTrackers.push({ 'moduleType': moduleType, 'moduleName': moduleName, 'trackerFn': trackerFn, readRequest });
   }
 }
 
@@ -159,7 +166,7 @@ function appendTrackingElements(doc, trackingEvents, trackers) {
   });
 }
 
-export function getVastTrackers(bid, { index = auctionManager.index }) {
+export function getVastTrackers(bid) {
   const mergedTrackers = {
     impression: [],
     error: [],
@@ -172,10 +179,8 @@ export function getVastTrackers(bid, { index = auctionManager.index }) {
       moduleName,
       trackerFn
     }) => isActivityAllowed(ACTIVITY_REPORT_ANALYTICS, activityParams(moduleType, moduleName))
-  ).forEach(({ trackerFn }) => {
-    const auction = index.getAuction(bid).getProperties();
-    const bidRequest = index.getBidRequest(bid);
-    const trackersToAdd = trackerFn(bid, { auction, bidRequest });
+  ).forEach(({ trackerFn, readRequest }) => {
+    const trackersToAdd = trackerFn(bid, readRequest(bid));
     mergeTrackersInto(mergedTrackers, trackersToAdd);
   });
 

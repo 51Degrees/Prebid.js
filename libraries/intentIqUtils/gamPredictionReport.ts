@@ -1,13 +1,15 @@
-import { getEvents } from '../../src/events.js';
 import { logError } from '../../src/utils.js';
 import { getSlotTargetingMap } from '../../src/utils/gptTargeting.js';
 
+// `reads` is the calling module's scoped global, from `tdlScope`, so the event
+// history is read in the caller's own version.
 export function gamPredictionReport(
   gamObjectReference: any,
-  sendData: (data: Record<string, any>) => void
+  sendData: (data: Record<string, any>) => void,
+  reads: { getEvents: () => any[] }
 ): void {
   try {
-    if (!gamObjectReference || !sendData) {
+    if (!gamObjectReference || !sendData || !reads) {
       logError('Failed to get gamPredictionReport, required data is missed');
       return;
     }
@@ -34,7 +36,7 @@ export function gamPredictionReport(
 
       if (dataToSend.placementId) {
         // TODO check auto subscription to prebid events
-        const bidWonEvents = getEvents().filter((ev: any) => ev.eventType === 'bidWon');
+        const bidWonEvents = reads.getEvents().filter((ev: any) => ev.eventType === 'bidWon');
         if (bidWonEvents.length) {
           for (let i = bidWonEvents.length - 1; i >= 0; i--) {
             const element = bidWonEvents[i];
@@ -48,7 +50,7 @@ export function gamPredictionReport(
           }
         }
 
-        const endEvents = getEvents().filter((ev: any) => ev.eventType === 'auctionEnd');
+        const endEvents = reads.getEvents().filter((ev: any) => ev.eventType === 'auctionEnd');
 
         if (endEvents.length) {
           for (let i = endEvents.length - 1; i >= 0; i--) {

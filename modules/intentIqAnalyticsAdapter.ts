@@ -286,7 +286,7 @@ const iiqAnalyticsAnalyticsAdapter: any = Object.assign(adapter({ url: DEFAULT_U
       case BID_REQUESTED: {
         if (!alreadySubscribedOnGAM && shouldSubscribeOnGAM()) {
           alreadySubscribedOnGAM = true;
-          gamPredictionReport(iiqConfig?.gamObjectReference, bidWon);
+          gamPredictionReport(iiqConfig?.gamObjectReference, bidWon, pbjs);
         }
         const fpdFromGlobalObject = (window as any)[identityGlobalName as string]?.firstPartyData;
         if (fpdFromGlobalObject) {
