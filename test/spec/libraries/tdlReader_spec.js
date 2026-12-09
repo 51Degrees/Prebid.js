@@ -9,6 +9,11 @@ import {
   readIndex,
   readList,
 } from 'libraries/tdlParties/tdlReader.js';
+import {
+  DEFAULT_CACHE_SECONDS,
+  createCachedFetch,
+  memoryStore,
+} from 'libraries/tdlParties/tdlCache.js';
 
 const TERMS = 'https://m4ow.uk/mtm/2.txt';
 const OTHER_TERMS = 'https://terms.example/other/1.txt';
@@ -322,5 +327,186 @@ describe('tdlReader', function() {
       expect(warnings.join(' ')).to.contain('index');
       expect(warnings.join(' ')).to.contain('bidderA');
     });
+  });
+});
+
+describe('tdlCache', function() {
+  const LIST = listOf('a.example');
+
+  // A fetch whose answer and clock a test controls, so the cache can be driven
+  // with no real clock, filesystem or network. The store is in memory.
+  const makeCache = ({ defaultCacheSeconds } = {}) => {
+    const calls = [];
+    const clock = { ms: 0 };
+    let responder = () => Promise.reject(new Error('no responder set'));
+    const doFetch = (url, options) => {
+      calls.push({ url, options });
+      return responder(url, options);
+    };
+    const cachedFetch = createCachedFetch({
+      doFetch,
+      store: memoryStore(),
+      now: () => clock.ms,
+      ...(defaultCacheSeconds != null ? { defaultCacheSeconds } : {}),
+    });
+    return { calls, clock, cachedFetch, respond: (fn) => { responder = fn; } };
+  };
+
+  const ok = (body, headers) => () => Promise.resolve({ status: 200, headers, text: () => Promise.resolve(body) });
+  const withStatus = (code) => () => Promise.resolve({ status: code, text: () => Promise.resolve('') });
+  const rejects = () => () => Promise.reject(new Error('network'));
+
+  it('defaults the no-headers period to 24 hours', function() {
+    expect(DEFAULT_CACHE_SECONDS).to.equal(24 * 60 * 60);
+  });
+
+  it('reuses a fresh copy with no refetch', async function() {
+    const c = makeCache();
+    c.respond(ok('b.example'));
+    expect(await readList(LIST, c.cachedFetch)).to.deep.equal({ ok: true, domains: ['b.example'] });
+    c.clock.ms = 60 * 1000;
+    expect(await readList(LIST, c.cachedFetch)).to.deep.equal({ ok: true, domains: ['b.example'] });
+    expect(c.calls).to.have.lengthOf(1);
+  });
+
+  it('reuses a fresh copy of an index with no refetch', async function() {
+    const c = makeCache();
+    const INDEX = indexOf('ssp-a.example');
+    c.respond(ok(TERMS));
+    expect(await readIndex(INDEX, c.cachedFetch)).to.deep.equal({ ok: true, tdls: [TERMS] });
+    c.clock.ms = 60 * 1000;
+    expect(await readIndex(INDEX, c.cachedFetch)).to.deep.equal({ ok: true, tdls: [TERMS] });
+    expect(c.calls).to.have.lengthOf(1);
+  });
+
+  it('fetches an expired copy again', async function() {
+    const c = makeCache();
+    c.respond(ok('b.example', { 'cache-control': 'max-age=100' }));
+    expect(await readList(LIST, c.cachedFetch)).to.deep.equal({ ok: true, domains: ['b.example'] });
+    c.clock.ms = 101 * 1000;
+    c.respond(ok('c.example', { 'cache-control': 'max-age=100' }));
+    expect(await readList(LIST, c.cachedFetch)).to.deep.equal({ ok: true, domains: ['c.example'] });
+    expect(c.calls).to.have.lengthOf(2);
+  });
+
+  it('keeps copies apart by terms document and by domain', async function() {
+    const c = makeCache();
+    const aTerms = listOf('a.example', TERMS);
+    const aOther = listOf('a.example', OTHER_TERMS);
+    const bTerms = listOf('b.example', TERMS);
+    const bodies = { [aTerms]: 'pa.example', [aOther]: 'pb.example', [bTerms]: 'pc.example' };
+    c.respond((url) => Promise.resolve({ status: 200, text: () => Promise.resolve(bodies[url]) }));
+    expect(await readList(aTerms, c.cachedFetch)).to.deep.equal({ ok: true, domains: ['pa.example'] });
+    expect(await readList(aOther, c.cachedFetch)).to.deep.equal({ ok: true, domains: ['pb.example'] });
+    expect(await readList(bTerms, c.cachedFetch)).to.deep.equal({ ok: true, domains: ['pc.example'] });
+    expect(c.calls).to.have.lengthOf(3);
+    // Each address keeps its own copy, so a repeat read of any one answers from
+    // that copy alone with no further fetch.
+    c.respond(rejects());
+    expect(await readList(aTerms, c.cachedFetch)).to.deep.equal({ ok: true, domains: ['pa.example'] });
+    expect(await readList(aOther, c.cachedFetch)).to.deep.equal({ ok: true, domains: ['pb.example'] });
+    expect(await readList(bTerms, c.cachedFetch)).to.deep.equal({ ok: true, domains: ['pc.example'] });
+    expect(c.calls).to.have.lengthOf(3);
+  });
+
+  it('shortens the period where a caching header gives less than 24 hours', async function() {
+    const c = makeCache();
+    c.respond(ok('b.example', { 'cache-control': 'max-age=100' }));
+    await readList(LIST, c.cachedFetch);
+    // Well under the 24 hour default, but past the 100 second header, so the copy
+    // has expired and a refetch is made.
+    c.clock.ms = 150 * 1000;
+    c.respond(rejects());
+    expect(await readList(LIST, c.cachedFetch)).to.deep.equal({ fail: true });
+    expect(c.calls).to.have.lengthOf(2);
+  });
+
+  it('lengthens the period where a caching header gives more than 24 hours', async function() {
+    const c = makeCache();
+    c.respond(ok('b.example', { 'cache-control': `max-age=${48 * 60 * 60}` }));
+    await readList(LIST, c.cachedFetch);
+    // Past the 24 hour default, but still within the 48 hour header, so the copy
+    // is still current and stands in with no refetch.
+    c.clock.ms = 25 * 60 * 60 * 1000;
+    c.respond(rejects());
+    expect(await readList(LIST, c.cachedFetch)).to.deep.equal({ ok: true, domains: ['b.example'] });
+    expect(c.calls).to.have.lengthOf(1);
+  });
+
+  it('applies the build option only where there are no caching headers', async function() {
+    // With no caching headers, the option sets how long the copy is kept.
+    const noHeaders = makeCache({ defaultCacheSeconds: 100 });
+    noHeaders.respond(ok('b.example'));
+    await readList(LIST, noHeaders.cachedFetch);
+    noHeaders.clock.ms = 150 * 1000;
+    noHeaders.respond(rejects());
+    expect(await readList(LIST, noHeaders.cachedFetch)).to.deep.equal({ fail: true });
+    expect(noHeaders.calls).to.have.lengthOf(2);
+
+    // A caching header sets the period instead, so the same option does not apply.
+    const withHeaders = makeCache({ defaultCacheSeconds: 100 });
+    withHeaders.respond(ok('b.example', { 'cache-control': 'max-age=10000' }));
+    await readList(LIST, withHeaders.cachedFetch);
+    withHeaders.clock.ms = 150 * 1000;
+    withHeaders.respond(rejects());
+    expect(await readList(LIST, withHeaders.cachedFetch)).to.deep.equal({ ok: true, domains: ['b.example'] });
+    expect(withHeaders.calls).to.have.lengthOf(1);
+  });
+
+  it('honors stale-if-error, reusing a stale copy when a refetch fails', async function() {
+    const c = makeCache();
+    c.respond(ok('b.example', { 'cache-control': 'max-age=100, stale-if-error=200' }));
+    await readList(LIST, c.cachedFetch);
+    // Past expiry but within the stale-if-error window, so a failed refetch falls
+    // back to the stale copy.
+    c.clock.ms = 150 * 1000;
+    c.respond(rejects());
+    expect(await readList(LIST, c.cachedFetch)).to.deep.equal({ ok: true, domains: ['b.example'] });
+    expect(c.calls).to.have.lengthOf(2);
+    // Past the stale-if-error window, so a failed refetch no longer stands in.
+    c.clock.ms = 350 * 1000;
+    expect(await readList(LIST, c.cachedFetch)).to.deep.equal({ fail: true });
+    expect(c.calls).to.have.lengthOf(3);
+  });
+
+  it('keeps an unexpired copy in use when a refetch would fail', async function() {
+    const c = makeCache();
+    c.respond(ok('b.example', { 'cache-control': 'max-age=100' }));
+    await readList(LIST, c.cachedFetch);
+    // The copy is still current, so a read answers from it and no fetch is made,
+    // whatever the next fetch would do.
+    c.clock.ms = 50 * 1000;
+    c.respond(rejects());
+    expect(await readList(LIST, c.cachedFetch)).to.deep.equal({ ok: true, domains: ['b.example'] });
+    expect(c.calls).to.have.lengthOf(1);
+  });
+
+  it('discards a copy on a 404, so a later failed fetch does not reuse it', async function() {
+    const c = makeCache();
+    c.respond(ok('b.example', { 'cache-control': 'max-age=100, stale-if-error=1000' }));
+    await readList(LIST, c.cachedFetch);
+    c.clock.ms = 150 * 1000;
+    c.respond(withStatus(404));
+    expect(await readList(LIST, c.cachedFetch)).to.deep.equal({ none: true });
+    // The copy was discarded, so a failed fetch now names no party rather than
+    // standing in with the discarded copy.
+    c.respond(rejects());
+    expect(await readList(LIST, c.cachedFetch)).to.deep.equal({ fail: true });
+  });
+
+  it('reads the Expires header where there is no max-age', async function() {
+    const c = makeCache();
+    const expires = new Date(200 * 1000).toUTCString();
+    c.respond(ok('b.example', { expires }));
+    await readList(LIST, c.cachedFetch);
+    // Before the Expires time, so the copy stands in with no refetch.
+    c.clock.ms = 150 * 1000;
+    c.respond(rejects());
+    expect(await readList(LIST, c.cachedFetch)).to.deep.equal({ ok: true, domains: ['b.example'] });
+    expect(c.calls).to.have.lengthOf(1);
+    // After the Expires time, so the copy has expired and a refetch is made.
+    c.clock.ms = 250 * 1000;
+    expect(await readList(LIST, c.cachedFetch)).to.deep.equal({ fail: true });
+    expect(c.calls).to.have.lengthOf(2);
   });
 });
