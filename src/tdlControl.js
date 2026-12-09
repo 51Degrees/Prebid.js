@@ -477,6 +477,66 @@ function analyze(data) {
 }
 
 /**
+ * Whether the data is still as a hand-off pass found it, so the versions built
+ * from that pass are still correct and can be shared again. It walks the lists and
+ * objects the pass descended into and checks each still holds the same properties,
+ * in the same order, with the same values, by identity for an object and by value
+ * for anything else. Where a container the pass descended into has gained, lost or
+ * changed a property, an element may have been moved, linked, added, removed or
+ * given terms there, so the pass is out of date and a new one is taken. A list or
+ * object the pass did not descend into, a left out element and a leaf, is reached
+ * only where its holder still holds it, so it does not need checking.
+ *
+ * @param {*} data the data handed off
+ * @param {{children: Map}} analysis the hand-off pass to check against
+ * @returns {boolean} true where the data is unchanged
+ */
+function matches(data, analysis) {
+  const { children } = analysis;
+  const seen = new Set();
+  let current = true;
+  const visit = (node) => {
+    if (!current || node == null || typeof node !== 'object' || seen.has(node) || !children.has(node)) {
+      return;
+    }
+    seen.add(node);
+    const was = children.get(node);
+    if (Array.isArray(node)) {
+      if (node.length !== was.length) {
+        current = false;
+        return;
+      }
+      for (let i = 0; i < was.length; i++) {
+        if (node[i] !== was[i][1]) {
+          current = false;
+          return;
+        }
+      }
+      for (let i = 0; i < node.length; i++) {
+        visit(node[i]);
+      }
+      return;
+    }
+    const keys = Object.getOwnPropertyNames(node);
+    if (keys.length !== was.length) {
+      current = false;
+      return;
+    }
+    for (let i = 0; i < was.length; i++) {
+      if (keys[i] !== was[i][0] || readProperty(node, keys[i]) !== was[i][1]) {
+        current = false;
+        return;
+      }
+    }
+    for (let i = 0; i < keys.length; i++) {
+      visit(readProperty(node, keys[i]));
+    }
+  };
+  visit(data);
+  return current;
+}
+
+/**
  * Builds one version of the data from a hand-off pass. The data itself is
  * answered where `withheld` is empty, with nothing copied. Undefined is answered
  * where the data is itself a left out element. Otherwise only the lists and
@@ -1033,24 +1093,30 @@ export function tdlControlFactory({
     return view(data, (terms) => permits(code, terms));
   }
 
+  // Each hand-off's pass and the versions built from it, kept by the data object
+  // so the receivers of the hand-off share them. They are used again only where
+  // the data still matches the pass.
+  const handoffs = new WeakMap();
+
   /**
    * A module's version of request data core hands to more than one module at the
    * same point, such as an event to the analytics adapters or a hook call to the
-   * real time data submodules. Every element the module may not have is left out,
-   * the containers on the path to a left out element are copied, and everything
-   * else is shared with the data. The module is a receiver under the code
+   * real time data submodules. Receivers that may have the same elements share one
+   * version, built once for the group. The module is a receiver under the code
    * `<module type>:<module name>` from the `MODULE_TYPE_*` constants, and under its
    * plain code for a bidder.
    *
-   * The version is built afresh at every call, from the data as it is at that
-   * module's hand-off, so an element an earlier receiver in the same hand-off
-   * moved, linked or added to shared data is seen, and no receiver is ever given
-   * an element it is not paired for.
+   * The pass over the data and the versions built from it are kept by the data
+   * object and shared across the hand-off. Before they are used again, the data is
+   * checked against the pass, and where a receiver has moved, linked, added,
+   * removed or given terms to anything the versions could share, a new pass is
+   * taken and the versions are built again. So the work is shared where the data
+   * holds still, and no receiver is ever given an element it is not paired for.
    *
    * @param {string} moduleType the type of module, a `MODULE_TYPE_*` constant
    * @param {string} moduleName the module's code or name
    * @param {*} data the request data core is about to hand to the module
-   * @returns {*} the data, or the module's version of it with what the module may
+   * @returns {*} the data, or the group's version of it with what the module may
    *          not have left out, and undefined where the data is itself such an
    *          element
    */
@@ -1059,17 +1125,37 @@ export function tdlControlFactory({
       return data;
     }
     const code = receiverCode(moduleType, moduleName);
-    const analysis = analyze(data);
+    let handoff = handoffs.get(data);
+    if (!handoff || !matches(data, handoff.analysis)) {
+      handoff = { analysis: analyze(data), versions: new Map() };
+      handoffs.set(data, handoff);
+    }
+    const analysis = handoff.analysis;
     if (analysis.labeled.length === 0) {
       return data;
     }
-    const withheld = new Set();
-    analysis.labeled.forEach(({ node, setIndex }) => {
-      if (setIndex === -1 || !permits(code, analysis.termSets[setIndex].terms)) {
-        withheld.add(node);
+    // One receiver of each group's signature over the hand-off's terms stands in
+    // for the group, so one version is built and shared.
+    const signature = analysis.termSets.map((set) => permits(code, set.terms) ? '1' : '0').join(',');
+    if (!handoff.versions.has(signature)) {
+      // A group that may have every set of terms, and that is held back from no
+      // element whose terms cannot be read, gets the data itself with nothing
+      // copied.
+      const withholdsNothing = !signature.includes('0') &&
+        !analysis.labeled.some((element) => element.setIndex === -1);
+      if (withholdsNothing) {
+        handoff.versions.set(signature, data);
+      } else {
+        const withheld = new Set();
+        analysis.labeled.forEach(({ node, setIndex }) => {
+          if (setIndex === -1 || !permits(code, analysis.termSets[setIndex].terms)) {
+            withheld.add(node);
+          }
+        });
+        handoff.versions.set(signature, buildVersion(data, analysis, withheld));
       }
-    });
-    return buildVersion(data, analysis, withheld);
+    }
+    return handoff.versions.get(signature);
   }
 
   /**

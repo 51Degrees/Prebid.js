@@ -280,23 +280,41 @@ describe('tdlControl', function() {
       expect(ids(r.versionFor('analytics', 'other', payload()))).to.deep.equal(['open']);
     });
 
-    it('builds each receiver its own version with what it may not have left out', function() {
+    it('shares one version between receivers of a group and builds one per group', function() {
       const r = rule();
       const data = payload();
       const firstUnpaired = r.versionFor('analytics', 'one', data);
+      const secondUnpaired = r.versionFor('analytics', 'two', data);
       const paired = r.versionFor('analytics', 'paired', data);
+      // the two unpaired receivers get the very same version, built once
+      expect(firstUnpaired).to.equal(secondUnpaired);
       expect(ids(firstUnpaired)).to.deep.equal(['open']);
-      expect(ids(paired)).to.deep.equal(['open', 'closed', 'both']);
+      // the paired receiver is a different group
       expect(paired).to.not.equal(firstUnpaired);
+      expect(ids(paired)).to.deep.equal(['open', 'closed', 'both']);
     });
 
-    it('builds afresh at every call, so a change between two reads is seen', function() {
+    it('builds the shared version again where the data changed between two reads', function() {
       const r = rule();
       const data = payload();
       expect(ids(r.versionFor('analytics', 'other', data))).to.deep.equal(['open']);
       data.ortb2.user.eids.push(entry('plain'));
       // an unlabeled element added between two reads reaches the later one
       expect(ids(r.versionFor('analytics', 'other', data))).to.deep.equal(['open', 'plain']);
+    });
+
+    it('builds the shared version again where a labeled element is linked into a shared part', function() {
+      const r = rule();
+      const data = { ortb2: { user: { eids: [entry('open'), entry('closed', [TERMS])] } }, ext: { note: 'n' } };
+      // ext holds no labeled element, so it is shared with the data
+      const first = r.versionFor('analytics', 'other', data);
+      expect(first.ext).to.equal(data.ext);
+      // a paired receiver links the labeled eid into the shared ext
+      data.ext.eid = data.ortb2.user.eids[1];
+      const second = r.versionFor('analytics', 'other', data);
+      // the later receiver does not get the linked labeled element
+      expect(second.ext.eid).to.equal(undefined);
+      expect(ids(second)).to.deep.equal(['open']);
     });
 
     it('leaves out a labeled element held as an object property, not only its label', function() {
