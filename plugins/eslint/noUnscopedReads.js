@@ -112,11 +112,11 @@ const EXCEPTIONS = [
   },
   {
     path: 'modules/bidViewability.js',
-    why: 'marks a winning bid viewable and tells only that bid\'s bidder'
+    why: 'finds the viewed bid and hands its bidder the bidder\'s version'
   },
   {
     path: 'modules/bidViewabilityIO.js',
-    why: 'marks a rendered bid viewable and tells only that bid\'s bidder'
+    why: 'finds the viewed bid and hands its bidder the bidder\'s version'
   },
   {
     path: 'modules/instreamTracking.js',
@@ -137,6 +137,156 @@ const EXCEPTIONS = [
   {
     path: 'modules/debugging/',
     why: 'developer tool that mocks bids inside the page'
+  }
+];
+
+// Single lines that may read unscoped state, in files the rule otherwise
+// checks in full. Each names its file, relative to the repository root, and
+// the line's text without its indent, and covers every report that starts on
+// that line. Each line is a hand-off that gives receivers their own version,
+// or a read whose result is never sent out of Prebid.js. A build-logic test
+// checks that each line is found exactly once in its file, so a line that is
+// changed or moved out of its file is listed again or removed.
+const LINE_EXCEPTIONS = [
+  {
+    path: 'libraries/vastTrackers/vastTrackers.js',
+    line: 'updateVast.before(addTrackersToResponse);',
+    why: 'hand-off: gives each tracker the bid in its own module\'s version'
+  },
+  {
+    path: 'modules/gptPreAuction.ts',
+    line: 'getHook(\'targetingDone\').after(setPpsConfigFromTargetingSet);',
+    why: 'receiver: reads the targeting it is handed in its own version'
+  },
+  {
+    path: 'modules/magniteAnalyticsAdapter.js',
+    line: 'getHook(\'callPrebidCache\').before(callPrebidCacheHook);',
+    why: 'receiver: reads the bid response it is handed in its own version'
+  },
+  {
+    path: 'modules/nativeRendering.js',
+    line: 'getRenderingData.before(getRenderingDataHook);',
+    why: 'receiver: reads the bid in its bidder\'s version'
+  },
+  {
+    path: 'modules/raveltechRtdProvider.js',
+    line: 'getHook(\'processBidderRequests\').before(getBidderRequestsHook(config));',
+    why: 'receiver: sends its endpoint only its own version of the bid requests'
+  },
+  {
+    path: 'modules/videoModule/index.ts',
+    line: 'doRender.before(videoRenderHook);',
+    why: 'receiver: hands the player its own version of the bid'
+  },
+  {
+    path: 'modules/previousAuctionInfo/index.js',
+    line: 'events.on(EVENTS.AUCTION_END, onAuctionEndHandler);',
+    why: 'hand-off: keeps each bidder\'s queue from that bidder\'s version'
+  },
+  {
+    path: 'modules/encypherRtdProvider.ts',
+    line: 'startAuction.before(isolateBeforeRtd, 21);',
+    why: 'copies the ad unit list in the page and sends nothing out'
+  },
+  {
+    path: 'modules/encypherRtdProvider.ts',
+    line: 'startAuction.before(closeAuctionOwnership, 19);',
+    why: 'forgets the copied ad unit list and sends nothing out'
+  },
+  {
+    path: 'modules/fpdModule/index.js',
+    line: 'getHook(\'startAuction\').before(startAuctionHook, 10);',
+    why: 'validates first party data in the page and sends nothing out'
+  },
+  {
+    path: 'modules/gptPreAuction.ts',
+    line: 'getHook(\'makeBidRequests\').before(makeBidRequestsHook);',
+    why: 'writes the GPID onto the ad units and sends nothing out'
+  },
+  {
+    path: 'modules/nativeRendering.js',
+    line: 'getCreativeDefaultRendererSource.before(getRendererSourceHook);',
+    why: 'answers the native renderer\'s own script and reads no request data'
+  },
+  {
+    path: 'modules/previousAuctionInfo/index.js',
+    line: 'startAuction.before(startAuctionHook);',
+    why: 'writes each bidder\'s queue into its own fragment and reads nothing'
+  },
+  {
+    path: 'modules/userId/index.ts',
+    line: 'events.on(EVENTS.AUCTION_END, function auctionEndHandler() {',
+    why: 'takes the event only as the signal to start the ID callbacks'
+  },
+  {
+    path: 'modules/userId/index.ts',
+    line: 'startAuction.before(startAuctionHook, 100); // use higher priority than dataController / rtd',
+    why: 'writes the user IDs into the request and sends nothing of it out'
+  },
+  {
+    path: 'modules/userId/index.ts',
+    line: 'adapterManager.callDataDeletionRequest.before(requestDataDeletion);',
+    why: 'hands each ID submodule its own config, its own ID and the page\'s arguments'
+  },
+  {
+    path: 'modules/userId/index.ts',
+    line: 'coreGetPPID.after((next) => next(getPPID()));',
+    why: 'answers a PPID taken from this module\'s own version of the user IDs'
+  },
+  {
+    path: 'modules/userId/index.ts',
+    line: 'adapterManager.makeBidRequests.after(aliasEidsHook);',
+    why: 'links each bid to its own bidder request\'s user IDs, already that bidder\'s'
+  },
+  {
+    path: 'modules/userId/index.ts',
+    line: 'beforeInitAuction.before(adUnitEidsHook);',
+    why: 'copies user IDs onto the ad units in the page, with their terms'
+  },
+  {
+    path: 'modules/userId/index.ts',
+    line: 'const globalEids = auction.getFPD()?.global?.user?.ext?.eids ?? [];',
+    why: 'copies user IDs onto the ad units in the page, with their terms'
+  },
+  {
+    path: 'modules/userId/index.ts',
+    line: '{ eids: auction.getFPD()?.bidder?.[bidderCode]?.user?.ext?.eids ?? [] }',
+    why: 'copies user IDs onto the ad units in the page, with their terms'
+  },
+  {
+    path: 'modules/userId/index.ts',
+    line: 'auction.getAdUnits()',
+    why: 'copies user IDs onto the ad units in the page, with their terms'
+  },
+  {
+    path: 'modules/prebidServerBidAdapter/index.ts',
+    line: 'const clientAdapter = adapterManager.getBidAdapter(bidder);',
+    why: 'calls only the adapter\'s registerSyncs, with no request data'
+  },
+  {
+    path: 'modules/ttdBidAdapter.js',
+    line: 'const bidder = adapterManager.getBidAdapter(code);',
+    why: 'wraps its own adapters\' callBids, which get what core hands them'
+  },
+  {
+    path: 'libraries/pbsExtensions/processors/aliases.js',
+    line: 'const bidder = am.bidderRegistry[bidderRequest.bidderCode];',
+    why: 'reads only the adapter\'s skipPbsAliasing and gvlid settings'
+  },
+  {
+    path: 'modules/bidViewability.js',
+    line: 'export const getMatchingWinningBidForGPTSlot = (slot) => {',
+    why: 'finds the viewed bid for the hand-off and its spec, imported by no module'
+  },
+  {
+    path: 'modules/adlooxAdServerVideo.js',
+    line: 'const heldBid = targeting.getWinningBids(options.adUnit.code)[0];',
+    why: 'writes only the measured flag onto core\'s bid, and sends none of it'
+  },
+  {
+    path: 'modules/mileRtdProvider.ts',
+    line: 'const held: AdUnitLike | undefined = auctionManager.index.getAdUnit({ adUnitId: adUnit.adUnitId });',
+    why: 'writes only its own late targeting onto core\'s ad unit'
   }
 ];
 
@@ -399,6 +549,9 @@ function create(context) {
     return {};
   }
   const excepted = EXCEPTIONS.some(exception => matches(rel, exception.path));
+  const exceptedLines = new Set(LINE_EXCEPTIONS
+    .filter(exception => exception.path === rel)
+    .map(exception => exception.line));
   const mayUseTdlControl = TDL_CONTROL_USERS.some(prefix => matches(rel, prefix));
   const sourceCode = context.sourceCode ?? context.getSourceCode();
   // local names bound to an import from a file under src/, by name
@@ -416,7 +569,10 @@ function create(context) {
       return;
     }
     reported.add(node);
-    if (excepted && !REPORTED_IN_EXCEPTIONS.has(messageId)) {
+    if (exceptedLines.size > 0 &&
+      exceptedLines.has(sourceCode.lines[node.loc.start.line - 1].trim())) {
+      collected.push(node);
+    } else if (excepted && !REPORTED_IN_EXCEPTIONS.has(messageId)) {
       collected.push(node);
     } else {
       context.report({ node, messageId, data });
@@ -902,9 +1058,20 @@ function create(context) {
     if (def.type === 'ImportBinding') {
       return scopedBindings.has(current.name);
     }
-    return depth < MAX_FOLLOW_DEPTH && def.type === 'Variable' &&
+    if (depth >= MAX_FOLLOW_DEPTH) {
+      return false;
+    }
+    if (def.type === 'Parameter') {
+      // a parameter whose default is scoped. A caller that passes a value of
+      // its own is checked where it reads that value.
+      const pattern = def.name.parent;
+      return pattern.type === 'AssignmentPattern' && pattern.left === def.name &&
+        isScoped(pattern.right, depth + 1);
+    }
+    return def.type === 'Variable' &&
       def.node.init != null && isScoped(def.node.init, depth + 1);
   }
+
 
   function checkReexport(node) {
     if (node.source == null || node.exportKind === 'type') {
@@ -1149,6 +1316,7 @@ module.exports = {
   },
   create,
   EXCEPTIONS,
+  LINE_EXCEPTIONS,
   SCOPED_ACCESSORS,
   SCOPED_EXPORTS
 };

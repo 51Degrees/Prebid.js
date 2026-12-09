@@ -518,6 +518,68 @@ ruleTester.run('no-unscoped-reads, exports', rule, {
   ]
 });
 
+ruleTester.run('no-unscoped-reads, lines', rule, {
+  valid: [
+    {
+      // a line the rule lists as an exception, in a file it otherwise checks
+      filename: path.join(ROOT, 'modules/adlooxAdServerVideo.js'),
+      code: `
+        import { targeting } from '../src/targeting.js';
+        function measure(options) {
+          const heldBid = targeting.getWinningBids(options.adUnit.code)[0];
+          return heldBid;
+        }
+      `
+    },
+    {
+      // a parameter whose default is a scoped read
+      filename: BIDDER,
+      code: `
+        import { tdlScope } from '../src/tdlScope.js';
+        const reads = tdlScope('bidder', 'example');
+        export function fpdOf(auctionId, index = reads.auctionManager.index) {
+          return index.getAuction({ auctionId })?.getFPD();
+        }
+      `
+    }
+  ],
+  invalid: [
+    {
+      // a listed line covers only that line of its file
+      filename: path.join(ROOT, 'modules/adlooxAdServerVideo.js'),
+      code: `
+        import { targeting } from '../src/targeting.js';
+        function measure(options) {
+          const heldBid = targeting.getWinningBids(options.adUnit.code)[0];
+          return targeting.getWinningBids(options.adUnit.code)[0];
+        }
+      `,
+      errors: [{ messageId: 'targeting' }]
+    },
+    {
+      // a parameter whose default is not scoped
+      filename: BIDDER,
+      code: `
+        export function fpdOf(index = {}) {
+          return index.getAuction({}).getFPD();
+        }
+      `,
+      errors: [{ messageId: 'auction', data: { name: 'getFPD' } }]
+    }
+  ]
+});
+
+describe('no-unscoped-reads, the lines it excepts', function () {
+  it('finds each listed line exactly once in its file', function () {
+    rule.LINE_EXCEPTIONS.forEach(({ path: file, line, why }) => {
+      expect(why, `${file}: ${line}`).to.be.a('string').and.not.empty;
+      const lines = fs.readFileSync(path.join(ROOT, file), 'utf8').split('\n')
+        .filter(text => text.trim() === line);
+      expect(lines, `${file}: ${line}`).to.have.length(1);
+    });
+  });
+});
+
 describe('no-unscoped-reads, src/tdlScope.js', function () {
   it('allows exactly the exports of src/tdlScope.js', function () {
     const file = path.join(ROOT, 'src/tdlScope.js');
