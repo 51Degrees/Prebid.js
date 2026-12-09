@@ -176,6 +176,13 @@ describe('tdlControl', function() {
       expect(seen.bids).to.equal(payload.bids);
     });
 
+    it('leaves out an object whose terms cannot be read', function() {
+      const unreadable = { source: 'x' };
+      Object.defineProperty(unreadable, 'ext', { enumerable: true, get: () => { throw new Error('getter'); } });
+      const seen = view({ eids: [entry('open'), unreadable] }, only(TERMS));
+      expect(seen.eids).to.deep.equal([entry('open')]);
+    });
+
     it('leaves out each element a getter gives, also where it gives a new list each time', function() {
       const bid = { bidder: 'a' };
       Object.defineProperty(bid, 'userIdAsEids', { configurable: true, get: () => [entry('open'), entry('closed', [TERMS])] });

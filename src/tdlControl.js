@@ -170,13 +170,26 @@ function holdsWithheld(node, allowed, seen = new Set()) {
     return false;
   }
   seen.add(node);
-  if (node.tdl !== undefined || (node.ext != null && node.ext.tdl !== undefined)) {
-    const terms = termsOf(node);
-    if (terms.length > 0 && !allowed(terms)) {
-      return true;
-    }
+  if (isWithheld(node, allowed)) {
+    return true;
   }
   return Object.getOwnPropertyNames(node).some((key) => holdsWithheld(read(node, key), allowed, seen));
+}
+
+// Whether an object is an element the receiver may not have. The terms are
+// read only where the object has a `tdl` or an `ext.tdl` property. An object
+// whose terms cannot be read, because reading them throws, is taken to be
+// one, so that nothing is handed on that the rule could not judge.
+function isWithheld(node, allowed) {
+  try {
+    if (node.tdl === undefined && (node.ext == null || node.ext.tdl === undefined)) {
+      return false;
+    }
+    const terms = termsOf(node);
+    return terms.length > 0 && !allowed(terms);
+  } catch (e) {
+    return true;
+  }
 }
 
 // What a property of an object gives when it is read. A getter that throws
@@ -234,12 +247,9 @@ export function view(data, allowed) {
       return;
     }
     holders.set(node, [holder]);
-    if (!isList) {
-      const terms = termsOf(node);
-      if (terms.length > 0 && !allowed(terms)) {
-        withheld.add(node);
-        return;
-      }
+    if (!isList && isWithheld(node, allowed)) {
+      withheld.add(node);
+      return;
     }
     const found = [];
     if (isList) {
