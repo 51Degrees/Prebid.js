@@ -240,6 +240,17 @@ describe('Adloox Ad Server Video', function () {
         useRule(['analytics:adloox']);
         expect(sentBid()).to.have.property('labeled');
       });
+
+      it('flags the bid core holds as measured, for the analytics adapter', function () {
+        useRule([]);
+        const BID = utils.deepClone(bid);
+        BID.labeled = { ext: { tdl: [TERMS] } };
+        tdlSandbox.stub(targeting, 'getWinningBids').withArgs(adUnit.code).returns([BID]);
+        const options = { url: vastUrl, wrap: false, adUnit: utils.deepClone(adUnit) };
+        expect(buildVideoUrl(options, function () {})).is.true;
+        expect(options.bid).to.not.equal(BID);
+        expect(utils.deepAccess(BID, 'ext.adloox.video.adserver')).to.equal(true);
+      });
     });
 
     describe('process VAST', function () {

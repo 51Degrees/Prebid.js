@@ -1326,4 +1326,41 @@ describe('The DFP video support module', function () {
       });
     });
   });
+
+  describe('a bid handed in, read through its TDL scope', () => {
+    const TERMS = 'https://m4ow.uk/mtm/2.txt';
+
+    function useRule(paired) {
+      const rule = tdlControlFactory({
+        dictionary: { [TERMS]: { 'publisher.example': paired } },
+        pageDomain: () => 'publisher.example',
+        deny: () => ({}),
+        hostsForBidder: () => [],
+      });
+      sandbox.stub(tdlControl, 'versionFor').callsFake(rule.versionFor);
+    }
+
+    // The custom parameters for a bid that names terms, handed in as the video
+    // module would hand it, paired with the video module only.
+    function custParamsForHandedBid() {
+      const heldBid = {
+        adId: 'ad-1',
+        tdl: [TERMS],
+        videoCacheKey: 'abc',
+        adserverTargeting: { hb_adid: 'ad-1', hb_pb: '5.00' },
+      };
+      sandbox.stub(auctionManager, 'findBidByAdId').withArgs('ad-1').returns(heldBid);
+      return getCustomParams({ bid: heldBid });
+    }
+
+    it('leaves out a handed in bid that names terms it has not agreed', () => {
+      useRule(['prebid:videoModule']);
+      expect(custParamsForHandedBid()).to.not.have.property('hb_pb');
+    });
+
+    it('uses a handed in bid that names terms it has agreed', () => {
+      useRule(['prebid:videoModule', 'prebid:gam']);
+      expect(custParamsForHandedBid()).to.include({ hb_pb: '5.00' });
+    });
+  });
 });

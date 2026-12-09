@@ -10,6 +10,7 @@ import { registerVideoSupport } from '../src/adServerManager.js';
 import { command as analyticsCommand, COMMAND } from './adlooxAnalyticsAdapter.js';
 import { qualifiedAjaxBuilder } from '../src/ajax.js';
 import { EVENTS } from '../src/constants.js';
+import { targeting } from '../src/targeting.js';
 import { tdlScope } from '../src/tdlScope.js';
 import { logInfo, isFn, logError, isPlainObject, isStr, isBoolean, deepSetValue, deepClone, timestamp, logWarn } from '../src/utils.js';
 import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
@@ -19,6 +20,9 @@ const ajax = qualifiedAjaxBuilder(MODULE_TYPE_ANALYTICS, 'adloox');
 const reads = tdlScope(MODULE_TYPE_ANALYTICS, 'adloox');
 
 const MODULE = 'adlooxAdserverVideo';
+// Marks a bid this module measures, so the analytics adapter does not measure
+// it again.
+const ADSERVER_FLAG = 'ext.adloox.video.adserver';
 
 const URL_VAST = 'https://j.adlooxtracking.com/ads/vast/tag.php';
 
@@ -54,10 +58,20 @@ export function buildVideoUrl(options, callback) {
     return false;
   }
 
-  // same logic used in modules/gamAdServerVideo.js
-  options.bid = options.bid || reads.targeting.getWinningBids(options.adUnit.code)[0];
+  if (!options.bid) {
+    // The Adloox analytics adapter checks the flag on the bid core holds, so
+    // the flag is set there as well as on this module's version. Only the flag
+    // is written, and nothing read from core's bid is sent.
+    // eslint-disable-next-line prebid/no-unscoped-reads
+    const heldBid = targeting.getWinningBids(options.adUnit.code)[0];
+    // same logic used in modules/gamAdServerVideo.js
+    options.bid = reads.targeting.getWinningBids(options.adUnit.code)[0];
+    if (heldBid && options.bid) {
+      deepSetValue(heldBid, ADSERVER_FLAG, true);
+    }
+  }
 
-  deepSetValue(options.bid, 'ext.adloox.video.adserver', true);
+  deepSetValue(options.bid, ADSERVER_FLAG, true);
 
   if (options.wrap !== false) {
     VASTWrapper(options, callback);

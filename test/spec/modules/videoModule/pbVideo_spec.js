@@ -2,6 +2,10 @@ import 'src/prebid.js';
 import { expect } from 'chai';
 import { PbVideo } from 'modules/videoModule/index.js';
 import { EVENTS } from 'src/constants.js';
+import * as events from 'src/events.js';
+import { tdlScope } from 'src/tdlScope.js';
+import { tdlControl, tdlControlFactory } from 'src/tdlControl.js';
+import { MODULE_TYPE_PREBID } from 'src/activities/modules.js';
 
 let ortbVideoMock;
 let ortbContentMock;
@@ -411,6 +415,65 @@ describe('Prebid Video', function () {
       adErrorCb(expectedAdEventPayload);
 
       expect(pbEvents.emit.called).to.be.false;
+    });
+  });
+
+  describe('auction end read through its TDL scope', function () {
+    const TERMS = 'https://m4ow.uk/mtm/2.txt';
+    let sandbox;
+
+    function useRule(paired) {
+      const rule = tdlControlFactory({
+        dictionary: { [TERMS]: { 'publisher.example': paired } },
+        pageDomain: () => 'publisher.example',
+        deny: () => ({}),
+        hostsForBidder: () => [],
+      });
+      sandbox.stub(tdlControl, 'versionFor').callsFake(rule.versionFor);
+    }
+
+    // The ad unit codes the module looks up a winning bid for, at the end of
+    // an auction where one video ad unit names terms.
+    function codesRendered() {
+      const getHighestCpmBids = sinon.stub().returns([]);
+      const pbGlobal = Object.assign({}, pbGlobalMock, { getHighestCpmBids });
+      let beforeBidRequest;
+      const requestBids = { before: (callback) => { beforeBidRequest = callback; } };
+      const getConfig = (key, callback) => (callback ? undefined : { providers: [] });
+      PbVideo(videoCoreMock, getConfig, pbGlobal, requestBids, pbEventsMock, videoEventsMock,
+        gamSubmoduleFactoryMock, videoImpressionVerifierFactoryMock, adQueueCoordinatorMock,
+        tdlScope(MODULE_TYPE_PREBID, 'videoModule').events).init();
+      beforeBidRequest(() => {}, {});
+      events.emit(EVENTS.AUCTION_END, {
+        adUnits: [
+          { code: 'open', video: { divId: 'div1' } },
+          { code: 'closed', video: { divId: 'div1' }, tdl: [TERMS] },
+        ]
+      });
+      return getHighestCpmBids.args.map((args) => args[0]);
+    }
+
+    beforeEach(function () {
+      sandbox = sinon.createSandbox();
+    });
+
+    afterEach(function () {
+      sandbox.restore();
+    });
+
+    it('leaves out an ad unit that names terms it has not agreed', function () {
+      useRule([]);
+      expect(codesRendered()).to.eql(['open']);
+    });
+
+    it('renders an ad unit that names terms it has agreed', function () {
+      useRule(['prebid:videoModule']);
+      expect(codesRendered()).to.eql(['open', 'closed']);
+    });
+
+    it('takes bid adjustments as core holds the bid', function () {
+      pbVideoFactory();
+      sinon.assert.calledWith(pbEventsMock.on, EVENTS.BID_ADJUSTMENT);
     });
   });
 });

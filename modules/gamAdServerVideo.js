@@ -29,6 +29,13 @@ import { gppDataHandler, uspDataHandler } from '../src/consentHandler.js';
 // party data.
 const reads = tdlScope(MODULE_TYPE_PREBID, 'gam');
 
+// A bid handed in by other code, such as the video module's own version of
+// it, is read again as this module's version, found by its ad ID. A bid with
+// no ad ID is not one core holds, and is used as given.
+function ownBid(bid) {
+  return bid?.adId == null ? bid : reads.auctionManager.findBidByAdId(bid.adId);
+}
+
 export const dep = {
   ri: getRefererInfo
 };
@@ -53,7 +60,7 @@ export function buildGamVideoUrl(options) {
   }
 
   const adUnit = options.adUnit;
-  const bid = options.bid || reads.targeting.getWinningBids(adUnit.code)[0];
+  const bid = options.bid ? ownBid(options.bid) : reads.targeting.getWinningBids(adUnit.code)[0];
 
   let urlComponents = {};
 

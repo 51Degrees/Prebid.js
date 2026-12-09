@@ -82,12 +82,15 @@ declare module '../../src/adUnits' {
  * This module adds User Video support to prebid.js
  * @module modules/videoModule
  */
-export function PbVideo(videoCore_, getConfig_, pbGlobal_, requestBids_, pbEvents_, videoEvents_, gamAdServerFactory_, videoImpressionVerifierFactory_, adQueueCoordinator_) {
+export function PbVideo(videoCore_, getConfig_, pbGlobal_, requestBids_, pbEvents_, videoEvents_, gamAdServerFactory_, videoImpressionVerifierFactory_, adQueueCoordinator_, auctionEvents_ = pbEvents_) {
   const videoCore = videoCore_;
   const getConfig = getConfig_;
   const pbGlobal = pbGlobal_;
   const requestBids = requestBids_;
   const pbEvents = pbEvents_;
+  // The auction end events, whose ad units go on to the video players and the
+  // ad server.
+  const auctionEvents = auctionEvents_;
   const videoEvents = videoEvents_;
   const gamAdServerFactory = gamAdServerFactory_;
   const adQueueCoordinator = adQueueCoordinator_;
@@ -121,6 +124,9 @@ export function PbVideo(videoCore_, getConfig_, pbGlobal_, requestBids_, pbEvent
 
     requestBids.before(beforeBidsRequested, 40);
 
+    // The bid is taken as core holds it, because the impression verifier writes
+    // its tracking into the bid's VAST, and a version of the bid would not keep
+    // that write.
     pbEvents.on(EVENTS.BID_ADJUSTMENT, function (bid) {
       videoImpressionVerifier.trackBid(bid);
     });
@@ -164,7 +170,7 @@ export function PbVideo(videoCore_, getConfig_, pbGlobal_, requestBids_, pbEvent
 
     const bidsBackHandler = bidderRequest.bidsBackHandler;
     if (!bidsBackHandler || typeof bidsBackHandler !== 'function') {
-      pbEvents.on(EVENTS.AUCTION_END, auctionEnd);
+      auctionEvents.on(EVENTS.AUCTION_END, auctionEnd);
     }
 
     return nextFn.call(this, bidderRequest);
@@ -244,7 +250,7 @@ export function PbVideo(videoCore_, getConfig_, pbGlobal_, requestBids_, pbEvent
   }
 
   function auctionEnd(auctionResult) {
-    pbEvents.off(EVENTS.AUCTION_END, auctionEnd);
+    auctionEvents.off(EVENTS.AUCTION_END, auctionEnd);
     return Promise.all(
       auctionResult.adUnits
         .filter(au => au.video)
@@ -354,7 +360,7 @@ export function pbVideoFactory() {
   const videoCore = videoCoreFactory();
   const adQueueCoordinator = AdQueueCoordinator(videoCore, events);
   const pbGlobal = getGlobal();
-  const pbVideo = PbVideo(videoCore, config.getConfig, reads.pbjs, getHook('requestBids'), events, allVideoEvents, gamSubmoduleFactory, videoImpressionVerifierFactory, adQueueCoordinator);
+  const pbVideo = PbVideo(videoCore, config.getConfig, reads.pbjs, getHook('requestBids'), events, allVideoEvents, gamSubmoduleFactory, videoImpressionVerifierFactory, adQueueCoordinator, reads.events);
   pbVideo.init();
   pbGlobal.videoModule = pbVideo;
   doRender.before(videoRenderHook);
