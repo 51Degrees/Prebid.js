@@ -5,9 +5,10 @@ const path = require('path');
  *
  * Stops code in modules/ and libraries/ from reading Prebid.js shared request
  * data through accessors that answer every module the same, unfiltered data.
- * A module that needs request data gets it from a hand-off, or from a scoped
- * accessor that answers its own receiver's version. Scoped accessors are not
- * listed here, so any export not named below is allowed.
+ * A module that sends request data out of Prebid.js, to a server or to code
+ * outside the bundle, is a receiver under the TDL rule. It gets request data
+ * from a hand-off, or from src/tdlScope.js, which answers its own receiver's
+ * version.
  */
 
 const ROOT = path.resolve(__dirname, '../..');
@@ -15,46 +16,36 @@ const ROOT = path.resolve(__dirname, '../..');
 // Files the rule looks at, relative to the repository root.
 const CHECKED_FOLDERS = ['modules/', 'libraries/'];
 
-// Files and folders the rule does not look at, relative to the repository
-// root. Each one either is the hand-off that gives receivers their own
-// version, builds the request data core hands out, or is not a receiver and
-// keeps what it reads inside Prebid.js. None of them is a bidder, an analytics
-// adapter, an RTD submodule or a user ID submodule.
+// Files and folders where the rule reports only imports from src/tdlControl.js
+// and src/tdlScope.js, relative to the repository root. Each one is a hand-off
+// that gives receivers their own view, or code that builds, prices, filters or
+// checks the request inside the page and sends none of it out of Prebid.js.
 const EXCEPTIONS = [
   // Hand-offs. They read the shared data to give each receiver its own view.
   {
     path: 'modules/rtdModule/',
     why: 'hands auctions and events to each RTD submodule through its view'
   },
-  {
-    path: 'modules/fpdModule/',
-    why: 'hands the first party data fragments to the FPD submodules'
-  },
-  // Core features that build, price, filter or check the request. They are
-  // not receivers, and what they read goes back into the auction.
-  {
-    path: 'modules/userId/',
-    why: 'makes the user IDs that the user ID getters answer'
-  },
+  // Code that keeps what it reads inside the page.
   {
     path: 'libraries/consentManagement/',
-    why: 'waits for consent before the auction, through a requestBids hook'
+    why: 'waits for consent before the auction and reads only the CMP'
   },
   {
     path: 'modules/consentManagementTcf.ts',
-    why: 'waits for consent before the auction, through a requestBids hook'
+    why: 'waits for consent before the auction and reads only the CMP'
   },
   {
     path: 'modules/consentManagementGpp.ts',
-    why: 'waits for consent before the auction, through a requestBids hook'
+    why: 'waits for consent before the auction and reads only the CMP'
   },
   {
     path: 'modules/consentManagementUsp.ts',
-    why: 'waits for consent before the auction, through a requestBids hook'
+    why: 'waits for consent before the auction and reads only the CMP'
   },
   {
     path: 'modules/s2sTesting.js',
-    why: 'splits bidders between the page and Prebid Server, through a hook'
+    why: 'splits bidders between the page and Prebid Server, through hooks'
   },
   {
     path: 'modules/sizeMapping.js',
@@ -62,15 +53,15 @@ const EXCEPTIONS = [
   },
   {
     path: 'modules/storageControl.ts',
-    why: 'adds storage disclosures, through a hook, and reads no request data'
+    why: 'adds storage disclosures through a hook and reads no request data'
   },
   {
     path: 'modules/currency.ts',
-    why: 'converts bid prices and loads rates when an auction starts'
+    why: 'converts bid prices, and fetches only the rates file'
   },
   {
     path: 'modules/priceFloors.ts',
-    why: 'sets and enforces floors on the ad units and bids of an auction'
+    why: 'sets and enforces floors, and fetches only the floors file'
   },
   {
     path: 'modules/multibid/',
@@ -94,11 +85,11 @@ const EXCEPTIONS = [
   },
   {
     path: 'modules/rules/',
-    why: 'applies the publisher rules to an auction and its bids'
+    why: 'applies the publisher rules, and fetches only the rules file'
   },
   {
     path: 'modules/adChoices.ts',
-    why: 'adds the AdChoices setting to the request, through a hook'
+    why: 'adds the AdChoices setting, and asks the page only for preferences'
   },
   {
     path: 'modules/dataControllerModule/',
@@ -109,32 +100,24 @@ const EXCEPTIONS = [
     why: 'writes each bidder its own supply chain from the bidder configs'
   },
   {
-    path: 'modules/gptPreAuction.ts',
-    why: 'adds GPT slot data to the request and reads the targeting it set'
-  },
-  {
     path: 'modules/tcfControl.ts',
-    why: 'enforces TCF consent and reports what it enforced'
+    why: 'enforces TCF consent and reports it as a core event'
   },
   {
     path: 'modules/_moduleMetadata.js',
     why: 'describes the installed adapters for activity controls'
   },
   {
-    path: 'modules/nativeRendering.js',
-    why: 'renders a native bid with its own ad unit'
-  },
-  {
     path: 'modules/bidViewability.js',
-    why: 'marks a winning bid viewable when its slot is seen'
+    why: 'marks a winning bid viewable and tells only that bid\'s bidder'
   },
   {
     path: 'modules/bidViewabilityIO.js',
-    why: 'marks a rendered bid viewable when its element is seen'
+    why: 'marks a rendered bid viewable and tells only that bid\'s bidder'
   },
   {
     path: 'modules/instreamTracking.js',
-    why: 'marks instream bids delivered when their media plays'
+    why: 'marks instream bids won inside the page when their media plays'
   },
   {
     path: 'libraries/weakStore/',
@@ -148,16 +131,41 @@ const EXCEPTIONS = [
     path: 'libraries/percentInView/',
     why: 'clears and warms its viewability cache around an auction'
   },
-  // Developer tools. The page installs them to inspect everything.
   {
     path: 'modules/debugging/',
-    why: 'developer tool the page installs to inspect and change auctions'
-  },
-  {
-    path: 'modules/devtoolsMcp/',
-    why: 'developer tool the page installs to inspect auctions'
+    why: 'developer tool that mocks bids inside the page'
   }
 ];
+
+// Files that may import from src/tdlControl.js. It is the hand-off, which asks
+// it for each receiver's version.
+const TDL_CONTROL_USERS = [
+  'modules/rtdModule/'
+];
+
+// The scoped accessors, and the names modules may import from that file.
+const SCOPED_ACCESSORS = 'src/tdlScope';
+const SCOPED_EXPORTS = new Set(['tdlScope']);
+
+// Exports of src/tdlControl.js that read no request data.
+const TDL_CONTROL_ALLOWED = new Set(['MODULE_NAME']);
+
+// Core files a checked file may not re-export from, because a re-export would
+// hand their accessors to modules past this rule.
+const NO_REEXPORT = new Set([
+  'src/auctionManager',
+  'src/events',
+  'src/targeting',
+  'src/adapterManager',
+  'src/config',
+  'src/prebidGlobal',
+  'src/hook',
+  'src/tdlControl',
+  'src/tdlScope'
+]);
+
+// How many aliases, assignments and calls the rule follows from one value.
+const MAX_FOLLOW_DEPTH = 4;
 
 // Members of the pbjs global (getGlobal()) that answer request data.
 const GLOBAL_READS = new Set([
@@ -204,18 +212,6 @@ const REQUEST_CONFIG_KEYS = new Set([
   'content'
 ]);
 
-// The core file that holds the scoped accessors. Every export of it is
-// allowed, and the rule never reports an import from it.
-const SCOPED_ACCESSORS = 'src/tdlScope';
-
-// How many variable assignments the rule follows back to a scoped accessor.
-const MAX_ASSIGNMENT_DEPTH = 3;
-
-// Exports of src/tdlControl that answer any receiver's version of data. Only
-// src/tdlScope.js calls them, with the module's own type and name, so a
-// module cannot ask for another receiver's version.
-const VERSION_READS = new Set(['versionFor', 'viewFor', 'tdlControl']);
-
 // Exports of src/events that subscribe to events or replay them.
 const EVENT_READS = new Set(['on', 'listen', 'getEvents']);
 
@@ -226,6 +222,9 @@ const ADAPTER_MANAGER_READS = new Set([
   'bidderRegistry',
   'analyticsRegistry'
 ]);
+
+// Exports of src/hook that register a hook on a core function.
+const HOOK_HELPERS = new Set(['setupBeforeHookFnOnce', 'wrapHook']);
 
 // Methods of an auction object that answer its request data.
 const AUCTION_READS = new Set([
@@ -239,24 +238,33 @@ const AUCTION_READS = new Set([
 
 const MESSAGES = {
   auctionManager: 'auctionManager reaches every auction\'s request data. ' +
-    'Use the data handed to this module, or a scoped accessor.',
+    'Use the data handed to this module, or src/tdlScope.js.',
   event: 'events.{{name}} gives every event as core emits it. ' +
-    'Use the events handed to this module, or a scoped accessor.',
+    'Use the events handed to this module, or src/tdlScope.js.',
   targeting: 'targeting.{{name}} reads every ad unit\'s targeting and bids.',
   adapterManager: 'adapterManager.{{name}} reaches other modules\' adapters.',
   config: 'config.{{name}}({{key}}) answers request data unscoped. ' +
     'Read it from the request handed to this module.',
+  configSubscribe: 'config.{{name}}(callback) gives the whole config, ' +
+    'request data included, unscoped.',
+  configDynamic: 'config.{{name}} with a key not known here can answer ' +
+    'request data unscoped. Use a literal key or src/tdlScope.js.',
+  configHanded: 'config.{{name}} is handed on, which reads any key unscoped.',
   bidderConfig: 'config.getBidderConfig() with no bidder answers every ' +
     'bidder\'s config. Read only this module\'s own.',
   globalRead: 'pbjs.{{name}} answers request data for every module. ' +
-    'Use a scoped accessor.',
+    'Use src/tdlScope.js.',
   globalWhole: 'the pbjs global is handed on whole, which reaches every ' +
     'accessor on it.',
-  version: '{{name}} from src/tdlControl.js answers any receiver\'s ' +
-    'version. Import the scoped accessors from src/tdlScope.js.',
-  globalsByName: 'window._pbjsGlobals reaches every pbjs global by name.',
+  globalsByName: 'the pbjs global is found by its name, which reaches every ' +
+    'accessor on it.',
   hook: 'a core hook gets the arguments of core functions unscoped.',
-  auction: 'auction.{{name}}() answers the auction\'s request data unscoped.'
+  auction: 'auction.{{name}}() answers the auction\'s request data unscoped.',
+  version: '{{name}} from src/tdlControl.js answers any receiver\'s data. ' +
+    'Import tdlScope from src/tdlScope.js.',
+  scopedName: '{{name}} is not a scoped accessor of src/tdlScope.js.',
+  reexport: 'a re-export from {{file}} hands its accessors to modules ' +
+    'unchecked.'
 };
 
 /**
@@ -281,20 +289,19 @@ function coreFile(filename, source) {
   return rel.replace(/\.(js|ts|mjs)$/, '');
 }
 
-function isChecked(rel) {
-  return CHECKED_FOLDERS.some(folder => rel.startsWith(folder)) &&
-    !EXCEPTIONS.some(exception => rel === exception.path ||
-      (exception.path.endsWith('/') && rel.startsWith(exception.path)));
+function matches(rel, prefix) {
+  return rel === prefix || (prefix.endsWith('/') && rel.startsWith(prefix));
 }
 
 /**
  * The node itself, or the expression that wraps it without changing its
- * value (optional chains and TypeScript assertions).
+ * value (optional chains, await and TypeScript assertions).
  */
 function outer(node) {
   let current = node;
   while (current.parent && (
     current.parent.type === 'ChainExpression' ||
+    current.parent.type === 'AwaitExpression' ||
     current.parent.type === 'TSNonNullExpression' ||
     current.parent.type === 'TSAsExpression')) {
     current = current.parent;
@@ -303,10 +310,10 @@ function outer(node) {
 }
 
 /**
- * Whether a member is only checked with typeof, which reads no data.
+ * Whether a value is only checked with typeof, which reads no data.
  */
-function isTypeCheck(member) {
-  const value = outer(member);
+function isTypeCheck(node) {
+  const value = outer(node);
   return value.parent.type === 'UnaryExpression' &&
     value.parent.operator === 'typeof';
 }
@@ -321,24 +328,21 @@ function propertyName(member) {
   return null;
 }
 
-/**
- * The member read off a node, as {name, member}, or null where the node is
- * not the object of a member expression.
- */
-function memberOf(node) {
-  const value = outer(node);
-  const parent = value.parent;
-  if (parent && parent.type === 'MemberExpression' && parent.object === value) {
-    return { name: propertyName(parent), member: parent };
+function keyName(property) {
+  if (!property.computed && property.key.type === 'Identifier') {
+    return property.key.name;
+  }
+  if (property.key.type === 'Literal') {
+    return String(property.key.value);
   }
   return null;
 }
 
 /**
- * The call a member expression is the callee of, or null.
+ * The call a value is the callee of, or null.
  */
-function callOf(member) {
-  const value = outer(member);
+function callOf(node) {
+  const value = outer(node);
   const parent = value.parent;
   if (parent && parent.type === 'CallExpression' && parent.callee === value) {
     return parent;
@@ -346,38 +350,26 @@ function callOf(member) {
   return null;
 }
 
-/**
- * The config key a reader is called with, as written, or undefined where it
- * is called with no argument, or null where the key is not a string literal.
- */
-function configKey(call) {
-  if (call.arguments.length === 0) {
-    return undefined;
-  }
-  const arg = call.arguments[0];
-  if (arg.type === 'Literal' && typeof arg.value === 'string') {
-    return arg.value;
-  }
-  if (arg.type === 'TemplateLiteral' && arg.expressions.length === 0) {
-    return arg.quasis[0].value.cooked;
-  }
-  return null;
+function isFunction(node) {
+  return node.type === 'ArrowFunctionExpression' ||
+    node.type === 'FunctionExpression';
 }
 
 function isRequestConfigKey(key) {
-  return typeof key === 'string' &&
-    REQUEST_CONFIG_KEYS.has(key.split('.')[0]);
+  return REQUEST_CONFIG_KEYS.has(key.split('.')[0]);
 }
 
 function create(context) {
   const filename = context.filename ?? context.getFilename();
   const rel = relativePath(filename);
-  if (!isChecked(rel)) {
+  if (!CHECKED_FOLDERS.some(folder => rel.startsWith(folder))) {
     return {};
   }
+  const excepted = EXCEPTIONS.some(exception => matches(rel, exception.path));
+  const mayUseTdlControl = TDL_CONTROL_USERS.some(prefix => matches(rel, prefix));
   const sourceCode = context.sourceCode ?? context.getSourceCode();
-  // local names bound to an import from a file under src/
-  const coreBindings = new Set();
+  // local names bound to an import from a file under src/, by name
+  const coreBindings = new Map();
   // local names bound to an import from src/tdlScope.js
   const scopedBindings = new Set();
   // nodes already reported, so one read is reported once
@@ -391,128 +383,402 @@ function create(context) {
     context.report({ node, messageId, data });
   }
 
-  function referencesOf(declarator) {
-    return sourceCode.getDeclaredVariables(declarator)
-      .flatMap(variable => variable.references)
-      .filter(reference => reference.isRead());
+  function variableOf(identifier) {
+    let scope = sourceCode.getScope(identifier);
+    while (scope) {
+      const variable = scope.set.get(identifier.name);
+      if (variable) {
+        return variable;
+      }
+      scope = scope.upper;
+    }
+    return null;
   }
 
-  function checkConfigRead(member, name, prefix) {
-    const call = callOf(member);
-    if (call == null) {
+  function readsOf(variable) {
+    return variable == null
+      ? []
+      : variable.references
+        .filter(reference => reference.isRead())
+        .map(reference => reference.identifier);
+  }
+
+  /**
+   * The import a name is bound to, as {file, imported}, following plain
+   * aliases (`const h = getHook`), or null.
+   */
+  function bindingOf(identifier, depth = 0) {
+    const variable = variableOf(identifier);
+    if (variable == null || variable.defs.length === 0) {
+      return null;
+    }
+    const def = variable.defs[0];
+    if (def.type === 'ImportBinding') {
+      return coreBindings.get(identifier.name) ?? null;
+    }
+    if (depth < MAX_FOLLOW_DEPTH && def.type === 'Variable' &&
+      def.node.id.type === 'Identifier' && def.node.init &&
+      def.node.init.type === 'Identifier') {
+      return bindingOf(def.node.init, depth + 1);
+    }
+    return null;
+  }
+
+  /**
+   * A string a node always holds: a literal, a template or a constant made of
+   * them. Where only the start is known, the start, followed by null.
+   */
+  function staticString(node, depth = 0) {
+    if (node.type === 'Literal' && typeof node.value === 'string') {
+      return { text: node.value, complete: true };
+    }
+    if (node.type === 'TemplateLiteral') {
+      let text = '';
+      for (let i = 0; i < node.quasis.length; i++) {
+        text += node.quasis[i].value.cooked;
+        if (i < node.expressions.length) {
+          const part = depth < MAX_FOLLOW_DEPTH
+            ? staticString(node.expressions[i], depth + 1)
+            : null;
+          if (part == null || !part.complete) {
+            return { text: text + (part?.text ?? ''), complete: false };
+          }
+          text += part.text;
+        }
+      }
+      return { text, complete: true };
+    }
+    if (node.type === 'Identifier' && depth < MAX_FOLLOW_DEPTH) {
+      const variable = variableOf(node);
+      const def = variable?.defs[0];
+      if (variable && variable.defs.length === 1 && def.type === 'Variable' &&
+        def.parent.kind === 'const' && def.node.init) {
+        return staticString(def.node.init, depth + 1);
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Follows a value to where it is read: a member read off it, a
+   * destructured name, an alias, a value it falls back to, a function that
+   * returns it. `onMember(name, site)` is called for each member read, where
+   * name is null for a member not known here. `onWhole(node, how)` is called
+   * where the value is handed on whole ('handed') or re-exported ('export').
+   */
+  function follow(node, onMember, onWhole, depth = 0) {
+    if (depth > MAX_FOLLOW_DEPTH) {
       return;
     }
-    if (CONFIG_READERS.has(name)) {
-      const key = configKey(call);
-      if (key === undefined || isRequestConfigKey(key)) {
-        report(call, prefix === 'pbjs' ? 'globalRead' : 'config', {
-          name: prefix === 'pbjs' ? `${name}(${key ?? ''})` : name,
-          key: key ?? ''
+    const next = (n) => follow(n, onMember, onWhole, depth + 1);
+    const value = outer(node);
+    const parent = value.parent;
+    if (parent.type === 'MemberExpression' && parent.object === value) {
+      onMember(propertyName(parent), parent);
+    } else if (parent.type === 'VariableDeclarator' && parent.init === value) {
+      if (parent.id.type === 'Identifier') {
+        readsOf(variableOf(parent.id)).forEach(next);
+      } else if (parent.id.type === 'ObjectPattern') {
+        parent.id.properties.forEach(property => {
+          if (property.type === 'RestElement') {
+            onWhole(property, 'handed');
+            return;
+          }
+          const local = property.value.type === 'AssignmentPattern'
+            ? property.value.left
+            : property.value;
+          const reads = local.type === 'Identifier'
+            ? readsOf(variableOf(local))
+            : [];
+          const name = keyName(property);
+          if (reads.length === 0) {
+            onMember(name, property);
+          }
+          reads.forEach(read => onMember(name, read));
         });
       }
-    } else if (name === 'getBidderConfig' && call.arguments.length === 0) {
-      report(call, 'bidderConfig');
+    } else if (parent.type === 'AssignmentPattern' && parent.right === value &&
+      parent.left.type === 'Identifier') {
+      readsOf(variableOf(parent.left)).forEach(next);
+    } else if (parent.type === 'AssignmentExpression' && parent.right === value) {
+      if (parent.left.type === 'Identifier') {
+        readsOf(variableOf(parent.left)).forEach(next);
+      } else {
+        onWhole(value, 'handed');
+      }
+    } else if ((parent.type === 'LogicalExpression' && parent.operator !== '&&') ||
+      (parent.type === 'ConditionalExpression' && parent.test !== value)) {
+      next(parent);
+    } else if (parent.type === 'ArrowFunctionExpression' && parent.body === value) {
+      // a function that answers the value: follow each call of it
+      const declarator = parent.parent;
+      if (declarator.type === 'VariableDeclarator' && declarator.init === parent &&
+        declarator.id.type === 'Identifier') {
+        readsOf(variableOf(declarator.id)).forEach(read => {
+          const call = callOf(read);
+          if (call) {
+            next(call);
+          } else {
+            onWhole(read, 'handed');
+          }
+        });
+      } else {
+        onWhole(value, 'handed');
+      }
+    } else if (parent.type === 'ExportSpecifier') {
+      onWhole(value, 'export');
+    } else if ((parent.type === 'CallExpression' && parent.callee !== value) ||
+      parent.type === 'NewExpression' ||
+      parent.type === 'SpreadElement' ||
+      (parent.type === 'Property' && parent.value === value) ||
+      parent.type === 'ReturnStatement' ||
+      parent.type === 'ArrayExpression') {
+      onWhole(value, 'handed');
+    }
+  }
+
+  function reportExport(node, how, file) {
+    if (how === 'export') {
+      report(node, 'reexport', { file: `${file}.js` });
+    }
+  }
+
+  function checkConfigCall(call, name, prefix) {
+    const label = prefix === 'pbjs' ? 'globalRead' : null;
+    if (name === 'getBidderConfig') {
+      if (call.arguments.length === 0) {
+        report(call, 'bidderConfig');
+      }
+      return;
+    }
+    if (call.arguments.length === 0) {
+      report(call, label ?? 'config', { name: `${name}()`, key: '' });
+      return;
+    }
+    const first = call.arguments[0];
+    if (isFunction(first)) {
+      report(call, label ?? 'configSubscribe', { name: `${name}(callback)` });
+      return;
+    }
+    const key = staticString(first);
+    if (key == null || (!key.complete && !key.text.includes('.'))) {
+      report(call, label ?? 'configDynamic', { name: `${name}(<key>)` });
+    } else if (isRequestConfigKey(key.text)) {
+      report(call, label ?? 'config', { name: `${name}(${key.text})`, key: key.text });
+    }
+  }
+
+  function configMember(name, site, prefix) {
+    if (!CONFIG_READERS.has(name) && name !== 'getBidderConfig') {
+      return;
+    }
+    if (isTypeCheck(site)) {
+      return;
+    }
+    const call = callOf(site);
+    if (call) {
+      checkConfigCall(call, name, prefix);
+      return;
+    }
+    // the reader kept in a variable: check each call of it
+    const value = outer(site);
+    if (value.parent.type === 'VariableDeclarator' &&
+      value.parent.init === value && value.parent.id.type === 'Identifier') {
+      readsOf(variableOf(value.parent.id)).forEach(read => {
+        const readCall = callOf(read);
+        if (readCall) {
+          checkConfigCall(readCall, name, prefix);
+        } else {
+          report(read, prefix === 'pbjs' ? 'globalRead' : 'configHanded', { name });
+        }
+      });
+      return;
+    }
+    report(site, prefix === 'pbjs' ? 'globalRead' : 'configHanded', { name });
+  }
+
+  /**
+   * Checks one value of the pbjs global, such as a getGlobal() call.
+   */
+  function checkGlobal(node) {
+    follow(node, (name, site) => {
+      if (isTypeCheck(site)) {
+        return;
+      }
+      if (name == null) {
+        report(site, 'globalRead', { name: '[<key>]' });
+      } else if (CONFIG_READERS.has(name)) {
+        configMember(name, site, 'pbjs');
+      } else if (GLOBAL_READS.has(name)) {
+        report(site, 'globalRead', { name });
+      }
+    }, (whole) => report(whole, 'globalWhole'));
+  }
+
+  /**
+   * Checks one use of an export of a core file: a read of an imported name,
+   * or a member of a namespace import.
+   */
+  function checkUse(file, name, site, depth = 0) {
+    const onExport = (node, how) => reportExport(node, how, file);
+    switch (`${file}:${name}`) {
+      case 'src/auctionManager:auctionManager':
+        report(site, 'auctionManager');
+        return;
+      case 'src/events:on':
+      case 'src/events:listen':
+      case 'src/events:getEvents':
+        report(site, 'event', { name });
+        return;
+      case 'src/targeting:targeting':
+        follow(site, (member, at) => {
+          if (/^get/.test(member ?? '')) {
+            report(at, 'targeting', { name: member });
+          }
+        }, onExport);
+        return;
+      case 'src/adapterManager:default':
+        follow(site, (member, at) => {
+          if (ADAPTER_MANAGER_READS.has(member)) {
+            report(at, 'adapterManager', { name: member });
+          }
+        }, onExport);
+        return;
+      case 'src/config:config':
+        follow(site, (member, at) => configMember(member, at, 'config'), onExport);
+        return;
+      case 'src/prebidGlobal:getGlobal': {
+        const call = callOf(site);
+        if (call) {
+          checkGlobal(call);
+          return;
+        }
+        // getGlobal itself, aliased or handed on
+        follow(site, () => {}, (node, how) => how === 'export'
+          ? onExport(node, how)
+          : report(node, 'globalWhole'));
+        const value = outer(site);
+        if (depth < MAX_FOLLOW_DEPTH && value.parent.type === 'VariableDeclarator' &&
+          value.parent.id.type === 'Identifier') {
+          readsOf(variableOf(value.parent.id))
+            .forEach(read => checkUse(file, name, read, depth + 1));
+        }
+        return;
+      }
+      case 'src/buildOptions:getGlobalVarName': {
+        const call = callOf(site);
+        if (call) {
+          checkGlobalName(call);
+        }
+        return;
+      }
+      case 'src/hook:setupBeforeHookFnOnce':
+      case 'src/hook:wrapHook': {
+        const call = callOf(site);
+        if (call) {
+          report(call, 'hook');
+        }
+        return;
+      }
+    }
+    if (site.type === 'Identifier' && site.parent.type === 'ExportSpecifier' &&
+      NO_REEXPORT.has(file)) {
+      onExport(site, 'export');
     }
   }
 
   /**
-   * Checks one use of the pbjs global: a getGlobal() call, or a read of a
-   * variable that holds it.
+   * Reports the global found by its name: window[getGlobalVarName()], or a
+   * variable that holds the name used as a computed member.
    */
-  function checkGlobal(node) {
-    const read = memberOf(node);
-    if (read && isTypeCheck(read.member)) {
+  function checkGlobalName(call) {
+    const value = outer(call);
+    const uses = value.parent.type === 'VariableDeclarator' &&
+      value.parent.id.type === 'Identifier'
+      ? readsOf(variableOf(value.parent.id))
+      : [value];
+    uses.forEach(use => {
+      const parent = outer(use).parent;
+      if (parent.type === 'MemberExpression' && parent.computed &&
+        parent.property === outer(use)) {
+        report(parent, 'globalsByName');
+      }
+    });
+  }
+
+  function checkTdlImport(specifier, file) {
+    if (specifier.importKind === 'type') {
       return;
     }
-    if (read) {
-      if (read.name === 'getConfig' || read.name === 'readConfig') {
-        checkConfigRead(read.member, read.name, 'pbjs');
-      } else if (GLOBAL_READS.has(read.name)) {
-        report(read.member, 'globalRead', { name: read.name });
+    const imported = specifier.type === 'ImportSpecifier'
+      ? (specifier.imported.name ?? specifier.imported.value)
+      : null;
+    if (file === SCOPED_ACCESSORS) {
+      if (imported == null) {
+        readsOf(variableOf(specifier.local)).forEach(read => {
+          const member = outer(read).parent;
+          const name = member.type === 'MemberExpression'
+            ? propertyName(member)
+            : null;
+          if (!SCOPED_EXPORTS.has(name)) {
+            report(read, 'scopedName', { name: name ?? '*' });
+          }
+        });
+      } else if (!SCOPED_EXPORTS.has(imported)) {
+        report(specifier, 'scopedName', { name: imported });
       }
       return;
     }
-    const value = outer(node);
-    const parent = value.parent;
-    if (parent.type === 'VariableDeclarator' && parent.init === value &&
-      parent.id.type === 'Identifier') {
-      referencesOf(parent).forEach(ref => checkGlobal(ref.identifier));
+    if (mayUseTdlControl) {
       return;
     }
-    if (parent.type === 'AssignmentPattern' && parent.right === value &&
-      parent.left.type === 'Identifier') {
-      const variable = variableOf(parent.left);
-      (variable ? variable.references : [])
-        .filter(reference => reference.isRead())
-        .forEach(ref => checkGlobal(ref.identifier));
+    if (imported != null) {
+      if (!TDL_CONTROL_ALLOWED.has(imported)) {
+        report(specifier, 'version', { name: imported });
+      }
       return;
     }
-    if ((parent.type === 'CallExpression' && parent.callee !== value) ||
-      parent.type === 'NewExpression' ||
-      (parent.type === 'Property' && parent.value === value) ||
-      (parent.type === 'AssignmentExpression' && parent.right === value) ||
-      parent.type === 'ReturnStatement' ||
-      parent.type === 'ArrayExpression') {
-      report(value, 'globalWhole');
-    }
+    readsOf(variableOf(specifier.local)).forEach(read => {
+      const member = outer(read).parent;
+      const name = member.type === 'MemberExpression'
+        ? propertyName(member)
+        : null;
+      if (!TDL_CONTROL_ALLOWED.has(name)) {
+        report(member.type === 'MemberExpression' ? member : read, 'version', {
+          name: name ?? '*'
+        });
+      }
+    });
   }
 
   function checkImport(specifier, file) {
     const imported = specifier.type === 'ImportSpecifier'
       ? (specifier.imported.name ?? specifier.imported.value)
-      : null;
-    const namespace = specifier.type !== 'ImportSpecifier';
-    referencesOf(specifier).forEach(({ identifier }) => {
-      const read = memberOf(identifier);
-      switch (file) {
-        case SCOPED_ACCESSORS:
-          break;
-        case 'src/tdlControl':
-          if (VERSION_READS.has(imported)) {
-            report(identifier, 'version', { name: imported });
-          } else if (namespace && read && VERSION_READS.has(read.name)) {
-            report(read.member, 'version', { name: read.name });
+      : specifier.type === 'ImportDefaultSpecifier' ? 'default' : null;
+    readsOf(variableOf(specifier.local)).forEach(read => {
+      if (imported != null) {
+        checkUse(file, imported, read);
+      } else {
+        // a namespace import: each member is the export of that name
+        follow(read, (name, site) => {
+          if (name != null) {
+            checkUse(file, name, site);
           }
-          break;
-        case 'src/auctionManager':
-          if (imported === 'auctionManager') {
-            report(identifier, 'auctionManager');
-          }
-          break;
-        case 'src/events':
-          if (namespace && read && EVENT_READS.has(read.name)) {
-            report(read.member, 'event', { name: read.name });
-          } else if (!namespace && EVENT_READS.has(imported)) {
-            report(identifier, 'event', { name: imported });
-          }
-          break;
-        case 'src/targeting':
-          if (read && /^get/.test(read.name ?? '')) {
-            report(read.member, 'targeting', { name: read.name });
-          }
-          break;
-        case 'src/adapterManager':
-          if (read && ADAPTER_MANAGER_READS.has(read.name)) {
-            report(read.member, 'adapterManager', { name: read.name });
-          }
-          break;
-        case 'src/config':
-          if (read) {
-            checkConfigRead(read.member, read.name, 'config');
-          }
-          break;
-        case 'src/prebidGlobal':
-          if (imported === 'getGlobal') {
-            const call = outer(identifier).parent;
-            if (call.type === 'CallExpression' && call.callee === outer(identifier)) {
-              checkGlobal(call);
-            } else {
-              report(identifier, 'globalWhole');
-            }
-          }
-          break;
+        }, (node, how) => reportExport(node, how, file));
       }
     });
+  }
+
+  /**
+   * Whether a value is getHook('name'), through getHook or an alias of it.
+   */
+  function isGetHookCall(node) {
+    if (node.type !== 'CallExpression' || node.callee.type !== 'Identifier') {
+      return false;
+    }
+    const binding = bindingOf(node.callee);
+    return binding != null && binding.file === 'src/hook' &&
+      binding.imported === 'getHook';
   }
 
   /**
@@ -534,62 +800,31 @@ function create(context) {
     return null;
   }
 
-  function isGetHookCall(node) {
-    return node.type === 'CallExpression' &&
-      node.callee.type === 'Identifier' &&
-      node.callee.name === 'getHook' &&
-      coreBindings.has('getHook');
-  }
-
-  return {
-    Program(program) {
-      program.body
-        .filter(node => node.type === 'ImportDeclaration' &&
-          node.importKind !== 'type')
-        .forEach(node => {
-          const file = coreFile(filename, String(node.source.value).trim());
-          if (file === SCOPED_ACCESSORS) {
-            node.specifiers.forEach(specifier =>
-              scopedBindings.add(specifier.local.name));
-          }
-          if (file == null || file === SCOPED_ACCESSORS) {
-            return;
-          }
-          node.specifiers
-            .filter(specifier => specifier.importKind !== 'type')
-            .forEach(specifier => {
-              coreBindings.add(specifier.local.name);
-              checkImport(specifier, file);
-            });
-        });
-    },
-    CallExpression(call) {
-      const callee = call.callee.type === 'ChainExpression'
-        ? call.callee.expression
-        : call.callee;
-      if (callee.type !== 'MemberExpression') {
-        return;
-      }
-      const name = propertyName(callee);
-      if (name === 'before' || name === 'after') {
-        // getHook('name').before(...), or a hook imported from core
-        if (isCoreHook(callee.object, 0)) {
-          report(call, 'hook');
-        }
-      } else if (AUCTION_READS.has(name)) {
-        const object = sourceCode.getText(callee.object);
-        if (/auction/i.test(object) && object !== 'auctionManager' &&
-          !isScoped(callee.object, 0)) {
-          report(call, 'auction', { name });
-        }
-      }
-    },
-    MemberExpression(member) {
-      if (propertyName(member) === '_pbjsGlobals') {
-        report(member, 'globalsByName');
-      }
+  /**
+   * Whether a value is a core hook: getHook('name'), an import from a file
+   * under src/ or a member of one, directly or through a variable it is
+   * assigned to.
+   */
+  function isCoreHook(node, depth) {
+    if (isGetHookCall(node)) {
+      return true;
     }
-  };
+    const root = rootIdentifier(node);
+    if (root == null) {
+      return false;
+    }
+    const variable = variableOf(root);
+    if (variable == null || variable.defs.length === 0) {
+      return false;
+    }
+    const def = variable.defs[0];
+    if (def.type === 'ImportBinding') {
+      return coreBindings.has(root.name);
+    }
+    return depth < MAX_FOLLOW_DEPTH && def.type === 'Variable' &&
+      def.node.init != null && root === node &&
+      isCoreHook(def.node.init, depth + 1);
+  }
 
   /**
    * Whether a value comes from a scoped accessor: a chain of members and
@@ -622,48 +857,96 @@ function create(context) {
     if (def.type === 'ImportBinding') {
       return scopedBindings.has(current.name);
     }
-    return depth < MAX_ASSIGNMENT_DEPTH && def.type === 'Variable' &&
+    return depth < MAX_FOLLOW_DEPTH && def.type === 'Variable' &&
       def.node.init != null && isScoped(def.node.init, depth + 1);
   }
 
-  /**
-   * Whether a value is a core hook: getHook('name'), an import from a file
-   * under src/ or a member of one, directly or through a variable it is
-   * assigned to.
-   */
-  function isCoreHook(node, depth) {
-    if (isGetHookCall(node)) {
-      return true;
+  function checkReexport(node) {
+    if (node.source == null || node.exportKind === 'type') {
+      return;
     }
-    const root = rootIdentifier(node);
-    if (root == null) {
-      return false;
+    const file = coreFile(filename, String(node.source.value).trim());
+    if (file != null && NO_REEXPORT.has(file)) {
+      report(node, 'reexport', { file: `${file}.js` });
     }
-    const variable = variableOf(root);
-    if (variable == null || variable.defs.length === 0) {
-      return false;
-    }
-    const def = variable.defs[0];
-    if (def.type === 'ImportBinding') {
-      return coreBindings.has(root.name);
-    }
-    return depth < MAX_ASSIGNMENT_DEPTH && def.type === 'Variable' &&
-      def.node.init != null && root === node &&
-      isCoreHook(def.node.init, depth + 1);
   }
 
-  function variableOf(identifier) {
-    let scope = sourceCode.getScope(identifier);
-    while (scope) {
-      const variable = scope.set.get(identifier.name);
-      if (variable) {
-        return variable;
+  const imports = (program) => program.body
+    .filter(node => node.type === 'ImportDeclaration' &&
+      node.importKind !== 'type')
+    .map(node => ({
+      node,
+      file: coreFile(filename, String(node.source.value).trim())
+    }))
+    .filter(({ file }) => file != null);
+
+  if (excepted) {
+    // only the imports that ask for a receiver's version are checked here
+    return {
+      Program(program) {
+        imports(program)
+          .filter(({ file }) => file === 'src/tdlControl' || file === SCOPED_ACCESSORS)
+          .forEach(({ node, file }) => node.specifiers
+            .forEach(specifier => checkTdlImport(specifier, file)));
       }
-      scope = scope.upper;
-    }
-    return null;
+    };
   }
 
+  return {
+    Program(program) {
+      const found = imports(program);
+      found.forEach(({ node, file }) => node.specifiers
+        .filter(specifier => specifier.importKind !== 'type')
+        .forEach(specifier => {
+          if (file === SCOPED_ACCESSORS) {
+            scopedBindings.add(specifier.local.name);
+          } else {
+            coreBindings.set(specifier.local.name, {
+              file,
+              imported: specifier.type === 'ImportSpecifier'
+                ? (specifier.imported.name ?? specifier.imported.value)
+                : 'default'
+            });
+          }
+        }));
+      found.forEach(({ node, file }) => node.specifiers.forEach(specifier => {
+        if (file === 'src/tdlControl' || file === SCOPED_ACCESSORS) {
+          checkTdlImport(specifier, file);
+        } else if (specifier.importKind !== 'type') {
+          checkImport(specifier, file);
+        }
+      }));
+    },
+    ExportNamedDeclaration: checkReexport,
+    ExportAllDeclaration: checkReexport,
+    CallExpression(call) {
+      const callee = call.callee.type === 'ChainExpression'
+        ? call.callee.expression
+        : call.callee;
+      if (callee.type !== 'MemberExpression') {
+        return;
+      }
+      const name = propertyName(callee);
+      if (name === 'before' || name === 'after') {
+        // getHook('name').before(...), or a hook imported from core
+        if (isCoreHook(callee.object, 0)) {
+          report(call, 'hook');
+        }
+      } else if (AUCTION_READS.has(name)) {
+        const object = sourceCode.getText(callee.object);
+        // a read through auctionManager is reported where it is named
+        if (/auction/i.test(object) && !/auctionManager$/.test(object) &&
+          !isScoped(callee.object, 0)) {
+          report(call, 'auction', { name });
+        }
+      }
+    },
+    MemberExpression(member) {
+      if (propertyName(member) === '_pbjsGlobals') {
+        report(member, 'globalsByName');
+      }
+    }
+  };
 }
 
 module.exports = {
@@ -678,5 +961,6 @@ module.exports = {
   },
   create,
   EXCEPTIONS,
-  SCOPED_ACCESSORS
+  SCOPED_ACCESSORS,
+  SCOPED_EXPORTS
 };
