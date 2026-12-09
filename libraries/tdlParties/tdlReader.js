@@ -165,17 +165,6 @@ export function parseIndex(text) {
   return Array.from(new Set(tdls));
 }
 
-/**
- * Reads a party's list from its address. A reader fetches without credentials
- * and refuses redirects, takes only status 200 as a list, treats 404 and 410
- * as no list, and treats any other status, a redirect, a request that cannot
- * complete, or one that runs out of time, as a failed fetch.
- *
- * @param {string} url the address of the list
- * @param {function(string, Object): Promise<{status:number, text:function}>} doFetch
- *        a fetch, given the address and request options
- * @returns {Promise<{ok:true, domains:string[]} | {none:true} | {fail:true}>}
- */
 // Every fetch the step makes, an index or a list, gets this fixed time limit. A
 // fetch that runs out of time is aborted and counts as a failed fetch, so the
 // step cannot wait on one party forever.
@@ -183,8 +172,8 @@ export const FETCH_TIMEOUT_SECONDS = 10;
 
 // Runs a fetch under the time limit. Where it has not settled within
 // FETCH_TIMEOUT_SECONDS the fetch is aborted and the result is a rejection, so
-// readList treats it as a failed fetch. The timer is cleared once the fetch
-// settles, so a completed fetch holds nothing open.
+// readList and readIndex both treat a timeout as a failed fetch. The timer is
+// cleared once the fetch settles, so a completed fetch holds nothing open.
 function fetchWithinLimit(url, doFetch) {
   const controller = new AbortController();
   let timer;
@@ -199,6 +188,17 @@ function fetchWithinLimit(url, doFetch) {
   return Promise.race([run, limit]).finally(() => clearTimeout(timer));
 }
 
+/**
+ * Reads a party's list from its address. A reader fetches without credentials
+ * and refuses redirects, takes only status 200 as a list, treats 404 and 410
+ * as no list, and treats any other status, a redirect, a request that cannot
+ * complete, or one that runs out of time, as a failed fetch.
+ *
+ * @param {string} url the address of the list
+ * @param {function(string, Object): Promise<{status:number, text:function}>} doFetch
+ *        a fetch, given the address and request options
+ * @returns {Promise<{ok:true, domains:string[]} | {none:true} | {fail:true}>}
+ */
 export function readList(url, doFetch) {
   return fetchWithinLimit(url, doFetch)
     .then((response) => {
