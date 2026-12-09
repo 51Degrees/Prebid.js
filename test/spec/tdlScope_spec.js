@@ -416,6 +416,59 @@ describe('tdlScope', function() {
       expect(eidsOf(another.firstCall.args[0])).to.deep.equal(['open']);
     });
 
+    describe('with more than one argument', function() {
+      // The bidder request and the outgoing request core gives before a
+      // bidder's call, each with a labeled eid.
+      const httpRequest = () => ({
+        method: 'POST',
+        url: 'https://bidder.example/bid',
+        data: { user: { eids: [entry('open'), entry('closed', [TERMS])] } },
+      });
+
+      it('gives a subscriber its version of every argument', function() {
+        const got = [];
+        subscribe(tdlScope(MODULE_TYPE_RTD, 'other'), EVENTS.BEFORE_BIDDER_HTTP, (...args) => got.push(...args));
+        events.emit(EVENTS.BEFORE_BIDDER_HTTP, bidderRequest('a'), httpRequest());
+        expect(eidsOf(got[0])).to.deep.equal(['open']);
+        expect(ids(got[1].data.user.eids)).to.deep.equal(['open']);
+      });
+
+      it('gives a subscriber of the scoped global its version of every argument', function() {
+        const got = [];
+        const reads = tdlScope(MODULE_TYPE_RTD, 'other');
+        const handler = (...args) => got.push(...args);
+        reads.pbjs.onEvent(EVENTS.BEFORE_BIDDER_HTTP, handler);
+        try {
+          events.emit(EVENTS.BEFORE_BIDDER_HTTP, bidderRequest('a'), httpRequest());
+        } finally {
+          reads.pbjs.offEvent(EVENTS.BEFORE_BIDDER_HTTP, handler);
+        }
+        expect(ids(got[1].data.user.eids)).to.deep.equal(['open']);
+      });
+
+      it('gives a listener its version of every argument', function() {
+        const got = [];
+        const reads = tdlScope(MODULE_TYPE_ANALYTICS, 'other');
+        const listener = (...args) => got.push(...args);
+        reads.events.listen(EVENTS.BEFORE_BIDDER_HTTP, listener);
+        try {
+          events.emit(EVENTS.BEFORE_BIDDER_HTTP, bidderRequest('a'), httpRequest());
+        } finally {
+          reads.events.off(EVENTS.BEFORE_BIDDER_HTTP, listener);
+        }
+        expect(eidsOf(got[0].args)).to.deep.equal(['open']);
+        expect(eidsOf(got[1])).to.deep.equal(['open']);
+        expect(ids(got[2].data.user.eids)).to.deep.equal(['open']);
+      });
+
+      it('does not call a subscriber where a later argument is itself withheld', function() {
+        const other = sinon.stub();
+        subscribe(tdlScope(MODULE_TYPE_RTD, 'other'), EVENTS.BEFORE_BIDDER_HTTP, other);
+        events.emit(EVENTS.BEFORE_BIDDER_HTTP, bidderRequest('a', false), entry('closed', [TERMS]));
+        sinon.assert.notCalled(other);
+      });
+    });
+
     it('gives a payload with no terms as it is', function() {
       const other = sinon.stub();
       subscribe(tdlScope(MODULE_TYPE_ANALYTICS, 'other'), EVENTS.BID_REQUESTED, other);

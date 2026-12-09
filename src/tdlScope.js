@@ -210,15 +210,24 @@ export function tdlScope(moduleType, moduleName) {
     return auction == null ? undefined : own(auction.getFPD())?.global;
   };
 
-  // A subscriber is called with its version of what it is given, and not at
-  // all where that is itself an element it may not have.
+  // The receiver's version of each argument of an event, such as the
+  // outgoing request core gives after the bidder request, or undefined where
+  // any of them is itself an element the receiver may not have.
+  const ownArgs = (args) => {
+    const versions = args.map(own);
+    return versions.some((version, i) => version === undefined && args[i] !== undefined)
+      ? undefined
+      : versions;
+  };
+  // A subscriber is called with its version of every argument, and not at
+  // all where any of them is itself an element it may not have.
   const handlers = new WeakMap();
   const wrapped = (handler) => {
     if (!handlers.has(handler)) {
-      handlers.set(handler, (payload, ...rest) => {
-        const version = own(payload);
-        if (version !== undefined || payload === undefined) {
-          handler(version, ...rest);
+      handlers.set(handler, (...args) => {
+        const versions = ownArgs(args);
+        if (versions !== undefined) {
+          handler(...versions);
         }
       });
     }
@@ -226,18 +235,19 @@ export function tdlScope(moduleType, moduleName) {
   };
   // A listener is called with a copy of the event's record, with its type,
   // id, time and sequence number as core keeps them and the listener's
-  // version of the payload, and not at all where the payload is itself an
-  // element it may not have.
+  // version of the payload, then its version of every argument, and not at
+  // all where the payload or any argument is itself an element it may not
+  // have.
   const listeners = new WeakMap();
   const wrappedListener = (listener) => {
     if (!listeners.has(listener)) {
       listeners.set(listener, (record, ...args) => {
         const version = own(record.args);
-        const payload = args[0] === record.args ? version : own(args[0]);
-        if (version === undefined || (payload === undefined && args[0] !== undefined)) {
+        const versions = ownArgs(args);
+        if (version === undefined || versions === undefined) {
           return;
         }
-        listener(Object.assign({}, record, { args: version }), payload, ...args.slice(1));
+        listener(Object.assign({}, record, { args: version }), ...versions);
       });
     }
     return listeners.get(listener);
