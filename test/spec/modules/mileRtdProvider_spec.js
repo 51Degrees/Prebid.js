@@ -9,6 +9,8 @@ import {
   setAdUnitTargeting,
 } from "modules/mileRtdProvider.js";
 import { loadExternalScriptStub } from "test/mocks/adloaderStub.js";
+import { auctionManager } from "src/auctionManager.js";
+import { UNPAIRED_TERMS, withUnpairedRule } from "../../helpers/tdlReads.js";
 
 describe("mile RTD provider", function () {
   let sandbox;
@@ -306,6 +308,48 @@ describe("mile RTD provider", function () {
       expect(snapshot.adUnitCodes).to.deep.equal(["ad-1", "ad-2"]);
       expect(context.mode).to.equal("bidResponse");
       expect(context.bidResponse).to.equal(bidResponse);
+    });
+  });
+
+  describe("targeting that arrives after the auction ends", function () {
+    let held;
+
+    beforeEach(function () {
+      withUnpairedRule(sandbox);
+      // core's ad unit, holding data under terms the submodule has not
+      // agreed, so the ad units the submodule reads are copies
+      held = {
+        code: "slot",
+        adUnitId: "au-1",
+        ortb2Imp: { ext: { data: { closed: { id: "closed", ext: { tdl: [UNPAIRED_TERMS] } } } } },
+      };
+      sandbox.stub(auctionManager.index, "getAuction").returns({
+        getAdUnitCodes: () => ["slot"],
+        getAdUnits: () => [held],
+        getBidRequests: () => [],
+        getBidsReceived: () => [],
+      });
+      sandbox.stub(auctionManager.index, "getAdUnit")
+        .callsFake(({ adUnitId }) => (adUnitId === "au-1" ? held : undefined));
+      window.mileRtdRuntime = { getMileTargetingByAdUnit: () => ({ slot: "segLate" }) };
+    });
+
+    it("lands on the auction's own ad unit", async function () {
+      // the RTD module takes the auction's targeting at auction end
+      expect(mileRtdSubmodule.getTargetingData(["slot"], {}, {}, { auctionId: "late-1" })).to.deep.equal({});
+      onBidResponseEvent({ adUnitCode: "slot", auctionId: "late-1" }, {}, {});
+      await flushPromises();
+      expect(held.adserverTargeting).to.deep.equal({ mile_rtd: "segLate" });
+      // and is not kept for an auction whose targeting has been taken
+      expect(mileRtdSubmodule.getTargetingData(["slot"], {}, {}, { auctionId: "late-1" })).to.deep.equal({});
+    });
+
+    it("is kept for the RTD module while the auction is running", async function () {
+      onBidResponseEvent({ adUnitCode: "slot", auctionId: "late-2" }, {}, {});
+      await flushPromises();
+      expect(held.adserverTargeting).to.equal(undefined);
+      expect(mileRtdSubmodule.getTargetingData(["slot"], {}, {}, { auctionId: "late-2" }))
+        .to.deep.equal({ slot: { mile_rtd: "segLate" } });
     });
   });
 });
