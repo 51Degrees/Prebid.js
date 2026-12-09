@@ -9,7 +9,8 @@ import { OUTSTREAM } from '../src/video.js';
 import { ajax } from '../src/ajax.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import { ortb25Translator } from '../libraries/ortb2.5Translator/translator.js';
-import { config } from '../src/config.js';
+import { tdlScope } from '../src/tdlScope.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -24,6 +25,7 @@ import { config } from '../src/config.js';
 const GVLID = 91;
 export const ADAPTER_VERSION = 37;
 const BIDDER_CODE = 'criteo';
+const reads = tdlScope(MODULE_TYPE_BIDDER, BIDDER_CODE);
 const CDB_ENDPOINT = 'https://grid-bidder.criteo.com/openrtb_2_5/pbjs/auction/request';
 const PROFILE_ID_INLINE = 207;
 export const storage = getStorageManager({ bidderCode: BIDDER_CODE });
@@ -428,7 +430,7 @@ export const spec = {
 
 function getGzipSetting() {
   try {
-    const gzipSetting = deepAccess(config.getBidderConfig(), 'criteo.gzipEnabled');
+    const gzipSetting = deepAccess(reads.config.getBidderConfig(), 'criteo.gzipEnabled');
 
     if (gzipSetting !== undefined) {
       const gzipValue = String(gzipSetting).toLowerCase().trim();

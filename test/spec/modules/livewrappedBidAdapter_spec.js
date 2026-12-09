@@ -586,15 +586,9 @@ describe('Livewrapped adapter tests', function () {
       const testbidRequest = clone(bidderRequest);
       delete testbidRequest.bids[0].params.url;
 
-      const origGetConfig = config.getConfig;
-      sandbox.stub(config, 'getConfig').callsFake(function (key) {
-        if (key === 'app') {
-          return { bundle: 'bundle', domain: 'https://appdomain.com' };
-        }
-        if (key === 'device') {
-          return { ifa: 'ifa', w: 300, h: 200 };
-        }
-        return origGetConfig.apply(config, arguments);
+      config.setConfig({
+        app: { bundle: 'bundle', domain: 'https://appdomain.com' },
+        device: { ifa: 'ifa', w: 300, h: 200 }
       });
 
       const result = spec.buildRequests(testbidRequest.bids, testbidRequest);
@@ -1744,6 +1738,15 @@ describe('Livewrapped adapter tests', function () {
       const expectedResponse = [{ type: 'iframe', url: 'https://iframesync' }];
 
       expect(syncs).to.deep.equal(expectedResponse);
+    });
+  });
+
+  describe('configuration that names terms', function () {
+    it('leaves out the device configuration the bidder has not agreed', function () {
+      const TERMS = 'https://terms.example/unagreed/1.txt';
+      config.setConfig({ device: { ifa: 'ifa', ext: { tdl: [TERMS] } } });
+      const data = JSON.parse(spec.buildRequests(bidderRequest.bids, bidderRequest).data);
+      expect(data.ifa).to.be.undefined;
     });
   });
 });

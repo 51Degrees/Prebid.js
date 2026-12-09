@@ -255,20 +255,14 @@ describe('lemmaDigitalBidAdapter', function () {
         expect(data.device).to.equal(undefined);
       });
       it('Set content from config, set site.content', function () {
-        const sandbox = sinon.createSandbox();
         const content = {
           'id': 'alpha-numeric-id'
         };
-        sandbox.stub(config, 'getConfig').callsFake((key) => {
-          var config = {
-            content: content
-          };
-          return config[key];
-        });
+        config.setConfig({ content });
         const request = spec.buildRequests(bidRequests);
         const data = JSON.parse(request.data);
         expect(data.site.content).to.deep.equal(content);
-        sandbox.restore();
+        config.resetConfig();
       });
       it('Set content from config, set app.content', function () {
         const bidRequest = [{
@@ -295,20 +289,14 @@ describe('lemmaDigitalBidAdapter', function () {
             },
           }
         }];
-        const sandbox = sinon.createSandbox();
         const content = {
           'id': 'alpha-numeric-id'
         };
-        sandbox.stub(config, 'getConfig').callsFake((key) => {
-          var config = {
-            content: content
-          };
-          return config[key];
-        });
+        config.setConfig({ content });
         const request = spec.buildRequests(bidRequest);
         const data = JSON.parse(request.data);
         expect(data.app.content).to.deep.equal(content);
-        sandbox.restore();
+        config.resetConfig();
       });
       it('Set tmax from requestBids method', function () {
         const request = spec.buildRequests(bidRequests);

@@ -12,6 +12,8 @@ import { config } from '../src/config.js';
 import { getBidFloor } from '../libraries/equativUtils/equativUtils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { getCurrencyFromBidderRequest } from '../libraries/ortb2Utils/currency.js';
+import { tdlScope } from '../src/tdlScope.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -21,6 +23,7 @@ import { getCurrencyFromBidderRequest } from '../libraries/ortb2Utils/currency.j
  */
 
 const BIDDER_CODE = 'smartadserver';
+const reads = tdlScope(MODULE_TYPE_BIDDER, BIDDER_CODE);
 const GVL_ID = 45;
 
 export const spec = {
@@ -182,8 +185,8 @@ export const spec = {
   buildRequests: function (validBidRequests, bidderRequest) {
     // use bidderRequest.bids[] to get bidder-dependent request info
     const adServerCurrency = getCurrencyFromBidderRequest(bidderRequest);
-    const sellerDefinedAudience = deepAccess(bidderRequest, 'ortb2.user.data', config.getAnyConfig('ortb2.user.data'));
-    const sellerDefinedContext = deepAccess(bidderRequest, 'ortb2.site.content.data', config.getAnyConfig('ortb2.site.content.data'));
+    const sellerDefinedAudience = deepAccess(bidderRequest, 'ortb2.user.data', reads.config.getAnyConfig('ortb2.user.data'));
+    const sellerDefinedContext = deepAccess(bidderRequest, 'ortb2.site.content.data', reads.config.getAnyConfig('ortb2.site.content.data'));
 
     // pull requested transaction ID from bidderRequest.bids[].transactionId
     return validBidRequests.reduce((bidRequests, bid) => {

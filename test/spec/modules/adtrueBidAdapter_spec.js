@@ -1,4 +1,5 @@
 import { expect } from 'chai';
+import { config } from 'src/config.js';
 import { spec } from 'modules/adtrueBidAdapter.js';
 import { newBidder } from 'src/adapters/bidderFactory.js';
 
@@ -507,6 +508,24 @@ describe('AdTrueBidAdapter', function () {
       expect(syncs[0].url).to.contain('gdpr_consent=consentData');
       expect(syncs[0].url).to.contain('us_privacy=1YNN');
       expect(syncs[0].url).to.contain('coppa=1');
+    });
+  });
+
+  describe('configuration that names terms', function () {
+    const TERMS = 'https://terms.example/unagreed/1.txt';
+
+    afterEach(function () {
+      config.resetConfig();
+    });
+
+    it('leaves out the content and device data the bidder has not agreed', function () {
+      config.setConfig({
+        content: { data: [{ name: 'open' }, { name: 'closed', ext: { tdl: [TERMS] } }] },
+        device: { ext: { open: 1, closed: { tdl: [TERMS] } } }
+      });
+      const data = JSON.parse(spec.buildRequests(bidRequests, { auctionId: 'auction' }).data);
+      expect(data.site.content.data.map(segment => segment.name)).to.deep.equal(['open']);
+      expect(data.device.ext).to.deep.equal({ open: 1 });
     });
   });
 });

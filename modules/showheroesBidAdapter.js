@@ -7,10 +7,12 @@ import { Renderer } from '../src/Renderer.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
-import { config } from '../src/config.js';
+import { tdlScope } from '../src/tdlScope.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 const ENDPOINT = 'https://ads.viralize.tv/openrtb2/auction/';
 const BIDDER_CODE = 'showheroes';
+const reads = tdlScope(MODULE_TYPE_BIDDER, BIDDER_CODE);
 const TTL = 300;
 const DEFAULT_GZIP_ENABLED = true;
 
@@ -161,7 +163,7 @@ function createRenderer(bid, renderConfig) {
 }
 
 function getGzipSetting() {
-  const gzipSetting = deepAccess(config.getBidderConfig(), 'showheroes.gzipEnabled');
+  const gzipSetting = deepAccess(reads.config.getBidderConfig(), 'showheroes.gzipEnabled');
 
   if (gzipSetting === true || gzipSetting === "true") {
     return true;

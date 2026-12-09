@@ -10,6 +10,8 @@ import { NATIVE_ASSET_TYPES, NATIVE_IMAGE_TYPES, PREBID_NATIVE_DATA_KEYS_TO_ORTB
 import { addDealCustomTargetings, addPMPDeals } from '../libraries/dealUtils/dealUtils.js';
 import { getConnectionType } from '../libraries/connectionInfo/connectionUtils.js';
 import { getAdUnitElement } from '../src/utils/adUnits.js';
+import { tdlScope } from '../src/tdlScope.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -21,6 +23,7 @@ import { getAdUnitElement } from '../src/utils/adUnits.js';
  */
 
 const BIDDER_CODE = 'pubmatic';
+const reads = tdlScope(MODULE_TYPE_BIDDER, BIDDER_CODE);
 const LOG_WARN_PREFIX = 'PubMatic: ';
 const ENDPOINT = 'https://hbopenbid.pubmatic.com/translator?source=prebid-client';
 const USER_SYNC_URL_IFRAME = 'https://ads.pubmatic.com/AdServer/js/user_sync.html?kdntuid=1&p=';
@@ -667,7 +670,7 @@ const getPublisherId = (bids) =>
 function getGzipSetting() {
   // Check bidder-specific configuration
   try {
-    const gzipSetting = deepAccess(config.getBidderConfig(), 'pubmatic.gzipEnabled');
+    const gzipSetting = deepAccess(reads.config.getBidderConfig(), 'pubmatic.gzipEnabled');
     if (gzipSetting !== undefined) {
       const gzipValue = String(gzipSetting).toLowerCase().trim();
       if (gzipValue === 'true' || gzipValue === 'false') {

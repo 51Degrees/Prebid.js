@@ -6,6 +6,8 @@ import { convertOrtbRequestToProprietaryNative } from '../src/native.js';
 import { OUTSTREAM, INSTREAM } from '../src/video.js';
 import { getDNT } from '../libraries/dnt/index.js';
 import { coppaDataHandler } from '../src/consentHandler.js';
+import { tdlScope } from '../src/tdlScope.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -20,6 +22,7 @@ const UNDEFINED = undefined;
 const DEFAULT_CURRENCY = 'USD';
 const AUCTION_TYPE = 1;
 const BIDDER_CODE = 'pwbid';
+const reads = tdlScope(MODULE_TYPE_BIDDER, BIDDER_CODE);
 const LOG_PREFIX = 'PubWise: ';
 const ENDPOINT_URL = 'https://bid.pubwise.io/prebid';
 // const ENDPOINT_URL = 'https://bid.pubwise.io/prebid'; // testing observable endpoint
@@ -242,13 +245,13 @@ export const spec = {
     payload.site.domain = _getDomainFromURL(payload.site.page);
 
     // add the content object from config in request
-    if (typeof config.getConfig('content') === 'object') {
-      payload.site.content = config.getConfig('content');
+    if (typeof reads.config.getConfig('content') === 'object') {
+      payload.site.content = reads.config.getConfig('content');
     }
 
     // merge the device from config.getConfig('device')
-    if (typeof config.getConfig('device') === 'object') {
-      payload.device = Object.assign(payload.device, config.getConfig('device'));
+    if (typeof reads.config.getConfig('device') === 'object') {
+      payload.device = Object.assign(payload.device, reads.config.getConfig('device'));
     }
 
     // passing transactionId in source.tid

@@ -19,6 +19,8 @@ import { Renderer } from '../src/Renderer.js';
 import { getRefererInfo } from '../src/refererDetection.js';
 import { toOrtb25 } from '../libraries/ortb2.5Translator/translator.js';
 import { coppaDataHandler } from '../src/consentHandler.js';
+import { tdlScope } from '../src/tdlScope.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -27,6 +29,7 @@ import { coppaDataHandler } from '../src/consentHandler.js';
  */
 
 const BIDDER_CODE = 'ozone';
+const reads = tdlScope(MODULE_TYPE_BIDDER, BIDDER_CODE);
 const ORIGIN = 'https://elb.the-ozone-project.com';
 const AUCTIONURI = '/openrtb2/auction';
 const OZONECOOKIESYNC = '/static/load-cookie.html';
@@ -78,7 +81,7 @@ export const spec = {
    */
   isBidRequestValid(bid) {
     const vf = 'VALIDATION FAILED';
-    logInfo('isBidRequestValid : ', config.getConfig(), bid);
+    logInfo('isBidRequestValid : ', reads.config.getConfig(), bid);
     const adUnitCode = bid.adUnitCode;
     const err1 = `${vf} : missing {param} : siteId, placementId and publisherId are REQUIRED`;
     if (!(getBidIdParameter('placementId', bid.params))) {
@@ -143,7 +146,7 @@ export const spec = {
     return placementId.toString().match(/^[0-9]{10}$/);
   },
   buildRequests(validBidRequests, bidderRequest) {
-    logInfo('**TESTING CONFIG', config.getConfig());
+    logInfo('**TESTING CONFIG', reads.config.getConfig());
     this.propertyBag.buildRequestsStart = new Date().getTime();
     const bidderKey = BIDDER_CODE;
     const prefix = KEY_PREFIX;

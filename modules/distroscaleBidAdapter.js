@@ -1,10 +1,12 @@
 import { logWarn, isPlainObject, isStr, isArray, isFn, inIframe, mergeDeep, deepSetValue, logError, deepClone } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
-import { config } from '../src/config.js';
 import { BANNER } from '../src/mediaTypes.js';
 import { getDNT } from '../libraries/dnt/index.js';
 import { coppaDataHandler } from '../src/consentHandler.js';
+import { tdlScope } from '../src/tdlScope.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 const BIDDER_CODE = 'distroscale';
+const reads = tdlScope(MODULE_TYPE_BIDDER, BIDDER_CODE);
 const SHORT_CODE = 'ds';
 const LOG_WARN_PREFIX = 'DistroScale: ';
 const ENDPOINT = 'https://hb.jsrdn.com/hb?from=pbjs';
@@ -187,13 +189,13 @@ export const spec = {
     payload.site.domain = _getHost(payload.site.page);
 
     // add the content object from config in request
-    if (typeof config.getConfig('content') === 'object') {
-      payload.site.content = config.getConfig('content');
+    if (typeof reads.config.getConfig('content') === 'object') {
+      payload.site.content = reads.config.getConfig('content');
     }
 
     // merge the device from config.getConfig('device')
-    if (typeof config.getConfig('device') === 'object') {
-      payload.device = Object.assign(payload.device, config.getConfig('device'));
+    if (typeof reads.config.getConfig('device') === 'object') {
+      payload.device = Object.assign(payload.device, reads.config.getConfig('device'));
     }
 
     // adding schain object

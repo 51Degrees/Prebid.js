@@ -7,16 +7,18 @@
 
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { logError, logWarn, deepClone } from '../src/utils.js';
-import { config } from '../src/config.js';
+import { tdlScope } from '../src/tdlScope.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 const BIDDER_CODE = 'epom_dsp';
+const reads = tdlScope(MODULE_TYPE_BIDDER, BIDDER_CODE);
 
 export const spec = {
   code: BIDDER_CODE,
   aliases: ['epomdsp'],
 
   isBidRequestValid(bid) {
-    const globalSettings = config.getBidderConfig()[BIDDER_CODE]?.epomSettings || {};
+    const globalSettings = reads.config.getBidderConfig()[BIDDER_CODE]?.epomSettings || {};
     const endpoint = bid.params?.endpoint || globalSettings.endpoint;
     if (!endpoint || typeof endpoint !== 'string') {
       logWarn(`[${BIDDER_CODE}] Invalid endpoint: expected a non-empty string.`);
@@ -32,7 +34,7 @@ export const spec = {
 
   buildRequests(bidRequests, bidderRequest) {
     try {
-      const bidderConfig = config.getBidderConfig();
+      const bidderConfig = reads.config.getBidderConfig();
       const globalSettings = bidderConfig[BIDDER_CODE]?.epomSettings || {};
 
       return bidRequests.map((bid) => {

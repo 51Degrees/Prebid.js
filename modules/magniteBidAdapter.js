@@ -13,6 +13,10 @@ import {
   outstreamRenderer,
   bidShouldUsePlayerWidthAndHeight
 } from '../libraries/magniteUtils/outstream.js';
+import { tdlScope } from '../src/tdlScope.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
+
+const reads = tdlScope(MODULE_TYPE_BIDDER, 'magnite');
 
 const GVL_ID = 52;
 export const REQUEST_URL = 'https://fastlane.rubiconproject.com/a/api/prebid-exchange.json';
@@ -102,7 +106,7 @@ function getPpuid(req) {
     return user.id;
   }
 
-  const userConfigId = config.getConfig('user.id');
+  const userConfigId = reads.config.getConfig('user.id');
   if (userConfigId) {
     return userConfigId;
   }

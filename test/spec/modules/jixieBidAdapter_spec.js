@@ -361,18 +361,12 @@ describe('jixie Adapter', function () {
     });
 
     it('it should popular the device info when it is available', function () {
-      const getConfigStub = sinon.stub(config, 'getConfig');
       const content = { w: 500, h: 400 };
-      getConfigStub.callsFake(function fakeFn(prop) {
-        if (prop === 'device') {
-          return content;
-        }
-        return null;
-      });
+      config.setConfig({ device: content });
       const oneSpecialBidReq = Object.assign({}, bidRequests_[0]);
       const request = spec.buildRequests([oneSpecialBidReq], bidderRequest_);
       const payload = JSON.parse(request.data);
-      getConfigStub.restore();
+      config.resetConfig();
       expect(payload.device).to.have.property('ua', navigator.userAgent);
       expect(payload.device).to.deep.include(content);
     });

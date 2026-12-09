@@ -21,6 +21,10 @@ import { config } from '../src/config.js';
 import { getAdUnitSizes } from '../libraries/sizeUtils/sizeUtils.js';
 import { getBidFloor } from '../libraries/adkernelUtils/adkernelUtils.js';
 import { coppaDataHandler } from '../src/consentHandler.js';
+import { tdlScope } from '../src/tdlScope.js';
+import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
+
+const reads = tdlScope(MODULE_TYPE_BIDDER, 'adkernel');
 
 /**
  * In case you're AdKernel whitelable platform's client who needs branded adapter to
@@ -422,7 +426,7 @@ function makeDevice(fpd) {
  */
 function makeSiteOrApp(bidderRequest, fpd) {
   const { refererInfo } = bidderRequest;
-  const appConfig = config.getConfig('app');
+  const appConfig = reads.config.getConfig('app');
   if (isEmpty(appConfig)) {
     return { site: createSite(refererInfo, fpd) };
   } else {

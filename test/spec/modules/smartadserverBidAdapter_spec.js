@@ -1685,4 +1685,19 @@ describe('Smart bid adapter tests', function () {
       expect(obj).to.deep.equal({});
     });
   });
+
+  describe('configuration that names terms', function () {
+    afterEach(function () {
+      config.resetConfig();
+    });
+
+    it('leaves out the seller defined data the bidder has not agreed', function () {
+      const TERMS = 'https://terms.example/unagreed/1.txt';
+      const segments = [{ name: 'open' }, { name: 'closed', ext: { tdl: [TERMS] } }];
+      config.setConfig({ ortb2: { user: { data: segments }, site: { content: { data: segments } } } });
+      const requestContent = JSON.parse(spec.buildRequests(DEFAULT_PARAMS)[0].data);
+      expect(requestContent.sda.map(segment => segment.name)).to.deep.equal(['open']);
+      expect(requestContent.sdc.map(segment => segment.name)).to.deep.equal(['open']);
+    });
+  });
 });
