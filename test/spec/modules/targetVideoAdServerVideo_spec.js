@@ -236,7 +236,7 @@ describe('TargetVideo Ad Server Video', function() {
     });
 
     it('uses a winning bid that names terms it has agreed', () => {
-      useRule(['prebid:targetVideo']);
+      useRule(['prebid:targetVideoAdServerVideo']);
       expect(buildWithLabeledBid()).to.include('hb_adid=ad_id');
     });
   });

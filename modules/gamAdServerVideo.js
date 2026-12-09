@@ -27,7 +27,7 @@ import { gppDataHandler, uspDataHandler } from '../src/consentHandler.js';
 // The ad server code it registers under names it as a receiver. What it puts
 // in the ad server URL is its own version of the bids, targeting and first
 // party data.
-const reads = tdlScope(MODULE_TYPE_PREBID, 'gam');
+const reads = tdlScope(MODULE_TYPE_PREBID, 'gamAdServerVideo');
 
 // A bid handed in by other code, such as the video module's own version of
 // it, is read again as this module's version, found by its ad ID. A bid with

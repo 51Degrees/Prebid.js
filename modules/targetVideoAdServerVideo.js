@@ -5,7 +5,7 @@ import { buildUrl, isEmpty, isPlainObject, logError, parseUrl } from '../src/uti
 
 // The ad server code it registers under names it as a receiver. What it puts
 // in the ad server URL is its own version of the bids and targeting.
-const reads = tdlScope(MODULE_TYPE_PREBID, 'targetVideo');
+const reads = tdlScope(MODULE_TYPE_PREBID, 'targetVideoAdServerVideo');
 
 /**
  * Merge all the bid data and publisher-supplied options into a single URL, and then return it.

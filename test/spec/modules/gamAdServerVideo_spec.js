@@ -531,7 +531,7 @@ describe('The DFP video support module', function () {
           });
 
           it('sends segments that name terms it has agreed', () => {
-            useRule(['prebid:gam']);
+            useRule(['prebid:gamAdServerVideo']);
             expect(getSignals()).to.eql({ IAB_AUDIENCE_1_1: ['4-1', '4-2', '4-9'] });
           });
         });
@@ -1359,7 +1359,7 @@ describe('The DFP video support module', function () {
     });
 
     it('uses a handed in bid that names terms it has agreed', () => {
-      useRule(['prebid:videoModule', 'prebid:gam']);
+      useRule(['prebid:videoModule', 'prebid:gamAdServerVideo']);
       expect(custParamsForHandedBid()).to.include({ hb_pb: '5.00' });
     });
   });
