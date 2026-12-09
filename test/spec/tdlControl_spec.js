@@ -137,6 +137,34 @@ describe('tdlControl', function() {
       expect(view(plain, only())).to.equal(plain);
     });
 
+    it('reads a property that is not enumerable, and keeps it so in the copy', function() {
+      const eids = [entry('open'), entry('closed', [TERMS])];
+      const bid = { bidder: 'a' };
+      Object.defineProperty(bid, 'userIdAsEids', { configurable: true, get: () => eids });
+      const untouched = { bidder: 'b' };
+      Object.defineProperty(untouched, 'userIdAsEids', { configurable: true, get: () => [entry('open')] });
+      const payload = { bids: [bid, untouched] };
+      const seen = view(payload, only());
+      expect(seen.bids[0]).to.not.equal(bid);
+      expect(seen.bids[0].userIdAsEids).to.deep.equal([entry('open')]);
+      expect(Object.keys(seen.bids[0])).to.deep.equal(['bidder']);
+      expect(seen.bids[1]).to.equal(untouched);
+      expect(bid.userIdAsEids).to.equal(eids);
+      expect(view(payload, only(TERMS))).to.equal(payload);
+    });
+
+    it('carries over the other properties of a copied object as they are defined', function() {
+      let reads = 0;
+      const bid = { bidder: 'a', ortb2Imp: { ext: { data: { tdl: [TERMS] } } } };
+      Object.defineProperty(bid, 'fixed', { value: 7 });
+      Object.defineProperty(bid, 'counted', { get: () => ++reads });
+      const seen = view({ bids: [bid] }, only()).bids[0];
+      expect(seen).to.deep.equal({ bidder: 'a', ortb2Imp: { ext: {} } });
+      expect(Object.getOwnPropertyDescriptor(seen, 'fixed')).to.deep.equal({ value: 7, writable: false, enumerable: false, configurable: false });
+      const readsBefore = reads;
+      expect(seen.counted).to.equal(readsBefore + 1);
+    });
+
     it('passes on what is not a list or a plain object as it is', function() {
       const render = () => 1;
       const payload = { render, when: 5, none: null, eids: [entry('closed', [TERMS])] };

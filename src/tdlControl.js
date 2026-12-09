@@ -153,22 +153,46 @@ export function prune(node, allowed) {
 
 // Whether a part of the data holds an element that names terms the receiver
 // may not have. An object reached a second time is not read again, so data
-// that refers back to itself ends the search.
+// that refers back to itself ends the search. Every property an object has of
+// its own is read, because core hands out some request data through
+// properties that are not enumerable, such as `userIdAsEids` on a bid.
 function holdsWithheld(node, allowed, seen = new Set()) {
-  if (Array.isArray(node) || isPlainObject(node)) {
+  if (Array.isArray(node)) {
     if (seen.has(node)) {
       return false;
     }
     seen.add(node);
-    if (!Array.isArray(node)) {
-      const terms = termsOf(node);
-      if (terms.length > 0 && !allowed(terms)) {
-        return true;
-      }
+    return node.some((item) => holdsWithheld(item, allowed, seen));
+  }
+  if (isPlainObject(node)) {
+    if (seen.has(node)) {
+      return false;
     }
-    return Object.keys(node).some((key) => holdsWithheld(node[key], allowed, seen));
+    seen.add(node);
+    const terms = termsOf(node);
+    if (terms.length > 0 && !allowed(terms)) {
+      return true;
+    }
+    return Object.getOwnPropertyNames(node).some((key) => holdsWithheld(node[key], allowed, seen));
   }
   return false;
+}
+
+// A copy of an object in which each property named in `kept` has the value
+// given there, or is absent where that value is `withheld`. Every other
+// property the object has of its own is carried over as it is defined, so one
+// that is not enumerable, or is read through a getter, stays that way.
+function copyWith(node, kept, withheld) {
+  const copy = {};
+  Object.getOwnPropertyNames(node).forEach((key) => {
+    const descriptor = Object.getOwnPropertyDescriptor(node, key);
+    if (!kept.has(key)) {
+      Object.defineProperty(copy, key, descriptor);
+    } else if (kept.get(key) !== withheld) {
+      Object.defineProperty(copy, key, { value: kept.get(key), enumerable: descriptor.enumerable, writable: true, configurable: true });
+    }
+  });
+  return copy;
 }
 
 /**
@@ -179,9 +203,10 @@ function holdsWithheld(node, allowed, seen = new Set()) {
  * Data in which the receiver may have everything is answered as it is, with
  * nothing copied. Otherwise each list and object on the way to a left out
  * element is copied, and the parts that hold none are the same objects the
- * data holds. A reference from inside the data back to an object that holds
- * it is left out of the copy, because the copy of that object is not complete
- * when the reference is reached.
+ * data holds. A property read through a getter has the value it gave when the
+ * copy was made. A reference from inside the data back to an object that
+ * holds it is left out of the copy, because the copy of that object is not
+ * complete when the reference is reached.
  *
  * @param {*} data the data, such as the payload of an event
  * @param {function(string[]): boolean} allowed whether the receiver may have
@@ -226,17 +251,17 @@ export function view(data, allowed) {
         }
       });
     } else {
-      Object.keys(node).forEach((key) => {
-        const kept = walk(node[key]);
-        if (kept !== node[key]) {
-          copy = copy || { ...node };
-          if (kept === WITHHELD) {
-            delete copy[key];
-          } else {
-            copy[key] = kept;
-          }
+      const changed = new Map();
+      Object.getOwnPropertyNames(node).forEach((key) => {
+        const value = node[key];
+        const kept = walk(value);
+        if (kept !== value) {
+          changed.set(key, kept);
         }
       });
+      if (changed.size > 0) {
+        copy = copyWith(node, changed, WITHHELD);
+      }
     }
     open.delete(node);
     copies.set(node, copy || node);
