@@ -76,6 +76,15 @@ const AUCTION_READS = [
   'getProperties',
 ];
 
+// Auction methods that give only an id, a time or a status.
+const AUCTION_FACTS = [
+  'getAuctionId',
+  'getAuctionStart',
+  'getAuctionEnd',
+  'getTimeout',
+  'getAuctionStatus',
+];
+
 const AUCTION_INDEX_READS = ['getAdUnit', 'getMediaTypes', 'getBidderRequest', 'getBidRequest', 'getOrtb2'];
 
 // The page's own reads that a module may use, each given in the receiver's
@@ -122,6 +131,10 @@ const GLOBAL_ACTIONS = [
 // The page's own calls that answer a promise of request data.
 const GLOBAL_PROMISED_READS = ['getUserIdsAsync', 'refreshUserIds'];
 
+// A value that is not an object, or undefined in its place, so that nothing
+// of core's own is given back.
+const primitive = (value) => value !== null && (typeof value === 'object' || typeof value === 'function') ? undefined : value;
+
 // The value at a dotted path, such as `user.id`, read from the version of
 // the path's first part, so that a value inside an element the receiver may
 // not have is withheld with it.
@@ -160,16 +173,26 @@ export function tdlScope(moduleType, moduleName) {
   const ownItems = (list) => versionOfItems(moduleType, name(), list);
   const ownValues = (data) => versionOfValues(moduleType, name(), data);
 
+  // A scoped auction has no prototype, so core's auction is not reached
+  // through it, and only the calls listed here.
   const scopedAuction = (auction) => {
     if (auction == null) {
       return auction;
     }
-    const scoped = Object.create(auction);
+    const scoped = Object.create(null);
     AUCTION_READS.forEach((method) => {
       if (typeof auction[method] === 'function') {
         scoped[method] = (...args) => ownItems(auction[method](...args));
       }
     });
+    AUCTION_FACTS.forEach((method) => {
+      if (typeof auction[method] === 'function') {
+        scoped[method] = (...args) => primitive(auction[method](...args));
+      }
+    });
+    if (typeof auction.getAdUnitCodes === 'function') {
+      scoped.getAdUnitCodes = () => (auction.getAdUnitCodes() || []).slice();
+    }
     return scoped;
   };
 
@@ -332,7 +355,6 @@ export function tdlScope(moduleType, moduleName) {
   const defineCall = (method, call) => define(method, {
     get: () => typeof getGlobal()[method] === 'function' ? call : undefined,
   });
-  const primitive = (value) => value !== null && (typeof value === 'object' || typeof value === 'function') ? undefined : value;
 
   GLOBAL_READS.forEach((method) => defineCall(method, callOf(method, ownItems)));
   GLOBAL_PROMISED_READS.forEach((method) => defineCall(method, callOf(method, (promise) => promise.then(own))));

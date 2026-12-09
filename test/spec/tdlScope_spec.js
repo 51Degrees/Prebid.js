@@ -282,6 +282,15 @@ describe('tdlScope', function() {
       sandbox.stub(auctionManager.index, 'getBidderRequest').callsFake(() => requests[0]);
     });
 
+    it('gives an auction with no way to core\'s auction', function() {
+      const scoped = tdlScope(MODULE_TYPE_ANALYTICS, 'other').auctionManager.getAuctions()[0];
+      expect(eidsOf(scoped.getBidRequests()[0])).to.deep.equal(['open']);
+      expect(Object.getPrototypeOf(scoped)).to.equal(null);
+      expect(scoped.getAuctionId()).to.equal('auction');
+      expect(scoped.getBidsReceived).to.be.a('function');
+      expect(scoped.callBids).to.equal(undefined);
+    });
+
     it('gives a paired module the shared data, with no copy', function() {
       const reads = tdlScope(MODULE_TYPE_ANALYTICS, 'paired');
       const got = reads.auctionManager.getBidsRequested();
