@@ -3,6 +3,8 @@ import { targeting } from 'src/targeting.js';
 import { expect } from 'chai';
 import _ from 'lodash';
 import { EVENTS } from 'src/constants.js';
+import { auctionManager } from 'src/auctionManager.js';
+import { labeled, withUnpairedRule } from '../../helpers/tdlReads.js';
 
 const events = require('src/events');
 const adapterManager = require('src/adapterManager').default;
@@ -280,6 +282,35 @@ describe('Yieldone Prebid Analytic', function () {
       expect(yieldoneAnalytics.eventsStorage[auctionId]).to.deep.equal(wonExpectedResult);
 
       delete yieldoneAnalytics.eventsStorage[auctionId];
+    });
+
+    it('does not see bids or targeting that name terms it has not agreed', function () {
+      const sandbox = sinon.createSandbox();
+      const auctionId = 'tdl-auction';
+      const plainBid = { adId: 'plain', adUnitCode: '0000' };
+      try {
+        withUnpairedRule(sandbox);
+        sandbox.stub(auctionManager, 'getAdUnitCodes').returns(['0000', '1111']);
+        sandbox.stub(auctionManager, 'getBidsReceived').returns([
+          plainBid,
+          labeled({ adId: 'closed', adUnitCode: '1111' }),
+        ]);
+        getAllTargetingStub.returns({
+          '0000': { someId: 'someValue' },
+          '1111': labeled({ otherId: 'otherValue' }),
+        });
+
+        yieldoneAnalytics.track({ eventType: EVENTS.BID_WON, args: { auctionId } });
+
+        expect(getAllTargetingStub.lastCall.args[1]).to.deep.equal([plainBid]);
+        const [data] = sendStatStub.lastCall.args;
+        expect(data.events[0].params.adServerTargeting).to.deep.equal({
+          '0000': { someId: 'someValue' },
+        });
+      } finally {
+        delete yieldoneAnalytics.eventsStorage[auctionId];
+        sandbox.restore();
+      }
     });
   });
 });

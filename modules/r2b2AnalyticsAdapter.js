@@ -2,10 +2,11 @@ import { ajax } from '../src/ajax.js';
 import adapter from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import { EVENTS } from '../src/constants.js';
 import adapterManager from '../src/adapterManager.js';
-import { getGlobal } from '../src/prebidGlobal.js';
 import { isNumber, isPlainObject, isStr, logError, logWarn } from '../src/utils.js';
 import { getRefererInfo } from '../src/refererDetection.js';
 import { config } from '../src/config.js';
+import { tdlScope } from '../src/tdlScope.js';
+import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 
 export const dep = {
   ajax
@@ -13,6 +14,7 @@ export const dep = {
 
 const ADAPTER_VERSION = '1.1.0';
 const ADAPTER_CODE = 'r2b2';
+const reads = tdlScope(MODULE_TYPE_ANALYTICS, ADAPTER_CODE);
 const MODULE_NAME = 'R2B2 Analytics';
 const GVLID = 1235;
 const analyticsType = 'endpoint';
@@ -391,9 +393,9 @@ function handleAuctionEnd (args) {
     return;
   }
   auctionsData[args.auctionId].end = args.auctionEnd;
-  let winningBids = getGlobal().getHighestCpmBids() || [];
+  let winningBids = reads.pbjs.getHighestCpmBids() || [];
   if (winningBids.length === 0) {
-    winningBids = getGlobal().getAllWinningBids() || [];
+    winningBids = reads.pbjs.getAllWinningBids() || [];
   }
   const wins = [];
   winningBids.forEach((bid) => {

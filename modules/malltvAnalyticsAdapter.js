@@ -2,10 +2,12 @@ import { ajax } from '../src/ajax.js';
 import adapter from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import { EVENTS } from '../src/constants.js';
 import adapterManager from '../src/adapterManager.js';
-import { getGlobal } from '../src/prebidGlobal.js';
 import { logInfo, logError, deepClone } from '../src/utils.js';
+import { tdlScope } from '../src/tdlScope.js';
+import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 
 const analyticsType = 'endpoint';
+const reads = tdlScope(MODULE_TYPE_ANALYTICS, 'malltv');
 export const ANALYTICS_VERSION = '1.0.0';
 export const DEFAULT_SERVER = 'https://central.mall.tv/analytics';
 
@@ -80,7 +82,7 @@ export const malltvAnalyticsAdapter = Object.assign(adapter({ DEFAULT_SERVER, an
   },
   handleAuctionEnd(auctionEndArgs) {
     const cachedAuction = this.getCachedAuction(auctionEndArgs.auctionId);
-    const highestCpmBids = getGlobal().getHighestCpmBids();
+    const highestCpmBids = reads.pbjs.getHighestCpmBids();
     this.sendEventMessage('end',
       this.createBidMessage(auctionEndArgs, highestCpmBids, cachedAuction.timeoutBids)
     );

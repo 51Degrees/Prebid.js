@@ -17,7 +17,8 @@ import { reportingServerAddress } from '../libraries/intentIqUtils/intentIqConfi
 import { handleAdditionalParams } from '../libraries/intentIqUtils/handleAdditionalParams.ts';
 import { gamPredictionReport } from '../libraries/intentIqUtils/gamPredictionReport.ts';
 import { defineABTestingGroup, IntentIqABConfigSource } from '../libraries/intentIqUtils/defineABTestingGroupUtils.ts';
-import { getGlobal } from '../src/prebidGlobal.js';
+import { tdlScope } from '../src/tdlScope.js';
+import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 
 /**
  * Payload passed to `window.intentIqAnalyticsAdapter_<partnerId>.reportExternalWin()`.
@@ -196,7 +197,8 @@ declare module '../libraries/analyticsAdapter/AnalyticsAdapter' {
 const MODULE_NAME = 'iiqAnalytics' as const;
 const analyticsType = 'endpoint' as const;
 const prebidVersion = '$prebid.version$';
-const pbjs: any = getGlobal();
+const reads = tdlScope(MODULE_TYPE_ANALYTICS, MODULE_NAME);
+const pbjs: any = reads.pbjs;
 export const REPORTER_ID = Date.now() + '_' + getRandom(0, 1000);
 let globalName: string | undefined;
 let identityGlobalName: string | undefined;

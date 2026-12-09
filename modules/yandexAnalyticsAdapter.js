@@ -2,8 +2,9 @@ import buildAdapter from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import adapterManager from '../src/adapterManager.js';
 import { logError, logInfo } from '../src/utils.js';
 import { EVENTS } from '../src/constants.js';
-import * as events from '../src/events.js';
 import { getGlobal } from '../src/prebidGlobal.js';
+import { tdlScope } from '../src/tdlScope.js';
+import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 
 const timeoutIds = {};
 const tryUntil = (operationId, conditionCb, cb) => {
@@ -26,6 +27,7 @@ const clearTryUntilTimeouts = (timeouts) => {
 
 export const PBJS_INIT_EVENT_NAME = 'pbjsInit';
 const SEND_EVENTS_BUNDLE_TIMEOUT = 1500;
+const reads = tdlScope(MODULE_TYPE_ANALYTICS, 'yandex');
 const {
   BID_REQUESTED,
   BID_RESPONSE,
@@ -127,7 +129,7 @@ const yandexAnalytics = Object.assign(buildAdapter({ analyticsType: 'endpoint' }
     yandexAnalytics.onEvent(PBJS_INIT_EVENT_NAME, {
       'version': getGlobal().version,
     });
-    events.getEvents().forEach((event) => {
+    reads.events.getEvents().forEach((event) => {
       if (event && EVENTS_TO_TRACK.indexOf(event.eventType) >= 0) {
         yandexAnalytics.onEvent(event.eventType, event);
       }
@@ -135,8 +137,8 @@ const yandexAnalytics = Object.assign(buildAdapter({ analyticsType: 'endpoint' }
 
     EVENTS_TO_TRACK.forEach((eventName) => {
       const eventCallback = yandexAnalytics.onEvent.bind(null, eventName);
-      unsubscribeCallbacks.push(() => events.off(eventName, eventCallback));
-      events.on(eventName, eventCallback);
+      unsubscribeCallbacks.push(() => reads.events.off(eventName, eventCallback));
+      reads.events.on(eventName, eventCallback);
     });
 
     let allCountersInited = false;

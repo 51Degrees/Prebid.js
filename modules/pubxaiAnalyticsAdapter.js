@@ -7,18 +7,19 @@ import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 import adapterManager from '../src/adapterManager.js';
 import { sendBeacon } from '../src/ajax.js';
 import { EVENTS } from '../src/constants.js';
-import { getGlobal } from '../src/prebidGlobal.js';
 import { getStorageManager } from '../src/storageManager.js';
 import {
   deepAccess, parseSizesInput, getWindowLocation, buildUrl, cyrb53Hash
 } from '../src/utils.js';
 import { getSlotTargeting, getSlotTargetingKeys } from '../src/utils/gptTargeting.js';
+import { tdlScope } from '../src/tdlScope.js';
 
 let initOptions;
 
 const emptyUrl = '';
 const analyticsType = 'endpoint';
 const adapterCode = 'pubxai';
+const reads = tdlScope(MODULE_TYPE_ANALYTICS, adapterCode);
 const pubxaiAnalyticsVersion = 'v2.1.0';
 const defaultHost = 'api.pbxai.com';
 const auctionPath = '/analytics/auction';
@@ -72,10 +73,10 @@ export const auctionCache = new Proxy(
             browser: getBrowser(),
           },
           userDetail: {
-            userIdTypes: Object.keys(getGlobal().getUserIds?.() || {}),
+            userIdTypes: Object.keys(reads.pbjs.getUserIds?.() || {}),
           },
           consentDetail: {
-            consentTypes: Object.keys(getGlobal().getConsentMetadata?.() || {}),
+            consentTypes: Object.keys(reads.pbjs.getConsentMetadata?.() || {}),
           },
           pmacDetail: JSON.parse(storage.getDataFromLocalStorage('pubx:pmac')) || {}, // {auction_1: {floor:0.23,maxBid:0.34,bidCount:3},auction_2:{floor:0.13,maxBid:0.14,bidCount:2}
           extraData: JSON.parse(storage.getDataFromLocalStorage('pubx:extraData')) || {},

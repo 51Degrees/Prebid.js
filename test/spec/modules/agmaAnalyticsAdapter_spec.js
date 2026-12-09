@@ -11,6 +11,7 @@ import { EVENTS } from '../../../src/constants.js';
 import * as utils from 'src/utils.js';
 import { server } from '../../mocks/xhr.js';
 import { config } from 'src/config.js';
+import { labeled, withUnpairedRule } from '../../helpers/tdlReads.js';
 
 const INGEST_URL = 'https://pbc.agma-analytics.de/v1';
 const extendedKey = [
@@ -216,14 +217,12 @@ describe('AGMA Analytics Adapter', () => {
     });
 
     it('returns a combination of data from options and pGlobal.readConfig', () => {
-      sandbox.stub(config, 'getConfig').callsFake((key) => {
-        return {
-          ortb2: {
-            site: {
-              foo: 'bar',
-            },
+      config.setConfig({
+        ortb2: {
+          site: {
+            foo: 'bar',
           },
-        };
+        },
       });
 
       const ortb2 = {
@@ -232,6 +231,7 @@ describe('AGMA Analytics Adapter', () => {
       const result = getOrtb2Data({
         ortb2,
       });
+      config.resetConfig();
 
       expect(result).to.deep.equal({
         site: {
@@ -239,6 +239,25 @@ describe('AGMA Analytics Adapter', () => {
         },
         user: 'user',
       });
+    });
+
+    it('does not see configuration that names terms it has not agreed', () => {
+      withUnpairedRule(sandbox);
+      config.setConfig({
+        ortb2: {
+          site: labeled({ foo: 'bar' }),
+        },
+      });
+
+      const result = getOrtb2Data({
+        ortb2: {
+          user: 'user',
+        },
+      });
+      config.resetConfig();
+
+      expect(result.site).to.equal(undefined);
+      expect(result.user).to.equal('user');
     });
   });
 

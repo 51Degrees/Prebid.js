@@ -5,6 +5,8 @@ import { expect } from 'chai';
 import adapterManager from 'src/adapterManager.js';
 import * as ajax from 'src/ajax.js';
 import { EVENTS } from 'src/constants.js';
+import { getGlobal } from 'src/prebidGlobal.js';
+import { labeled, withUnpairedRule } from '../../helpers/tdlReads.js';
 
 const events = require('../../../src/events.js');
 
@@ -72,6 +74,27 @@ describe('RIVR Analytics adapter', () => {
 
     expect(secondArgument).to.have.property('utils');
     expect(secondArgument).to.have.property('ajax');
+  });
+
+  it('hands rivraddon a global that leaves out what names terms it has not agreed', () => {
+    const local = sinon.createSandbox();
+    const pbjs = getGlobal();
+    const own = pbjs.getHighestCpmBids;
+    const plain = { adId: 'plain' };
+    try {
+      withUnpairedRule(local);
+      pbjs.getHighestCpmBids = () => [plain, labeled({ adId: 'closed' })];
+      const { pbjsGlobalVariable } = rivraddonsEnableAnalyticsStub.lastCall.args[1];
+
+      expect(pbjsGlobalVariable.getHighestCpmBids()).to.deep.equal([plain]);
+    } finally {
+      if (own) {
+        pbjs.getHighestCpmBids = own;
+      } else {
+        delete pbjs.getHighestCpmBids;
+      }
+      local.restore();
+    }
   });
 
   it('Firing an event when rivraddon context is not defined it should do nothing', () => {
