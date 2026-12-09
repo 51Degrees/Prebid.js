@@ -151,6 +151,101 @@ export function prune(node, allowed) {
   return true;
 }
 
+// Whether a part of the data holds an element that names terms the receiver
+// may not have. An object reached a second time is not read again, so data
+// that refers back to itself ends the search.
+function holdsWithheld(node, allowed, seen = new Set()) {
+  if (Array.isArray(node) || isPlainObject(node)) {
+    if (seen.has(node)) {
+      return false;
+    }
+    seen.add(node);
+    if (!Array.isArray(node)) {
+      const terms = termsOf(node);
+      if (terms.length > 0 && !allowed(terms)) {
+        return true;
+      }
+    }
+    return Object.keys(node).some((key) => holdsWithheld(node[key], allowed, seen));
+  }
+  return false;
+}
+
+/**
+ * A receiver's own view of data that other receivers also hold, with every
+ * element that names terms the receiver may not have left out, and everything
+ * such an element holds. The data itself is not changed.
+ *
+ * Data in which the receiver may have everything is answered as it is, with
+ * nothing copied. Otherwise each list and object on the way to a left out
+ * element is copied, and the parts that hold none are the same objects the
+ * data holds. A reference from inside the data back to an object that holds
+ * it is left out of the copy, because the copy of that object is not complete
+ * when the reference is reached.
+ *
+ * @param {*} data the data, such as the payload of an event
+ * @param {function(string[]): boolean} allowed whether the receiver may have
+ *        what was created under these terms documents
+ * @returns {*} the data or the receiver's copy of it, and undefined where the
+ *          data is itself an element the receiver may not have
+ */
+export function view(data, allowed) {
+  if (!holdsWithheld(data, allowed)) {
+    return data;
+  }
+  const WITHHELD = {};
+  const open = new Set();
+  const copies = new Map();
+  const walk = (node) => {
+    const isList = Array.isArray(node);
+    if (!isList && !isPlainObject(node)) {
+      return node;
+    }
+    if (open.has(node)) {
+      return WITHHELD;
+    }
+    if (copies.has(node)) {
+      return copies.get(node);
+    }
+    if (!isList) {
+      const terms = termsOf(node);
+      if (terms.length > 0 && !allowed(terms)) {
+        return WITHHELD;
+      }
+    }
+    open.add(node);
+    let copy = null;
+    if (isList) {
+      node.forEach((item, i) => {
+        const kept = walk(item);
+        if (kept !== item && copy == null) {
+          copy = node.slice(0, i);
+        }
+        if (copy != null && kept !== WITHHELD) {
+          copy.push(kept);
+        }
+      });
+    } else {
+      Object.keys(node).forEach((key) => {
+        const kept = walk(node[key]);
+        if (kept !== node[key]) {
+          copy = copy || { ...node };
+          if (kept === WITHHELD) {
+            delete copy[key];
+          } else {
+            copy[key] = kept;
+          }
+        }
+      });
+    }
+    open.delete(node);
+    copies.set(node, copy || node);
+    return copy || node;
+  };
+  const result = walk(data);
+  return result === WITHHELD ? undefined : result;
+}
+
 /**
  * Takes out of the data every receiver shares each part that names terms, and
  * gives each receiver its own copy of that part with what the receiver may not
@@ -216,8 +311,10 @@ export function share(shared, receivers) {
  * @param {function(): Object} [options.deny] the `tdl.deny` map in force
  * @param {function(string): string[]} [options.hostsForBidder] the Prebid
  *        Server host receiver codes that can carry a given bidder's data
- * @returns {{applyToRequest: function, applyToImps: function}} the two hooks
- *          core attaches to `adapterManager.makeBidRequests` at load
+ * @returns {{applyToRequest: function, applyToImps: function, viewFor: function}}
+ *          the two hooks core attaches to `adapterManager.makeBidRequests` at
+ *          load, and the view of request data for a receiver that is not a
+ *          bidder
  */
 export function tdlControlFactory({
   dictionary,
@@ -329,7 +426,26 @@ export function tdlControlFactory({
     return next.call(this, bidderRequests);
   }
 
-  return { applyToRequest, applyToImps };
+  /**
+   * The view of request data for a module that is not a bidder, such as an
+   * analytics adapter or a real time data submodule. The module is a receiver
+   * under the code `<module type>:<module name>`, for example `analytics:ga`
+   * or `rtd:provider`, and gets every element that names terms only where the
+   * dictionary lists that code for the publisher under each of them.
+   *
+   * @param {string} moduleType the type of module, one of the `MODULE_TYPE_*`
+   *        constants
+   * @param {string} moduleName the module's code or name
+   * @param {*} data the request data core is about to hand to the module
+   * @returns {*} the data, or the module's own copy of it with what it may not
+   *          have left out
+   */
+  function viewFor(moduleType, moduleName, data) {
+    const code = `${moduleType}:${moduleName}`;
+    return view(data, (terms) => permits(code, terms));
+  }
+
+  return { applyToRequest, applyToImps, viewFor };
 }
 
 // Core puts the rule in force for every auction at load, so it covers every
@@ -339,3 +455,11 @@ export function tdlControlFactory({
 const installed = tdlControlFactory();
 adapterManager.makeBidRequests.before(installed.applyToRequest, 1);
 adapterManager.makeBidRequests.after(installed.applyToImps);
+
+/**
+ * The rule core has in force, for the places where core hands request data to
+ * a module that is not a bidder. They call `tdlControl.viewFor`, which is
+ * `viewFor` of `tdlControlFactory`, through this object, so a test can put a
+ * rule with its own dictionary in its place.
+ */
+export const tdlControl = { viewFor: installed.viewFor };

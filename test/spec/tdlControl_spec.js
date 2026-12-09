@@ -8,8 +8,10 @@ import * as redactorModule from 'src/activities/redactor.js';
 import {
   prune,
   share,
+  tdlControl,
   tdlControlFactory,
   termsOf,
+  view,
 } from 'src/tdlControl.js';
 
 const TERMS = 'https://m4ow.uk/mtm/2.txt';
@@ -68,6 +70,116 @@ describe('tdlControl', function() {
       const before = deepClone(user);
       expect(prune(user, only())).to.equal(true);
       expect(user).to.deep.equal(before);
+    });
+  });
+
+  describe('view', function() {
+    const only = (...terms) => (named) => named.every((name) => terms.includes(name));
+
+    it('answers the data itself where nothing names terms', function() {
+      const payload = { ortb2: { user: { eids: [entry('open')] } }, bids: [{ bidder: 'a' }] };
+      expect(view(payload, only())).to.equal(payload);
+    });
+
+    it('answers the data itself where the receiver may have everything', function() {
+      const payload = { ortb2: { user: { eids: [entry('open'), entry('closed', [TERMS])] } } };
+      expect(view(payload, only(TERMS))).to.equal(payload);
+    });
+
+    it('leaves out an element the receiver may not have and does not change the data', function() {
+      const closed = { ...entry('closed', [TERMS]), inner: { deep: [1, 2] } };
+      const payload = { ortb2: { site: { page: 'p' }, user: { id: 'u', eids: [entry('open'), closed] } }, bids: [{ bidder: 'a' }] };
+      const before = deepClone(payload);
+      const seen = view(payload, only());
+      expect(seen).to.deep.equal({ ortb2: { site: { page: 'p' }, user: { id: 'u', eids: [entry('open')] } }, bids: [{ bidder: 'a' }] });
+      expect(payload).to.deep.equal(before);
+      expect(payload.ortb2.user.eids[1]).to.equal(closed);
+    });
+
+    it('copies only the way to the element left out', function() {
+      const payload = { ortb2: { site: { page: 'p' }, user: { eids: [entry('open'), entry('closed', [TERMS])] } }, bids: [{ bidder: 'a' }] };
+      const seen = view(payload, only());
+      expect(seen).to.not.equal(payload);
+      expect(seen.ortb2.user.eids).to.not.equal(payload.ortb2.user.eids);
+      expect(seen.ortb2.user.eids[0]).to.equal(payload.ortb2.user.eids[0]);
+      expect(seen.ortb2.site).to.equal(payload.ortb2.site);
+      expect(seen.bids).to.equal(payload.bids);
+    });
+
+    it('leaves out an element reached through objects only', function() {
+      const payload = { ortb2Imp: { ext: { data: { segments: ['a'], tdl: [TERMS] }, other: 1 } } };
+      expect(view(payload, only())).to.deep.equal({ ortb2Imp: { ext: { other: 1 } } });
+    });
+
+    it('keeps an element the receiver may have, and still checks what it holds', function() {
+      const data = { name: 'provider', tdl: [TERMS], segment: [{ id: '1' }, { id: '2', ext: { tdl: [OTHER_TERMS] } }] };
+      expect(view([data], only(TERMS))).to.deep.equal([{ name: 'provider', tdl: [TERMS], segment: [{ id: '1' }] }]);
+    });
+
+    it('answers undefined where the data is itself an element the receiver may not have', function() {
+      expect(view(entry('closed', [TERMS]), only())).to.equal(undefined);
+    });
+
+    it('gives the same copy for an object the data holds twice', function() {
+      const user = { eids: [entry('closed', [TERMS])] };
+      const seen = view({ first: { user }, second: { user } }, only());
+      expect(seen).to.deep.equal({ first: { user: { eids: [] } }, second: { user: { eids: [] } } });
+      expect(seen.first.user).to.equal(seen.second.user);
+    });
+
+    it('ends on data that refers back to itself, leaving the reference out of the copy', function() {
+      const auction = { adUnits: [{ code: 'slot', ortb2Imp: { ext: { data: { tdl: [TERMS] } } } }] };
+      auction.adUnits[0].auction = auction;
+      const seen = view(auction, only());
+      expect(seen.adUnits[0]).to.deep.equal({ code: 'slot', ortb2Imp: { ext: {} } });
+      const plain = { adUnits: [{ code: 'slot' }] };
+      plain.adUnits[0].auction = plain;
+      expect(view(plain, only())).to.equal(plain);
+    });
+
+    it('passes on what is not a list or a plain object as it is', function() {
+      const render = () => 1;
+      const payload = { render, when: 5, none: null, eids: [entry('closed', [TERMS])] };
+      const seen = view(payload, only());
+      expect(seen).to.deep.equal({ render, when: 5, none: null, eids: [] });
+      expect(seen.render).to.equal(render);
+    });
+  });
+
+  describe('viewFor', function() {
+    const DICTIONARY = {
+      [TERMS]: { 'publisher.example': ['analytics:paired', 'rtd:paired', 'yes'] },
+      [OTHER_TERMS]: { 'publisher.example': ['analytics:paired'] },
+    };
+    const rule = (deny) => tdlControlFactory({ dictionary: DICTIONARY, pageDomain: () => 'www.publisher.example', deny: () => deny || {} });
+    const payload = () => ({ ortb2: { user: { eids: [entry('open'), entry('closed', [TERMS]), entry('both', [TERMS, OTHER_TERMS])] } } });
+    const ids = (seen) => seen.ortb2.user.eids.map((eid) => eid.uids[0].id);
+
+    it('gives a module listed under its receiver code the element that names terms', function() {
+      const data = payload();
+      expect(rule().viewFor('analytics', 'paired', data)).to.equal(data);
+      expect(ids(rule().viewFor('rtd', 'paired', data))).to.deep.equal(['open', 'closed']);
+    });
+
+    it('leaves the element out for a module that is not listed', function() {
+      expect(ids(rule().viewFor('analytics', 'other', payload()))).to.deep.equal(['open']);
+      expect(ids(rule().viewFor('rtd', 'other', payload()))).to.deep.equal(['open']);
+    });
+
+    it('does not take a bidder code for a module of the same name', function() {
+      expect(ids(rule().viewFor('analytics', 'yes', payload()))).to.deep.equal(['open']);
+      expect(ids(rule().viewFor('rtd', 'yes', payload()))).to.deep.equal(['open']);
+    });
+
+    it('withholds from a listed module named in tdl.deny under its receiver code', function() {
+      expect(ids(rule({ [TERMS]: ['analytics:paired'] }).viewFor('analytics', 'paired', payload()))).to.deep.equal(['open']);
+    });
+
+    it('is what core calls through tdlControl, with nothing passing under the empty inlined dictionary', function() {
+      const data = payload();
+      expect(ids(tdlControl.viewFor('analytics', 'paired', data))).to.deep.equal(['open']);
+      const plain = { ortb2: { user: { eids: [entry('open')] } } };
+      expect(tdlControl.viewFor('analytics', 'paired', plain)).to.equal(plain);
     });
   });
 
