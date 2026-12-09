@@ -280,22 +280,32 @@ describe('tdlControl', function() {
       expect(ids(r.versionFor('analytics', 'other', payload()))).to.deep.equal(['open']);
     });
 
-    it('shares one version between receivers of a group and builds one version per group', function() {
+    it('builds each receiver its own version with what it may not have left out', function() {
       const r = rule();
       const data = payload();
       const firstUnpaired = r.versionFor('analytics', 'one', data);
-      const secondUnpaired = r.versionFor('analytics', 'two', data);
       const paired = r.versionFor('analytics', 'paired', data);
-      expect(firstUnpaired).to.equal(secondUnpaired);
       expect(ids(firstUnpaired)).to.deep.equal(['open']);
-      expect(paired).to.not.equal(firstUnpaired);
       expect(ids(paired)).to.deep.equal(['open', 'closed', 'both']);
+      expect(paired).to.not.equal(firstUnpaired);
     });
 
-    it('builds a group version once and keeps it for the hand-off', function() {
+    it('builds afresh at every call, so a change between two reads is seen', function() {
       const r = rule();
       const data = payload();
-      expect(r.versionFor('analytics', 'other', data)).to.equal(r.versionFor('analytics', 'other', data));
+      expect(ids(r.versionFor('analytics', 'other', data))).to.deep.equal(['open']);
+      data.ortb2.user.eids.push(entry('plain'));
+      // an unlabeled element added between two reads reaches the later one
+      expect(ids(r.versionFor('analytics', 'other', data))).to.deep.equal(['open', 'plain']);
+    });
+
+    it('leaves out a labeled element held as an object property, not only its label', function() {
+      const r = rule();
+      const data = { ortb2Imp: { ext: { data: { open: 1, closed: { id: 'closed', ext: { tdl: [TERMS] } } } } } };
+      const seen = r.versionFor('analytics', 'other', data);
+      // the whole closed element is gone, not kept with its ext removed
+      expect(seen.ortb2Imp.ext.data).to.deep.equal({ open: 1 });
+      expect(seen.ortb2Imp.ext.data.closed).to.equal(undefined);
     });
 
     it('answers data that names no terms as the same object for every receiver', function() {

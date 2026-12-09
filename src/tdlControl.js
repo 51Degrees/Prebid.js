@@ -2,7 +2,15 @@ import adapterManager from './adapterManager.js';
 import { config } from './config.js';
 import { getRefererInfo } from './refererDetection.js';
 import { deepClone, isPlainObject, mergeDeep } from './utils.js';
+import { MODULE_TYPE_BIDDER } from './activities/modules.js';
 import { TDL_DICTIONARY } from './tdlDictionary.js';
+
+// The code a receiver is listed under in the dictionary. A bidder is listed under
+// its plain code, as the bidder handling and the dictionary use it, while every
+// other kind of module is listed under its type and its name.
+function receiverCode(moduleType, moduleName) {
+  return moduleType === MODULE_TYPE_BIDDER ? moduleName : `${moduleType}:${moduleName}`;
+}
 
 /**
  * Keeps data created under a terms document from any party that has not agreed
@@ -466,64 +474,6 @@ function analyze(data) {
   };
   visit(data, null);
   return { children, holders, labeled, termSets };
-}
-
-/**
- * A light pass over the data that finds every element that names terms, and the
- * distinct sets of terms they name, without the lists and objects a version is
- * built from. It is taken at every hand-off call, so adding a labeled element,
- * or giving an existing one terms, between two receivers is seen. Where it finds
- * nothing labeled, every receiver gets the data itself and no heavier pass is
- * ever taken. An element whose terms cannot be read is not descended into, so a
- * getter that throws is never reached twice.
- *
- * @param {*} data the data handed off
- * @returns {{labeled: Array, termSets: Array}}
- */
-function surveyLabels(data) {
-  const labeled = [];
-  const termSets = [];
-  const indexByKey = new Map();
-  const seen = new Set();
-  const visit = (node) => {
-    if (node == null || typeof node !== 'object' || seen.has(node)) {
-      return;
-    }
-    seen.add(node);
-    if (Array.isArray(node)) {
-      node.forEach(visit);
-      return;
-    }
-    if (!isPlainObject(node)) {
-      return;
-    }
-    const read = labeledTerms(node);
-    if (read.labeled && !read.readable) {
-      labeled.push({ node, key: UNREADABLE_KEY });
-      return;
-    }
-    if (read.labeled) {
-      const key = termsKey(read.terms);
-      if (!indexByKey.has(key)) {
-        indexByKey.set(key, termSets.length);
-        termSets.push({ key, terms: read.terms });
-      }
-      labeled.push({ node, key });
-    }
-    Object.getOwnPropertyNames(node).forEach((k) => visit(readProperty(node, k)));
-  };
-  visit(data);
-  return { labeled, termSets };
-}
-
-// Whether two hand-off surveys found the same labeled elements, by identity and
-// by the terms each one names. A module can give an existing element terms, or
-// add a new labeled element, between two receivers of the same hand-off. Either
-// changes this, so a stale version is never shared, and nothing a module adds to
-// shared data reaches a receiver that is not paired for it.
-function sameLabeled(a, b) {
-  return a.length === b.length &&
-    a.every((element, i) => b[i].node === element.node && b[i].key === element.key);
 }
 
 /**
@@ -1079,33 +1029,28 @@ export function tdlControlFactory({
    *          have left out
    */
   function viewFor(moduleType, moduleName, data) {
-    const code = `${moduleType}:${moduleName}`;
+    const code = receiverCode(moduleType, moduleName);
     return view(data, (terms) => permits(code, terms));
   }
-
-  // Each hand-off's survey, its heavier pass and the versions built from it, kept
-  // by the data object so every receiver of the same hand-off shares one pass and
-  // one version per group. A module can change the data between two receivers, so
-  // the survey is taken again at every call and the kept versions are dropped
-  // where it finds the labeled elements have changed.
-  const handoffs = new WeakMap();
 
   /**
    * A module's version of request data core hands to more than one module at the
    * same point, such as an event to the analytics adapters or a hook call to the
-   * real time data submodules. Receivers that may have the same elements share
-   * one version, built once for the group. The module is a receiver under the
-   * code `<module type>:<module name>` from the `MODULE_TYPE_*` constants.
+   * real time data submodules. Every element the module may not have is left out,
+   * the containers on the path to a left out element are copied, and everything
+   * else is shared with the data. The module is a receiver under the code
+   * `<module type>:<module name>` from the `MODULE_TYPE_*` constants, and under its
+   * plain code for a bidder.
    *
-   * The data is read once at each hand-off, not once for each receiver, and the
-   * version a group gets is built once and kept. The read is taken again at every
-   * call, so an element a receiver adds to shared data between two calls is seen,
-   * and no receiver is ever given an element it is not paired for.
+   * The version is built afresh at every call, from the data as it is at that
+   * module's hand-off, so an element an earlier receiver in the same hand-off
+   * moved, linked or added to shared data is seen, and no receiver is ever given
+   * an element it is not paired for.
    *
    * @param {string} moduleType the type of module, a `MODULE_TYPE_*` constant
    * @param {string} moduleName the module's code or name
    * @param {*} data the request data core is about to hand to the module
-   * @returns {*} the data, or the group's version of it with what the module may
+   * @returns {*} the data, or the module's version of it with what the module may
    *          not have left out, and undefined where the data is itself such an
    *          element
    */
@@ -1113,44 +1058,18 @@ export function tdlControlFactory({
     if (data == null || typeof data !== 'object') {
       return data;
     }
-    const code = `${moduleType}:${moduleName}`;
-    const survey = surveyLabels(data);
-    if (survey.labeled.length === 0) {
+    const code = receiverCode(moduleType, moduleName);
+    const analysis = analyze(data);
+    if (analysis.labeled.length === 0) {
       return data;
     }
-    let handoff = handoffs.get(data);
-    if (!handoff || !sameLabeled(handoff.survey.labeled, survey.labeled)) {
-      handoff = { survey, pass: null, versions: new Map() };
-      handoffs.set(data, handoff);
-    }
-    // One receiver of each group's signature over the hand-off's terms stands in
-    // for the group, so one version is built and shared.
-    const signature = handoff.survey.termSets.map((set) => permits(code, set.terms) ? '1' : '0').join(',');
-    if (!handoff.versions.has(signature)) {
-      // A group that may have every set of terms, and that is held back from no
-      // element whose terms cannot be read, gets the data itself with nothing
-      // copied and no heavier pass taken.
-      const withholdsNothing = !signature.includes('0') &&
-        !handoff.survey.labeled.some((element) => element.key === UNREADABLE_KEY);
-      if (withholdsNothing) {
-        handoff.versions.set(signature, data);
-      } else {
-        // The heavier pass that records the lists and objects is taken once per
-        // hand-off, the first time a version has to be built from it.
-        if (!handoff.pass) {
-          handoff.pass = analyze(data);
-        }
-        const pass = handoff.pass;
-        const withheld = new Set();
-        pass.labeled.forEach(({ node, setIndex }) => {
-          if (setIndex === -1 || !permits(code, pass.termSets[setIndex].terms)) {
-            withheld.add(node);
-          }
-        });
-        handoff.versions.set(signature, buildVersion(data, pass, withheld));
+    const withheld = new Set();
+    analysis.labeled.forEach(({ node, setIndex }) => {
+      if (setIndex === -1 || !permits(code, analysis.termSets[setIndex].terms)) {
+        withheld.add(node);
       }
-    }
-    return handoff.versions.get(signature);
+    });
+    return buildVersion(data, analysis, withheld);
   }
 
   /**
@@ -1174,7 +1093,7 @@ export function tdlControlFactory({
     if (data == null || typeof data !== 'object') {
       return { version: data, mergeBack() {} };
     }
-    const code = `${moduleType}:${moduleName}`;
+    const code = receiverCode(moduleType, moduleName);
     const analysis = analyze(data);
     const withheld = new Set();
     analysis.labeled.forEach(({ node, setIndex }) => {
