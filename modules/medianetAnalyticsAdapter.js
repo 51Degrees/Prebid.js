@@ -37,6 +37,7 @@ import { KeysMap } from '../libraries/medianetUtils/logKeys.js';
 import {
   LOGGING_DELAY,
   BID_FLOOR_REJECTED,
+  ANALYTICS_CODE,
   BID_NOBID,
   BID_SUCCESS,
   BID_TIMEOUT,
@@ -69,7 +70,7 @@ import { getSlotTargeting, getSlotTargetingKeys } from '../src/utils/gptTargetin
 import { tdlScope } from '../src/tdlScope.js';
 
 // General Constants
-const ADAPTER_CODE = 'medianetAnalytics';
+const ADAPTER_CODE = ANALYTICS_CODE;
 const reads = tdlScope(MODULE_TYPE_ANALYTICS, ADAPTER_CODE);
 
 const LoggingEvents = {

@@ -20,6 +20,8 @@ import {
 } from './constants.js';
 import { bidderSettings } from '../../src/bidderSettings.js';
 import { config } from '../../src/config.js';
+import { tdlScope } from '../../src/tdlScope.js';
+import { MODULE_TYPE_BIDDER } from '../../src/activities/modules.js';
 import { BANNER, VIDEO } from '../../src/mediaTypes.js';
 
 function sendTrackingPing(url) {
@@ -484,14 +486,14 @@ function getScreenResolution() {
 }
 
 export function createInterpretResponseFn(bidderCode, allowSingleRequest) {
+  const reads = tdlScope(MODULE_TYPE_BIDDER, bidderCode);
   return function interpretResponse(serverResponse, request) {
     if (!serverResponse || !serverResponse.body) {
       return [];
     }
 
     const allowed = allowSingleRequest && MULTI_REQ_LIST.includes(bidderCode);
-    // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
-    const singleRequestMode = allowed && config.getConfig(`${bidderCode}.singleRequest`);
+    const singleRequestMode = allowed && reads.config.getConfig(`${bidderCode}.singleRequest`);
     const reqBidId = request?.data?.bidId;
     const { results } = serverResponse.body;
 
@@ -577,6 +579,7 @@ export function createInterpretResponseFn(bidderCode, allowSingleRequest) {
 }
 
 export function createBuildRequestsFn(createRequestDomain, createUniqueRequestData, storage, bidderCode, bidderVersion, allowSingleRequest) {
+  const reads = tdlScope(MODULE_TYPE_BIDDER, bidderCode);
   function buildRequest(bid, topWindowUrl, sizes, bidderRequest, bidderTimeout) {
     const { params } = bid;
     const cId = extractCID(params);
@@ -607,10 +610,8 @@ export function createBuildRequestsFn(createRequestDomain, createUniqueRequestDa
       return buildRequestData(bid, topWindowUrl, sizes, bidderRequest, bidderTimeout, storage, bidderVersion, bidderCode, createUniqueRequestData);
     });
     let chSize = 10;
-    // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
-    if (config.getConfig(`${bidderCode}.chunkSize`) && typeof config.getConfig(`${bidderCode}.chunkSize`) === 'number') {
-      // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
-      chSize = config.getConfig(`${bidderCode}.chunkSize`);
+    if (reads.config.getConfig(`${bidderCode}.chunkSize`) && typeof reads.config.getConfig(`${bidderCode}.chunkSize`) === 'number') {
+      chSize = reads.config.getConfig(`${bidderCode}.chunkSize`);
     }
     const chunkSize = Math.min(20, chSize);
 
@@ -642,8 +643,7 @@ export function createBuildRequestsFn(createRequestDomain, createUniqueRequestDa
     const topWindowUrl = bidderRequest.refererInfo.page || bidderRequest.refererInfo.topmostLocation;
     const bidderTimeout = bidderRequest.timeout || config.getConfig('bidderTimeout');
     const allowed = allowSingleRequest && MULTI_REQ_LIST.includes(bidderCode);
-    // eslint-disable-next-line prebid/no-unscoped-reads -- NOT DONE, read not yet moved to tdlScope
-    const singleRequestMode = allowed && config.getConfig(`${bidderCode}.singleRequest`);
+    const singleRequestMode = allowed && reads.config.getConfig(`${bidderCode}.singleRequest`);
 
     const requests = [];
 

@@ -18,6 +18,8 @@ export const GET_ENDPOINT_RA = 'https://pb-logs.media.net/clog';
 export const ANALYTICS_VERSION = '2.0.0';
 export const PREBID_VERSION = '$prebid.version$';
 export const MEDIANET = 'medianet';
+// The code the medianet analytics adapter registers and reads under.
+export const ANALYTICS_CODE = 'medianetAnalytics';
 export const GLOBAL_VENDOR_ID = 142;
 
 // Bid Status
