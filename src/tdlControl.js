@@ -1052,6 +1052,14 @@ export function tdlControlFactory({
   const allowedForBidder = (bidder) => (terms) =>
     permits(bidder, terms) && hostsForBidder(bidder).every((host) => permits(host, terms));
 
+  // Whether a receiver may have what was created under some terms. A bidder is
+  // tested as `allowedForBidder`, because a bidder's data can go on to a Prebid
+  // Server host that carries it, so the bidder and every such host must be paired,
+  // not the bidder alone. Every other kind of module is tested by its receiver code.
+  const allowedFor = (moduleType, moduleName) => moduleType === MODULE_TYPE_BIDDER
+    ? allowedForBidder(moduleName)
+    : (terms) => permits(receiverCode(moduleType, moduleName), terms);
+
   const biddersOf = (adUnits) => [].concat(...(adUnits || []).map((adUnit) => adUnit.bids || []))
     .map((bid) => bid.bidder)
     .filter(Boolean);
@@ -1137,8 +1145,7 @@ export function tdlControlFactory({
    *          have left out
    */
   function viewFor(moduleType, moduleName, data) {
-    const code = receiverCode(moduleType, moduleName);
-    return view(data, (terms) => permits(code, terms));
+    return view(data, allowedFor(moduleType, moduleName));
   }
 
   // Each hand-off's pass and the versions built from it, kept by the data object
@@ -1172,7 +1179,7 @@ export function tdlControlFactory({
     if (data == null || typeof data !== 'object') {
       return data;
     }
-    const code = receiverCode(moduleType, moduleName);
+    const allowed = allowedFor(moduleType, moduleName);
     let handoff = handoffs.get(data);
     if (!handoff || !matches(data, handoff.analysis)) {
       // There is no kept pass to reuse. A light survey finds the labels, and so
@@ -1185,7 +1192,7 @@ export function tdlControlFactory({
       if (survey.labeled.length === 0) {
         return data;
       }
-      const signature = survey.termSets.map((set) => permits(code, set.terms) ? '1' : '0').join(',');
+      const signature = survey.termSets.map((set) => allowed(set.terms) ? '1' : '0').join(',');
       if (!signature.includes('0') && !survey.labeled.some((element) => element.key === UNREADABLE_KEY)) {
         return data;
       }
@@ -1198,7 +1205,7 @@ export function tdlControlFactory({
     const analysis = handoff.analysis;
     // One receiver of each group's signature over the hand-off's terms stands in
     // for the group, so one version is built and shared.
-    const signature = analysis.termSets.map((set) => permits(code, set.terms) ? '1' : '0').join(',');
+    const signature = analysis.termSets.map((set) => allowed(set.terms) ? '1' : '0').join(',');
     if (!handoff.versions.has(signature)) {
       // A group that may have every set of terms, and that is held back from no
       // element whose terms cannot be read, gets the data itself with nothing
@@ -1210,7 +1217,7 @@ export function tdlControlFactory({
       } else {
         const withheld = new Set();
         analysis.labeled.forEach(({ node, setIndex }) => {
-          if (setIndex === -1 || !permits(code, analysis.termSets[setIndex].terms)) {
+          if (setIndex === -1 || !allowed(analysis.termSets[setIndex].terms)) {
             withheld.add(node);
           }
         });
@@ -1241,11 +1248,11 @@ export function tdlControlFactory({
     if (data == null || typeof data !== 'object') {
       return { version: data, mergeBack() {} };
     }
-    const code = receiverCode(moduleType, moduleName);
+    const allowed = allowedFor(moduleType, moduleName);
     const analysis = analyze(data);
     const withheld = new Set();
     analysis.labeled.forEach(({ node, setIndex }) => {
-      if (setIndex === -1 || !permits(code, analysis.termSets[setIndex].terms)) {
+      if (setIndex === -1 || !allowed(analysis.termSets[setIndex].terms)) {
         withheld.add(node);
       }
     });

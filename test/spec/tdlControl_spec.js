@@ -660,6 +660,45 @@ describe('tdlControl', function() {
     });
   });
 
+  describe('a bidder receiver and its Prebid Server hosts', function() {
+    // appnexus is carried to the server host pbs.example, ix is reached only from
+    // the page. A bidder's data can go on to a host that carries it, so the bidder
+    // and that host must both be paired, as allowedForBidder requires.
+    const ruleWith = (paired) => tdlControlFactory({
+      dictionary: { [TERMS]: { 'publisher.example': paired } },
+      pageDomain: () => 'publisher.example',
+      hostsForBidder: (bidder) => bidder === 'appnexus' ? ['s2s:pbs.example'] : [],
+    });
+    const payload = () => ({ user: { eids: [entry('open'), entry('closed', [TERMS])] } });
+    const eidsOf = (seen) => seen.user.eids.map((eid) => eid.uids[0].id);
+
+    it('leaves the labeled element out for a paired bidder behind an unpaired host', function() {
+      // appnexus is paired, but its server host pbs.example is not
+      expect(eidsOf(ruleWith(['appnexus']).versionFor('bidder', 'appnexus', payload()))).to.deep.equal(['open']);
+      expect(eidsOf(ruleWith(['appnexus']).viewFor('bidder', 'appnexus', payload()))).to.deep.equal(['open']);
+      const scope = ruleWith(['appnexus']).writeScopeFor('bidder', 'appnexus', payload());
+      expect(eidsOf(scope.version)).to.deep.equal(['open']);
+    });
+
+    it('gives the labeled element to a paired bidder behind a paired host', function() {
+      const rule = ruleWith(['appnexus', 's2s:pbs.example']);
+      expect(eidsOf(rule.versionFor('bidder', 'appnexus', payload()))).to.deep.equal(['open', 'closed']);
+      expect(eidsOf(rule.viewFor('bidder', 'appnexus', payload()))).to.deep.equal(['open', 'closed']);
+      expect(eidsOf(rule.writeScopeFor('bidder', 'appnexus', payload()).version)).to.deep.equal(['open', 'closed']);
+    });
+
+    it('gives the labeled element to a paired bidder reached only from the page', function() {
+      // ix has no server host, so its own code paired is enough
+      expect(eidsOf(ruleWith(['ix']).versionFor('bidder', 'ix', payload()))).to.deep.equal(['open', 'closed']);
+    });
+
+    it('does not take a bidder under the type-prefixed code', function() {
+      // bidder:appnexus is never listed, the plain code is
+      expect(eidsOf(ruleWith(['appnexus', 's2s:pbs.example']).versionFor('bidder', 'appnexus', payload()))).to.deep.equal(['open', 'closed']);
+      expect(eidsOf(ruleWith(['bidder:appnexus', 's2s:pbs.example']).versionFor('bidder', 'appnexus', payload()))).to.deep.equal(['open']);
+    });
+  });
+
   describe('share', function() {
     const receiversFor = (trees = {}) => ({
       yes: { allowed: () => true, tree: trees.yes },
