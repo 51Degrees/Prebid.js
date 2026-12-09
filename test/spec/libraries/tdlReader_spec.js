@@ -2,13 +2,18 @@ import {
   FETCH_TIMEOUT_SECONDS,
   WELL_KNOWN_PATH,
   buildDictionary,
+  indexUrl,
+  parseIndex,
   parseParties,
   partiesUrl,
+  readIndex,
   readList,
 } from 'libraries/tdlParties/tdlReader.js';
 
 const TERMS = 'https://m4ow.uk/mtm/2.txt';
+const OTHER_TERMS = 'https://terms.example/other/1.txt';
 const listOf = (domain, terms = TERMS) => `https://${domain}${WELL_KNOWN_PATH}${terms.replace('https://', '')}`;
+const indexOf = (domain) => `https://${domain}${WELL_KNOWN_PATH}index.txt`;
 
 // A place to read lists from, where each address has a status and a body, a
 // missing address is 404, and an address listed as broken rejects.
@@ -150,20 +155,84 @@ describe('tdlReader', function() {
     });
   });
 
+  describe('indexUrl', function() {
+    it('builds the index address under the well-known path', function() {
+      expect(indexUrl('ssp-a.example'))
+        .to.equal('https://ssp-a.example/.well-known/tdl-verify/index.txt');
+    });
+
+    it('answers null where the party domain is not a domain', function() {
+      expect(indexUrl('a.example:8080')).to.equal(null);
+      expect(indexUrl('not a domain')).to.equal(null);
+    });
+  });
+
+  describe('parseIndex', function() {
+    it('keeps the terms documents, ignoring blanks, comments and surrounding space', function() {
+      const text = `# the terms documents this party supports\n  ${TERMS}  \n\n${OTHER_TERMS} # inline\n`;
+      expect(parseIndex(text)).to.deep.equal([TERMS, OTHER_TERMS]);
+    });
+
+    it('ignores a line that is not a terms document with a list', function() {
+      expect(parseIndex(`${TERMS}\nnot-a-tdl\nhttp://ex.io/t.txt\nhttps://index.txt`))
+        .to.deep.equal([TERMS]);
+    });
+
+    it('drops repeats', function() {
+      expect(parseIndex(`${TERMS}\n${TERMS}`)).to.deep.equal([TERMS]);
+    });
+  });
+
+  describe('readIndex', function() {
+    it('takes status 200 as the terms documents it names', async function() {
+      const web = fakeWeb({ [indexOf('ssp-a.example')]: `${TERMS}\n${OTHER_TERMS}` });
+      expect(await readIndex(indexOf('ssp-a.example'), web.doFetch))
+        .to.deep.equal({ ok: true, tdls: [TERMS, OTHER_TERMS] });
+    });
+
+    it('treats 404 and 410 as no index', async function() {
+      const web = fakeWeb({}, { status: { [indexOf('gone.example')]: 410 } });
+      expect(await readIndex(indexOf('missing.example'), web.doFetch)).to.deep.equal({ none: true });
+      expect(await readIndex(indexOf('gone.example'), web.doFetch)).to.deep.equal({ none: true });
+    });
+
+    it('treats any other status and a request that cannot complete as a failed fetch', async function() {
+      const web = fakeWeb({}, { status: { [indexOf('err.example')]: 500 }, broken: [indexOf('down.example')] });
+      expect(await readIndex(indexOf('err.example'), web.doFetch)).to.deep.equal({ fail: true });
+      expect(await readIndex(indexOf('down.example'), web.doFetch)).to.deep.equal({ fail: true });
+    });
+
+    it('treats an index fetch that runs out of time as a failed fetch', async function() {
+      const clock = sinon.useFakeTimers();
+      try {
+        // The index fetch runs under the same time limit as a list fetch.
+        const neverSettles = () => new Promise(() => {});
+        const result = readIndex(indexOf('slow.example'), neverSettles);
+        await clock.tickAsync(FETCH_TIMEOUT_SECONDS * 1000);
+        expect(await result).to.deep.equal({ fail: true });
+      } finally {
+        clock.restore();
+      }
+    });
+  });
+
   describe('buildDictionary', function() {
-    const read = (web) => (url) => readList(url, web.doFetch);
+    const readL = (web) => (url) => readList(url, web.doFetch);
+    const readI = (web) => (url) => readIndex(url, web.doFetch);
 
     it('keeps a pair only where each side names the other', async function() {
       const web = fakeWeb({
+        [indexOf('ssp-a.example')]: TERMS,
+        [indexOf('ssp-b.example')]: TERMS,
         [listOf('ssp-a.example')]: 'publisher.example',
         [listOf('ssp-b.example')]: 'publisher.example',
         [listOf('publisher.example')]: 'ssp-a.example',
       });
       const messages = [];
       const dict = await buildDictionary({
-        tdls: [TERMS],
         receivers: { bidderA: 'ssp-a.example', bidderB: 'ssp-b.example' },
-        read: read(web),
+        readIndex: readI(web),
+        readList: readL(web),
         log: { message: (t) => messages.push(t), warn: () => {} },
       });
       expect(dict).to.deep.equal({ [TERMS]: { 'publisher.example': ['bidderA'] } });
@@ -173,27 +242,30 @@ describe('tdlReader', function() {
 
     it('pairs a Prebid Server host the same way as a bidder', async function() {
       const web = fakeWeb({
+        [indexOf('ssp-a.example')]: TERMS,
+        [indexOf('pbs.example')]: TERMS,
         [listOf('ssp-a.example')]: 'publisher.example',
         [listOf('pbs.example')]: 'publisher.example',
         [listOf('publisher.example')]: 'ssp-a.example\npbs.example',
       });
       const dict = await buildDictionary({
-        tdls: [TERMS],
         receivers: { bidderA: 'ssp-a.example', 's2s:pbs.example': 'pbs.example' },
-        read: read(web),
+        readIndex: readI(web),
+        readList: readL(web),
       });
       expect(dict[TERMS]['publisher.example']).to.deep.equal(['bidderA', 's2s:pbs.example']);
     });
 
     it('drops a party whose list cannot be fetched, and says so', async function() {
       const web = fakeWeb({
+        [indexOf('ssp-a.example')]: TERMS,
         [listOf('publisher.example')]: 'ssp-a.example',
       }, { broken: [listOf('ssp-a.example')] });
       const warnings = [];
       const dict = await buildDictionary({
-        tdls: [TERMS],
         receivers: { bidderA: 'ssp-a.example' },
-        read: read(web),
+        readIndex: readI(web),
+        readList: readL(web),
         log: { message: () => {}, warn: (t) => warnings.push(t) },
       });
       expect(dict).to.deep.equal({ [TERMS]: {} });
@@ -201,14 +273,54 @@ describe('tdlReader', function() {
     });
 
     it('names no party from a list that is a missing file', async function() {
-      const web = fakeWeb({ [listOf('publisher.example')]: 'ssp-a.example' });
+      const web = fakeWeb({
+        [indexOf('ssp-a.example')]: TERMS,
+        [listOf('publisher.example')]: 'ssp-a.example',
+      });
       const dict = await buildDictionary({
-        tdls: [TERMS],
         receivers: { bidderA: 'ssp-a.example' },
-        read: read(web),
+        readIndex: readI(web),
+        readList: readL(web),
       });
       // ssp-a.example has no list (404), so it names no publisher and has no pair.
       expect(dict).to.deep.equal({ [TERMS]: {} });
+    });
+
+    it('builds only the terms documents the receiver indexes name', async function() {
+      const web = fakeWeb({
+        [indexOf('ssp-a.example')]: TERMS,
+        [indexOf('ssp-b.example')]: OTHER_TERMS,
+        [listOf('ssp-a.example')]: 'publisher.example',
+        [listOf('ssp-b.example', OTHER_TERMS)]: 'publisher.example',
+        [listOf('publisher.example')]: 'ssp-a.example',
+        [listOf('publisher.example', OTHER_TERMS)]: 'ssp-b.example',
+      });
+      const dict = await buildDictionary({
+        receivers: { bidderA: 'ssp-a.example', bidderB: 'ssp-b.example' },
+        readIndex: readI(web),
+        readList: readL(web),
+      });
+      expect(dict).to.deep.equal({
+        [TERMS]: { 'publisher.example': ['bidderA'] },
+        [OTHER_TERMS]: { 'publisher.example': ['bidderB'] },
+      });
+    });
+
+    it('drops a receiver whose index cannot be fetched, and says so', async function() {
+      const web = fakeWeb({
+        [listOf('publisher.example')]: 'ssp-a.example',
+      }, { broken: [indexOf('ssp-a.example')] });
+      const warnings = [];
+      const dict = await buildDictionary({
+        receivers: { bidderA: 'ssp-a.example' },
+        readIndex: readI(web),
+        readList: readL(web),
+        log: { message: () => {}, warn: (t) => warnings.push(t) },
+      });
+      // The index failed, so no terms document is discovered and nothing builds.
+      expect(dict).to.deep.equal({});
+      expect(warnings.join(' ')).to.contain('index');
+      expect(warnings.join(' ')).to.contain('bidderA');
     });
   });
 });

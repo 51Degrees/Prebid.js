@@ -9,6 +9,9 @@
  * the TDL with its leading `https://` removed after `/.well-known/tdl-verify/`,
  * so the terms at `https://ex.io/eu-ads-v1.txt` have `publisher.example`'s list
  * at `https://publisher.example/.well-known/tdl-verify/ex.io/eu-ads-v1.txt`.
+ * A party also publishes, at `index.txt` under the same path, an index of the
+ * terms documents it supports, read by the same rules, and the dictionary covers
+ * the terms documents the indexes name.
  *
  * Two parties are an agreed pair for a TDL only where each one's list for the
  * TDL names the other. Reading, address building and parsing live here so the
@@ -112,6 +115,45 @@ function normalizeDomain(domain) {
 }
 
 /**
+ * The address of a party's index of the terms documents it supports, or null
+ * where the party domain is one that has no index. The index lists one terms
+ * document to a line at index.txt under the well-known path.
+ * https://github.com/jwrosewell/data-labels/blob/main/TDL-Verify.md#the-index-of-tdls-a-party-supports
+ *
+ * @param {string} domain the party
+ * @returns {string|null} the index address, or null
+ */
+export function indexUrl(domain) {
+  const party = normalizeDomain(domain);
+  if (!DOMAIN.test(party)) {
+    return null;
+  }
+  return `https://${party}${WELL_KNOWN_PATH}index.txt`;
+}
+
+/**
+ * The terms documents an index names. An index is plain text with one terms
+ * document to a line, read by the same rules as a list, so blank lines are
+ * ignored, and so is anything from a `#` to the end of its line, white space
+ * around a line, and any line that is not a terms document with a list.
+ *
+ * @param {string} text the body of the index
+ * @returns {string[]} the terms documents, without repeats
+ */
+export function parseIndex(text) {
+  if (typeof text !== 'string') {
+    return [];
+  }
+  const tdls = text.split(/\r?\n/)
+    .map((line) => line.replace(/#.*$/, '').trim())
+    // A terms document has a list where a list address can be built for it. The
+    // party is a stand-in here, as a terms document has a list apart from any
+    // party, so this keeps only the lines that are terms documents with a list.
+    .filter((line) => line !== '' && partiesUrl('a.example', line) !== null);
+  return Array.from(new Set(tdls));
+}
+
+/**
  * Reads a party's list from its address. A reader fetches without credentials
  * and refuses redirects, takes only status 200 as a list, treats 404 and 410
  * as no list, and treats any other status, a redirect, a request that cannot
@@ -159,40 +201,95 @@ export function readList(url, doFetch) {
 }
 
 /**
- * Builds the dictionary of agreed pairs for each terms document, by reading the
- * list of each receiver and of each publisher a receiver names, and keeping a
- * pair only where each side's list names the other. A receiver whose list could
- * not be read, and a publisher whose list could not be read, are dropped with a
- * logged reason, and a pair only one side lists is logged. The result is keyed
- * by TDL, then by publisher domain, to the receiver codes that publisher is an
+ * Reads a party's index of the terms documents it supports, by the same rules
+ * as a list. Status 200 is an index, 404 and 410 are no index, and any other
+ * status, a redirect, a request that cannot complete, or one that runs out of
+ * time, is a failed fetch. Where the rules say a list names no party, an index
+ * names no terms document.
+ *
+ * @param {string} url the address of the index
+ * @param {function(string, Object): Promise<{status:number, text:function}>} doFetch
+ *        a fetch, given the address and request options
+ * @returns {Promise<{ok:true, tdls:string[]} | {none:true} | {fail:true}>}
+ */
+export function readIndex(url, doFetch) {
+  return fetchWithinLimit(url, doFetch)
+    .then((response) => {
+      if (response && response.status === 200) {
+        return Promise.resolve(response.text()).then((text) => ({ ok: true, tdls: parseIndex(text) }));
+      }
+      if (response && (response.status === 404 || response.status === 410)) {
+        return { none: true };
+      }
+      return { fail: true };
+    }, () => ({ fail: true }));
+}
+
+/**
+ * Builds the dictionary of agreed pairs. It reads each receiver's index to find
+ * the terms documents that receiver supports, then that receiver's list for each
+ * of those terms documents, then the list of each publisher those lists name,
+ * for the same terms document, and keeps a pair only where each side's list
+ * names the other. A receiver whose index could not be read is dropped, a
+ * receiver or publisher whose list could not be read is dropped, each with a
+ * logged reason, and a pair only one side lists is logged. The terms documents
+ * in the dictionary are the ones the indexes name. The result is keyed by terms
+ * document, then by publisher domain, to the receiver codes that publisher is an
  * agreed pair with.
  *
  * @param {Object} options
- * @param {string[]} options.tdls the terms documents to build pairs for
  * @param {Object<string,string>} options.receivers receiver code to its domain
  *        (bidders and Prebid Server hosts)
- * @param {function(string): Promise<Object>} options.read reads a list address,
- *        as `readList` resolves
+ * @param {function(string): Promise<Object>} options.readIndex reads an index
+ *        address, as `readIndex` resolves
+ * @param {function(string): Promise<Object>} options.readList reads a list
+ *        address, as `readList` resolves
  * @param {{message:function, warn:function}} [options.log] where reasons are
  *        written
  * @returns {Promise<Object<string, Object<string, string[]>>>}
  */
-export async function buildDictionary({ tdls, receivers, read, log = silentLog }) {
+export async function buildDictionary({ receivers, readIndex: readIndexAt, readList: readListAt, log = silentLog }) {
+  const entries = Object.entries(receivers);
+  // Each receiver's supported terms documents, from its index, or null where the
+  // index could not be read so the receiver's pairs are dropped.
+  const supportedByReceiver = {};
+  const allTdls = new Set();
+  for (const [code, rawDomain] of entries) {
+    const url = indexUrl(normalizeDomain(rawDomain));
+    if (!url) {
+      log.warn(`${code} (${rawDomain}) has no index address, so its pairs are dropped`);
+      supportedByReceiver[code] = null;
+      continue;
+    }
+    const outcome = await readIndexAt(url);
+    if (outcome.fail) {
+      log.warn(`the index of ${code} at ${url} could not be fetched, so its pairs are dropped`);
+      supportedByReceiver[code] = null;
+    } else {
+      const tdls = outcome.none ? [] : outcome.tdls;
+      supportedByReceiver[code] = new Set(tdls);
+      tdls.forEach((tdl) => allTdls.add(tdl));
+    }
+  }
+
   const dictionary = {};
-  for (const tdl of tdls) {
+  for (const tdl of allTdls) {
     const perTdl = {};
-    // Each receiver's list, as the publisher domains it names, or null where
-    // its list could not be read so its pairs are dropped.
+    // Each receiver whose index names this terms document: the publisher domains
+    // its list names, or null where its list could not be read.
     const receiverNames = {};
-    for (const [code, rawDomain] of Object.entries(receivers)) {
-      const domain = normalizeDomain(rawDomain);
-      const url = partiesUrl(domain, tdl);
+    for (const [code, rawDomain] of entries) {
+      const supported = supportedByReceiver[code];
+      if (!supported || !supported.has(tdl)) {
+        continue;
+      }
+      const url = partiesUrl(normalizeDomain(rawDomain), tdl);
       if (!url) {
         log.warn(`${code} (${rawDomain}) has no list address for ${tdl}, so its pairs are dropped`);
         receiverNames[code] = null;
         continue;
       }
-      const outcome = await read(url);
+      const outcome = await readListAt(url);
       if (outcome.fail) {
         log.warn(`the list of ${code} at ${url} could not be fetched, so its pairs are dropped`);
         receiverNames[code] = null;
@@ -215,7 +312,7 @@ export async function buildDictionary({ tdls, receivers, read, log = silentLog }
         publisherNames[publisher] = null;
         continue;
       }
-      const outcome = await read(url);
+      const outcome = await readListAt(url);
       if (outcome.fail) {
         log.warn(`the list of ${publisher} at ${url} could not be fetched, so its pairs are dropped`);
         publisherNames[publisher] = null;
@@ -224,7 +321,7 @@ export async function buildDictionary({ tdls, receivers, read, log = silentLog }
       }
     }
     // A pair is kept only where the publisher's list names the receiver back.
-    Object.entries(receivers).forEach(([code, rawDomain]) => {
+    entries.forEach(([code, rawDomain]) => {
       const named = receiverNames[code];
       if (!named) {
         return;
@@ -243,13 +340,10 @@ export async function buildDictionary({ tdls, receivers, read, log = silentLog }
       });
     });
     // A stable order, so the committed dictionary does not churn between runs.
+    dictionary[tdl] = {};
     Object.keys(perTdl).sort().forEach((publisher) => {
-      dictionary[tdl] = dictionary[tdl] || {};
       dictionary[tdl][publisher] = Array.from(new Set(perTdl[publisher])).sort();
     });
-    if (!dictionary[tdl]) {
-      dictionary[tdl] = {};
-    }
   }
   return dictionary;
 }
