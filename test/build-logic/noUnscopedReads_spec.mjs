@@ -436,15 +436,106 @@ ruleTester.run('no-unscoped-reads, aliases and exceptions', rule, {
   ]
 });
 
+// Cases from the second review. Each failed before its fix.
+ruleTester.run('no-unscoped-reads, exports', rule, {
+  valid: [
+    {
+      // an excepted library may read unscoped state if it does not export it
+      filename: path.join(ROOT, 'libraries/boundingClientRect/example.js'),
+      code: `
+        import { getHook } from '../../src/hook.js';
+        import { getGlobal } from '../../src/prebidGlobal.js';
+        getHook('startAuction').before((next, config) => next(config));
+        const units = getGlobal().adUnits;
+        export function size(element) {
+          return element.getBoundingClientRect();
+        }
+      `
+    },
+    {
+      // an export of a config value under the module's own key
+      filename: LIBRARY,
+      code: `
+        import { config } from '../../src/config.js';
+        export const endpoint = config.getConfig('example.endpoint');
+        export function timeout() {
+          return config.getConfig('example.timeout');
+        }
+      `
+    }
+  ],
+  invalid: [
+    {
+      // a library exports unscoped state it holds
+      filename: LIBRARY,
+      code: `
+        import { getGlobal } from '../../src/prebidGlobal.js';
+        import { config } from '../../src/config.js';
+        export const pbjs = getGlobal();
+        export default getGlobal;
+        export const read = config.getConfig;
+        const held = getGlobal();
+        export { held };
+      `,
+      errors: [
+        { messageId: 'exportUnscoped' },
+        { messageId: 'exportUnscoped' },
+        { messageId: 'exportUnscoped' },
+        { messageId: 'exportUnscoped' }
+      ]
+    },
+    {
+      // an excepted library may not re-export or export what it reads
+      filename: path.join(ROOT, 'libraries/weakStore/example.js'),
+      code: `
+        import { getGlobal } from '../../src/prebidGlobal.js';
+        export { auctionManager } from '../../src/auctionManager.js';
+        export function global() {
+          return getGlobal();
+        }
+        getGlobal().getUserIds();
+      `,
+      errors: [{ messageId: 'reexport' }, { messageId: 'exportUnscoped' }]
+    },
+    {
+      // an excepted module may not export a function that reads unscoped
+      filename: path.join(ROOT, 'modules/bidViewability.js'),
+      code: `
+        import { getGlobal } from '../src/prebidGlobal.js';
+        export const all = () => getGlobal().getUserIds();
+      `,
+      errors: [{ messageId: 'exportUnscoped' }]
+    },
+    {
+      // a dynamic import or require of a core file with unscoped accessors
+      filename: BIDDER,
+      code: `
+        import('../src/auctionManager.js');
+        require('../src/events.js');
+      `,
+      errors: [{ messageId: 'dynamicImport' }, { messageId: 'dynamicImport' }]
+    }
+  ]
+});
+
 describe('no-unscoped-reads, src/tdlScope.js', function () {
   it('allows exactly the exports of src/tdlScope.js', function () {
     const file = path.join(ROOT, 'src/tdlScope.js');
     if (!fs.existsSync(file)) {
       this.skip();
     }
-    const exported = [...fs.readFileSync(file, 'utf8')
-      .matchAll(/^export (?:function|const|let|class) (\w+)/gm)]
-      .map(match => match[1]);
+    const text = fs.readFileSync(file, 'utf8');
+    // a re-export of every name cannot be checked, so it is not allowed
+    expect(text).to.not.match(/^export \*/m);
+    const exported = [
+      ...[...text.matchAll(/^export (?:async )?(?:function|const|let|var|class) (\w+)/gm)]
+        .map(match => match[1]),
+      ...[...text.matchAll(/^export (?:type )?\{([^}]*)\}/gm)]
+        .flatMap(match => match[1].split(','))
+        .map(name => name.trim().split(/\s+as\s+/).pop())
+        .filter(Boolean),
+      ...(/^export default /m.test(text) ? ['default'] : [])
+    ];
     expect([...rule.SCOPED_EXPORTS].sort()).to.eql(exported.sort());
   });
 });

@@ -16,10 +16,13 @@ const ROOT = path.resolve(__dirname, '../..');
 // Files the rule looks at, relative to the repository root.
 const CHECKED_FOLDERS = ['modules/', 'libraries/'];
 
-// Files and folders where the rule reports only imports from src/tdlControl.js
-// and src/tdlScope.js, relative to the repository root. Each one is a hand-off
-// that gives receivers their own view, or code that builds, prices, filters or
-// checks the request inside the page and sends none of it out of Prebid.js.
+// Files and folders that may read unscoped state, relative to the repository
+// root. Each one is a hand-off that gives receivers their own view, or code
+// that builds, prices, filters or checks the request inside the page and sends
+// none of it out of Prebid.js. The rule still reports, in these files, imports
+// from src/tdlControl.js and src/tdlScope.js, re-exports, and exports that
+// hand unscoped state or what it reads to other files, because receivers
+// import some of these files.
 const EXCEPTIONS = [
   // Hand-offs. They read the shared data to give each receiver its own view.
   {
@@ -264,8 +267,38 @@ const MESSAGES = {
     'Import tdlScope from src/tdlScope.js.',
   scopedName: '{{name}} is not a scoped accessor of src/tdlScope.js.',
   reexport: 'a re-export from {{file}} hands its accessors to modules ' +
+    'unchecked.',
+  exportUnscoped: 'the export {{name}} hands unscoped request data, or an ' +
+    'unscoped accessor, to the files that import it.',
+  dynamicImport: 'a dynamic import of {{file}} reaches its accessors ' +
     'unchecked.'
 };
+
+// Messages reported in excepted files too. The others are only collected
+// there, to find exports that hand on what they read.
+const REPORTED_IN_EXCEPTIONS = new Set([
+  'version',
+  'scopedName',
+  'reexport',
+  'exportUnscoped',
+  'dynamicImport'
+]);
+
+// Imports that answer unscoped state as a value, as `<file>:<export>`, where
+// `*` is a namespace import.
+const UNSCOPED_HOLDERS = new Set([
+  'src/auctionManager:auctionManager',
+  'src/auctionManager:*',
+  'src/events:on',
+  'src/events:listen',
+  'src/events:getEvents',
+  'src/events:*',
+  'src/targeting:targeting',
+  'src/adapterManager:default',
+  'src/config:config',
+  'src/prebidGlobal:getGlobal',
+  'src/hook:getHook'
+]);
 
 /**
  * The path of a file relative to the repository root, with / separators.
@@ -375,12 +408,19 @@ function create(context) {
   // nodes already reported, so one read is reported once
   const reported = new Set();
 
+  // reads found in an excepted file, which are not reported there
+  const collected = [];
+
   function report(node, messageId, data) {
     if (reported.has(node)) {
       return;
     }
     reported.add(node);
-    context.report({ node, messageId, data });
+    if (excepted && !REPORTED_IN_EXCEPTIONS.has(messageId)) {
+      collected.push(node);
+    } else {
+      context.report({ node, messageId, data });
+    }
   }
 
   function variableOf(identifier) {
@@ -612,7 +652,12 @@ function create(context) {
       } else if (GLOBAL_READS.has(name)) {
         report(site, 'globalRead', { name });
       }
-    }, (whole) => report(whole, 'globalWhole'));
+    }, (whole, how) => {
+      // an export of the global is reported with the other exports
+      if (how !== 'export') {
+        report(whole, 'globalWhole');
+      }
+    });
   }
 
   /**
@@ -880,16 +925,152 @@ function create(context) {
     }))
     .filter(({ file }) => file != null);
 
-  if (excepted) {
-    // only the imports that ask for a receiver's version are checked here
-    return {
-      Program(program) {
-        imports(program)
-          .filter(({ file }) => file === 'src/tdlControl' || file === SCOPED_ACCESSORS)
-          .forEach(({ node, file }) => node.specifiers
-            .forEach(specifier => checkTdlImport(specifier, file)));
+  /**
+   * Whether a value is unscoped state or an unscoped accessor: an import that
+   * answers it, getGlobal() or getHook(...), a reader member of one of them,
+   * or a variable or fallback that holds one.
+   */
+  function isUnscopedValue(node, depth = 0) {
+    if (node == null || depth > MAX_FOLLOW_DEPTH) {
+      return false;
+    }
+    switch (node.type) {
+      case 'ChainExpression':
+        return isUnscopedValue(node.expression, depth);
+      case 'AwaitExpression':
+      case 'TSNonNullExpression':
+      case 'TSAsExpression':
+        return isUnscopedValue(node.argument ?? node.expression, depth);
+      case 'LogicalExpression':
+        return isUnscopedValue(node.left, depth + 1) ||
+          isUnscopedValue(node.right, depth + 1);
+      case 'ConditionalExpression':
+        return isUnscopedValue(node.consequent, depth + 1) ||
+          isUnscopedValue(node.alternate, depth + 1);
+      case 'Identifier': {
+        const variable = variableOf(node);
+        const def = variable?.defs[0];
+        if (def == null) {
+          return false;
+        }
+        if (def.type === 'ImportBinding') {
+          const binding = coreBindings.get(node.name);
+          return binding != null &&
+            UNSCOPED_HOLDERS.has(`${binding.file}:${binding.imported}`);
+        }
+        return def.type === 'Variable' && def.node.id.type === 'Identifier' &&
+          isUnscopedValue(def.node.init, depth + 1);
       }
-    };
+      case 'CallExpression': {
+        if (node.callee.type !== 'Identifier') {
+          return false;
+        }
+        const binding = bindingOf(node.callee);
+        return binding != null && (
+          (binding.file === 'src/prebidGlobal' && binding.imported === 'getGlobal') ||
+          (binding.file === 'src/hook' && binding.imported === 'getHook'));
+      }
+      case 'MemberExpression': {
+        if (!isUnscopedValue(node.object, depth + 1)) {
+          return false;
+        }
+        const name = propertyName(node);
+        return name == null || GLOBAL_READS.has(name) ||
+          CONFIG_READERS.has(name) || name === 'getBidderConfig' ||
+          EVENT_READS.has(name) || ADAPTER_MANAGER_READS.has(name) ||
+          /^get/.test(name) || name === 'auctionManager' || name === 'index';
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Whether an unscoped read collected in an excepted file is handed back by
+   * an exported function: it sits in a return statement, or in an arrow
+   * body that is an expression, of that function and not of a function
+   * inside it. A read the code only uses itself is not handed back.
+   */
+  function returnsCollected(node) {
+    const exported = node.type === 'VariableDeclarator' ? node.init : node;
+    if (exported == null) {
+      return false;
+    }
+    return collected.some(found => {
+      if (found.range[0] < exported.range[0] || found.range[1] > exported.range[1]) {
+        return false;
+      }
+      let returned = false;
+      for (let current = found; current; current = current.parent) {
+        if (isFunctionNode(current)) {
+          return returned && current === exported;
+        }
+        if (current.type === 'ReturnStatement' ||
+          (current.parent?.type === 'ArrowFunctionExpression' &&
+            current.parent.body === current && current.type !== 'BlockStatement')) {
+          returned = true;
+        }
+      }
+      return false;
+    });
+  }
+
+  function isFunctionNode(node) {
+    return node.type === 'FunctionDeclaration' ||
+      node.type === 'FunctionExpression' ||
+      node.type === 'ArrowFunctionExpression';
+  }
+
+  /**
+   * Reports an exported declaration whose value is unscoped, or, in an
+   * excepted file, which hands back an unscoped read.
+   */
+  function checkExported(node, value, name) {
+    if (isUnscopedValue(value) || returnsCollected(node)) {
+      report(node, 'exportUnscoped', { name });
+    }
+  }
+
+  function checkExports(program) {
+    program.body.forEach(node => {
+      if (node.type === 'ExportDefaultDeclaration') {
+        const declaration = node.declaration;
+        checkExported(node, declaration.type.endsWith('Declaration') ? null : declaration,
+          'default');
+      } else if (node.type === 'ExportNamedDeclaration' && node.source == null &&
+        node.exportKind !== 'type') {
+        const declaration = node.declaration;
+        if (declaration?.type === 'VariableDeclaration') {
+          declaration.declarations.forEach(declarator => checkExported(
+            declarator, declarator.init, sourceCode.getText(declarator.id)));
+        } else if (declaration != null) {
+          checkExported(declaration, null, declaration.id?.name ?? 'default');
+        }
+        node.specifiers.forEach(specifier => {
+          const variable = variableOf(specifier.local);
+          const def = variable?.defs[0];
+          if (def == null || def.type === 'ImportBinding') {
+            // an import handed on is a re-export, checked with the import
+            return;
+          }
+          const name = specifier.exported.name ?? specifier.exported.value;
+          if (def.type === 'Variable') {
+            checkExported(def.node, def.node.init, name);
+          } else {
+            checkExported(def.node, null, name);
+          }
+        });
+      }
+    });
+  }
+
+  function checkDynamicImport(node, source) {
+    if (source?.type !== 'Literal' || typeof source.value !== 'string') {
+      return;
+    }
+    const file = coreFile(filename, source.value.trim());
+    if (file != null && file !== SCOPED_ACCESSORS && NO_REEXPORT.has(file)) {
+      report(node, 'dynamicImport', { file: `${file}.js` });
+    }
   }
 
   return {
@@ -905,7 +1086,7 @@ function create(context) {
               file,
               imported: specifier.type === 'ImportSpecifier'
                 ? (specifier.imported.name ?? specifier.imported.value)
-                : 'default'
+                : specifier.type === 'ImportDefaultSpecifier' ? 'default' : '*'
             });
           }
         }));
@@ -917,9 +1098,16 @@ function create(context) {
         }
       }));
     },
+    'Program:exit': checkExports,
     ExportNamedDeclaration: checkReexport,
     ExportAllDeclaration: checkReexport,
+    ImportExpression(node) {
+      checkDynamicImport(node, node.source);
+    },
     CallExpression(call) {
+      if (call.callee.type === 'Identifier' && call.callee.name === 'require') {
+        checkDynamicImport(call, call.arguments[0]);
+      }
       const callee = call.callee.type === 'ChainExpression'
         ? call.callee.expression
         : call.callee;
