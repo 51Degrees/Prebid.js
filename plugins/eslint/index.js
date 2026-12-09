@@ -4,6 +4,7 @@ const { checkDeclarationFilename } = require('./filename.js');
 const noRedundantValidatedCondition = require('./noRedundantValidatedCondition.js');
 const noExtraFunctionArgs = require('./noExtraFunctionArgs.js');
 const augmentationReachable = require('./augmentationReachable.js');
+const noUnscopedReads = require('./noUnscopedReads.js');
 
 const COMPARISON_OPERATORS = new Set(['<', '<=', '>', '>=']);
 
@@ -51,6 +52,7 @@ module.exports = {
     'no-redundant-validated-condition': noRedundantValidatedCondition,
     'no-extra-function-args': noExtraFunctionArgs,
     'augmentation-reachable': augmentationReachable,
+    'no-unscoped-reads': noUnscopedReads,
     'validate-imports': {
       meta: {
         docs: {

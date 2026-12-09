@@ -297,6 +297,19 @@ module.exports = [
     }
   }),
   {
+    // Module reads of shared request data that are not scoped to the module.
+    // Off until the modules it reports read through src/tdlScope.js. To run
+    // it, pass --rule '{"prebid/no-unscoped-reads": "error"}' to eslint, and
+    // to enforce it, set it to 'error' here.
+    files: sourcePattern('modules').concat(sourcePattern('libraries')),
+    plugins: {
+      prebid
+    },
+    rules: {
+      'prebid/no-unscoped-reads': 'off'
+    }
+  },
+  {
     files: ['**/*BidAdapter.js'],
     rules: {
       'no-restricted-imports': [
