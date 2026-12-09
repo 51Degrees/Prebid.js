@@ -594,9 +594,11 @@ gulp.task('build-tdl-dictionary', function (done) {
   if (argv.tdlCacheSeconds != null) {
     options.noHeaderCacheSeconds = Number(argv.tdlCacheSeconds);
   }
-  import('./metadata/tdlVerify.mjs').then(({writeTdlDictionaryTo}) => {
-    writeTdlDictionaryTo(helpers.getPrecompiledPath('src/tdlDictionary.js'), options).then(() => done(), done);
-  });
+  // A rejected import or a rejected write both reach done as an error, so a
+  // build that cannot read the step ends rather than waiting for ever.
+  import('./metadata/tdlVerify.mjs')
+    .then(({writeTdlDictionaryTo}) => writeTdlDictionaryTo(helpers.getPrecompiledPath('src/tdlDictionary.js'), options))
+    .then(() => done(), done);
 });
 gulp.task('build-web-bundler-prod', gulp.series(buildManifest(false), makeWebpackPkg(makeManifestConfig(false)), gulp.parallel(buildManifestChecksums(false), buildOptionsInjector(false)), makeWebpackPkg(makeBundlerConfig(false))));
 gulp.task('build-web-bundler-dev', gulp.series(buildManifest(true), makeDevpackPkg(makeManifestConfig(true)), gulp.parallel(buildManifestChecksums(true), buildOptionsInjector(true)), makeDevpackPkg(makeBundlerConfig(true))));

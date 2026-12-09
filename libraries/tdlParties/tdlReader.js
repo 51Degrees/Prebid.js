@@ -176,9 +176,9 @@ export function parseIndex(text) {
  *        a fetch, given the address and request options
  * @returns {Promise<{ok:true, domains:string[]} | {none:true} | {fail:true}>}
  */
-// Every fetch the step makes, a list now and an index once index reading is
-// added, gets this fixed time limit. A fetch that runs out of time is aborted
-// and counts as a failed fetch, so the step cannot wait on one party forever.
+// Every fetch the step makes, an index or a list, gets this fixed time limit. A
+// fetch that runs out of time is aborted and counts as a failed fetch, so the
+// step cannot wait on one party forever.
 export const FETCH_TIMEOUT_SECONDS = 10;
 
 // Runs a fetch under the time limit. Where it has not settled within
