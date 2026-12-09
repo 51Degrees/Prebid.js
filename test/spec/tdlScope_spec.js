@@ -13,6 +13,7 @@ import { registerBidder } from 'src/adapters/bidderFactory.js';
 import {
   MODULE_TYPE_ANALYTICS,
   MODULE_TYPE_BIDDER,
+  MODULE_TYPE_PREBID,
   MODULE_TYPE_RTD,
   MODULE_TYPE_UID,
 } from 'src/activities/modules.js';
@@ -94,6 +95,70 @@ describe('tdlScope', function() {
       sandbox.stub(auctionManager, 'findBidByAdId').returns(data);
       tdlScope(MODULE_TYPE_ANALYTICS, 'other').auctionManager.findBidByAdId('1');
       sinon.assert.calledOnceWithExactly(tdlControl.versionFor, MODULE_TYPE_ANALYTICS, 'other', data);
+    });
+  });
+
+  describe('receiver keys', function() {
+    const S2S = 's2s';
+    let data;
+    const read = (type, name) => tdlScope(type, name).auctionManager.findBidByAdId('1');
+
+    beforeEach(function() {
+      data = bidderRequest('any');
+      sandbox.stub(auctionManager, 'findBidByAdId').callsFake(() => data);
+      const rule = tdlControlFactory({
+        dictionary: {
+          [TERMS]: {
+            'publisher.example': [
+              'keyBidder',
+              's2s:pbs.example',
+              'analytics:keyAnalytics',
+              'rtd:keyRtd',
+              'userId:keyId',
+              'prebid:keyModule',
+            ],
+          },
+        },
+        pageDomain: () => 'www.publisher.example',
+        deny: () => ({}),
+        hostsForBidder: () => [],
+      });
+      tdlControl.versionFor.callsFake(rule.versionFor);
+    });
+
+    it('asks for each receiver under its type and name', function() {
+      [
+        [MODULE_TYPE_BIDDER, 'keyBidder'],
+        [S2S, 'pbs.example'],
+        [MODULE_TYPE_ANALYTICS, 'keyAnalytics'],
+        [MODULE_TYPE_RTD, 'keyRtd'],
+        [MODULE_TYPE_UID, 'keyId'],
+        [MODULE_TYPE_PREBID, 'keyModule'],
+      ].forEach(([type, name]) => {
+        tdlControl.versionFor.resetHistory();
+        read(type, name);
+        sinon.assert.calledOnceWithExactly(tdlControl.versionFor, type, name, data);
+      });
+    });
+
+    it('pairs a Prebid Server host under s2s and its host', function() {
+      expect(read(S2S, 'pbs.example')).to.equal(data);
+      expect(eidsOf(read(S2S, 'other.example'))).to.deep.equal(['open']);
+    });
+
+    it('pairs analytics, RTD, user ID and Prebid.js modules under their type and name', function() {
+      expect(read(MODULE_TYPE_ANALYTICS, 'keyAnalytics')).to.equal(data);
+      expect(read(MODULE_TYPE_RTD, 'keyRtd')).to.equal(data);
+      expect(read(MODULE_TYPE_UID, 'keyId')).to.equal(data);
+      expect(read(MODULE_TYPE_PREBID, 'keyModule')).to.equal(data);
+    });
+
+    it('keeps a name apart under each type', function() {
+      expect(eidsOf(read(MODULE_TYPE_RTD, 'keyAnalytics'))).to.deep.equal(['open']);
+      expect(eidsOf(read(MODULE_TYPE_ANALYTICS, 'keyRtd'))).to.deep.equal(['open']);
+      expect(eidsOf(read(MODULE_TYPE_PREBID, 'keyId'))).to.deep.equal(['open']);
+      expect(eidsOf(read(MODULE_TYPE_UID, 'keyModule'))).to.deep.equal(['open']);
+      expect(eidsOf(read(MODULE_TYPE_ANALYTICS, 'keyBidder'))).to.deep.equal(['open']);
     });
   });
 

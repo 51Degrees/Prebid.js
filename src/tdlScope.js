@@ -16,13 +16,14 @@ import { deepAccess, isPlainObject } from './utils.js';
  * version of the data, under the TDL rule, with every element that names
  * terms the module and the publisher have not agreed left out.
  *
- * A module is a receiver under its module type and name, one of the
- * `MODULE_TYPE_*` constants with a bidder code, an analytics adapter's code,
- * an RTD submodule's name or a user ID submodule's name. Every read asks
- * `versionFor` of `tdlControl` for the module's version, which answers data
- * that names no terms as it is, with nothing copied. The page's own calls,
- * such as `pbjs.getUserIds()`, are not changed, because the page is the
- * publisher's own code.
+ * A module is a receiver under its type and name, which `versionFor` of
+ * `tdlControl` turns into the receiver's key: a bidder's plain code for
+ * `MODULE_TYPE_BIDDER`, and `<type>:<name>` for every other type, as in
+ * `analytics:<code>`, `rtd:<name>`, `userId:<name>`, `prebid:<module>` and,
+ * for a Prebid Server host, `s2s:<host>`. Every read asks `versionFor` for
+ * the module's version, which answers data that names no terms as it is,
+ * with nothing copied. The page's own calls, such as `pbjs.getUserIds()`,
+ * are not changed, because the page is the publisher's own code.
  */
 
 // A receiver's version of each item of a list that a read builds afresh, such
@@ -143,7 +144,8 @@ function bidderCode(name) {
 /**
  * The scoped reads for one module.
  *
- * @param {string} moduleType one of the `MODULE_TYPE_*` constants
+ * @param {string} moduleType one of the `MODULE_TYPE_*` constants, or `'s2s'`
+ *        for a Prebid Server host
  * @param {string|function(): string} moduleName the module's code or name, or
  *        a function that gives it when a read is made, for a module whose code
  *        is known only once the page enables it. A bidder named by its own
