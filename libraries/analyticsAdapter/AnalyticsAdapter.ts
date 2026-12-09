@@ -209,10 +209,12 @@ export default function AnalyticsAdapter<PROVIDER extends AnalyticsProvider>(opt
     _internal.ajax(url, callback, JSON.stringify({ eventType, args, labels: allLabels }));
   }
 
-  // The code the adapter is a receiver under for the TDL control: the provider
-  // it was enabled as, which is also the code activity controls see, or else
-  // the code it was registered under. An adapter with neither is not listed for
-  // anything, and the empty code matches no entry of the dictionary.
+  // The code the adapter is a receiver under for the TDL control. It is the
+  // provider the page enabled the adapter as, which is also the code activity
+  // controls see, or else the code the adapter was registered under. The pair
+  // in the dictionary is therefore with the name the page enables, as it is for
+  // a bidder code. An adapter with neither is not listed for anything, and the
+  // empty code matches no entry of the dictionary.
   function receiverName(adapter: { code?: string }) {
     return provider ?? adapter.code ?? '';
   }
