@@ -230,6 +230,12 @@ describe('tdlScope', function() {
       expect(eidsOf(requests[0])).to.deep.equal(['open', 'closed']);
     });
 
+    it('gives the first party data of the index in the module\'s version', function() {
+      sandbox.stub(auctionManager.index, 'getOrtb2').callsFake(() => requests[0].ortb2);
+      expect(ids(tdlScope(MODULE_TYPE_BIDDER, 'other').auctionManager.index.getOrtb2({}).user.eids)).to.deep.equal(['open']);
+      expect(tdlScope(MODULE_TYPE_BIDDER, 'pairedBidder').auctionManager.index.getOrtb2({})).to.equal(requests[0].ortb2);
+    });
+
     it('gives a list with no terms as it is', function() {
       requests = [bidderRequest('a', false)];
       const list = tdlScope(MODULE_TYPE_RTD, 'other').auctionManager.getAuctions()[0].getBidRequests();
@@ -422,11 +428,44 @@ describe('tdlScope', function() {
       expect(whole).to.equal(config.getConfig.firstCall.returnValue);
     });
 
+    it('reaches a stub of config.getConfig made after the scope', function() {
+      const reads = tdlScope(MODULE_TYPE_ANALYTICS, 'other');
+      sandbox.stub(config, 'getConfig').returns({ w: 9, ext: { data: { tdl: [TERMS] } } });
+      expect(reads.config.getConfig('device')).to.deep.equal({ w: 9, ext: {} });
+    });
+
     it('gives a subscriber its version of each update', function() {
       const other = sinon.stub();
       tdlScope(MODULE_TYPE_ANALYTICS, 'other').config.getConfig('device', other);
       config.setConfig({ device: { ext: { data: { tdl: [TERMS] } }, w: 2 } });
       sinon.assert.calledWith(other, { device: { ext: {}, w: 2 } });
+    });
+  });
+
+  describe('configuration subscriptions with options', function() {
+    afterEach(function() {
+      config.resetConfig();
+    });
+
+    it('gives a subscriber of a topic its version where options follow the subscriber', function() {
+      const other = sinon.stub();
+      tdlScope(MODULE_TYPE_ANALYTICS, 'other').config.getConfig('device', other, { init: false });
+      config.setConfig({ device: { ext: { data: { tdl: [TERMS] } }, w: 2 } });
+      sinon.assert.calledWith(other, { device: { ext: {}, w: 2 } });
+    });
+
+    it('gives a subscriber of every topic its version where options follow the subscriber', function() {
+      const other = sinon.stub();
+      tdlScope(MODULE_TYPE_ANALYTICS, 'other').config.getConfig(other, { init: false });
+      config.setConfig({ device: { ext: { data: { tdl: [TERMS] } }, w: 3 } });
+      expect(other.lastCall.args[0].device).to.deep.equal({ ext: {}, w: 3 });
+    });
+
+    it('gives the current value at once, in the module\'s version, with init', function() {
+      config.setConfig({ device: { ext: { data: { tdl: [TERMS] } }, w: 4 } });
+      const other = sinon.stub();
+      tdlScope(MODULE_TYPE_ANALYTICS, 'other').config.getConfig('device', other, { init: true });
+      sinon.assert.calledWith(other, { device: { ext: {}, w: 4 } });
     });
   });
 
@@ -454,6 +493,51 @@ describe('tdlScope', function() {
       getGlobal().getHighestCpmBids = savedHighest;
     });
 
+    it('reads ortb2 through getConfig and readConfig, as the page\'s calls do, in the module\'s version', function() {
+      config.setConfig({ ortb2: { user: { eids: [entry('open'), entry('closed', [TERMS])] } } });
+      try {
+        const other = tdlScope(MODULE_TYPE_ANALYTICS, 'other').pbjs;
+        expect(ids(other.getConfig('ortb2').user.eids)).to.deep.equal(['open']);
+        expect(ids(other.getConfig('ortb2.user.eids'))).to.deep.equal(['open']);
+        expect(ids(other.readConfig('ortb2').user.eids)).to.deep.equal(['open']);
+        expect(ids(other.getConfig().ortb2.user.eids)).to.deep.equal(['open']);
+        const paired = tdlScope(MODULE_TYPE_ANALYTICS, 'paired').pbjs;
+        expect(ids(paired.getConfig('ortb2').user.eids)).to.deep.equal(['open', 'closed']);
+        expect(ids(getGlobal().getConfig('ortb2').user.eids)).to.deep.equal(['open', 'closed']);
+      } finally {
+        config.resetConfig();
+      }
+    });
+
+    it('answers a bid by its ad id in the module\'s version', function() {
+      const saved = getGlobal().getBidResponseByAdId;
+      const bid = { adId: '1', meta: { dsa: { tdl: [TERMS] } } };
+      getGlobal().getBidResponseByAdId = () => bid;
+      try {
+        expect(tdlScope(MODULE_TYPE_ANALYTICS, 'other').pbjs.getBidResponseByAdId('1')).to.deep.equal({ adId: '1', meta: {} });
+        expect(tdlScope(MODULE_TYPE_ANALYTICS, 'paired').pbjs.getBidResponseByAdId('1')).to.equal(bid);
+      } finally {
+        getGlobal().getBidResponseByAdId = saved;
+      }
+    });
+
+    it('gives the bids of requestBids in the module\'s version, to the handler and the promise', function() {
+      const saved = getGlobal().requestBids;
+      const bids = { slot: { bids: [{ adId: '1', tdl: [TERMS] }, { adId: '2' }] } };
+      getGlobal().requestBids = ({ bidsBackHandler }) => {
+        bidsBackHandler(bids, false, 'auction');
+        return Promise.resolve({ bids, timedOut: false, auctionId: 'auction' });
+      };
+      const handler = sinon.stub();
+      const done = tdlScope(MODULE_TYPE_ANALYTICS, 'other').pbjs.requestBids({ bidsBackHandler: handler, timeout: 100 });
+      getGlobal().requestBids = saved;
+      sinon.assert.calledWith(handler, { slot: { bids: [{ adId: '2' }] } }, false, 'auction');
+      return done.then((result) => {
+        expect(result).to.deep.equal({ bids: { slot: { bids: [{ adId: '2' }] } }, timedOut: false, auctionId: 'auction' });
+        expect(bids.slot.bids.length).to.equal(2);
+      });
+    });
+
     it('reads the ad units in the module\'s version', function() {
       const other = tdlScope(MODULE_TYPE_RTD, 'other').pbjs;
       expect(other.adUnits[0].ortb2Imp.ext).to.deep.equal({});
@@ -477,7 +561,8 @@ describe('tdlScope', function() {
       const pbjs = tdlScope(MODULE_TYPE_RTD, 'other').pbjs;
       expect(pbjs.que).to.equal(getGlobal().que);
       expect(pbjs.version).to.equal(getGlobal().version);
-      expect(pbjs.requestBids).to.equal(getGlobal().requestBids);
+      expect(pbjs.addAdUnits).to.equal(getGlobal().addAdUnits);
+      expect(pbjs.requestBids).to.not.equal(getGlobal().requestBids);
     });
 
     it('answers getEvents and onEvent with the module\'s own reads', function() {

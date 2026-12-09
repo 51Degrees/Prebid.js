@@ -73,7 +73,7 @@ const AUCTION_READS = [
   'getProperties',
 ];
 
-const AUCTION_INDEX_READS = ['getAdUnit', 'getMediaTypes', 'getBidderRequest', 'getBidRequest'];
+const AUCTION_INDEX_READS = ['getAdUnit', 'getMediaTypes', 'getBidderRequest', 'getBidRequest', 'getOrtb2'];
 
 // The page's own reads that a module may use, each given in the receiver's
 // version where the module reads it through its scope.
@@ -91,6 +91,8 @@ const GLOBAL_READS = [
   'getHighestUnusedBidResponseForAdUnitCode',
   'getAdserverTargeting',
   'getAdserverTargetingForAdUnitCode',
+  'getAdserverTargetingForAdUnitCodeStr',
+  'getBidResponseByAdId',
   'getConsentMetadata',
 ];
 
@@ -151,6 +153,8 @@ export function tdlScope(moduleType, moduleName) {
   const scopedEvents = {
     on: (event, handler, id) => events.on(event, wrapped(handler), id),
     off: (event, handler, id) => events.off(event, handlers.get(handler) || handler, id),
+    // Each record `events.getEvents` gives is a copy of its own, so the
+    // module's version of the payload can be put on it.
     getEvents: () => events.getEvents()
       .map((record) => {
         const args = own(record.args);
@@ -162,21 +166,29 @@ export function tdlScope(moduleType, moduleName) {
   // Configuration reads. A read of one topic is the receiver's version of it,
   // a read of the whole configuration has each topic in the receiver's
   // version, and a subscriber gets its version of each update.
-  const configRead = (read) => (...args) => {
-    const last = args[args.length - 1];
-    if (typeof last === 'function') {
-      return read(...args.slice(0, -1), (update) => {
+  // A subscriber can be followed by options, such as `{ init: true }`, so
+  // the subscriber is found wherever it is among the arguments. Each call
+  // looks the configuration's own function up by name when it is made, so a
+  // test that stubs `config.getConfig` reaches the scoped read too.
+  const configRead = (method) => (...args) => {
+    const read = (...given) => config[method](...given);
+    const at = args.findIndex((arg) => typeof arg === 'function');
+    if (at >= 0) {
+      const listener = args[at];
+      const scoped = args.slice();
+      scoped[at] = (update) => {
         const version = ownValues(update);
         if (version !== undefined) {
-          last(version);
+          listener(version);
         }
-      });
+      };
+      return read(...scoped);
     }
     return args.length === 0 ? ownValues(read()) : own(read(...args));
   };
   const scopedConfig = {
-    getConfig: configRead(config.getConfig),
-    getAnyConfig: configRead(config.getAnyConfig),
+    getConfig: configRead('getConfig'),
+    getAnyConfig: configRead('getAnyConfig'),
     readConfig: (...args) => own(config.readConfig(...args)),
     readAnyConfig: (...args) => own(config.readAnyConfig(...args)),
     getBidderConfig: () => own(config.getBidderConfig()),
@@ -204,13 +216,28 @@ export function tdlScope(moduleType, moduleName) {
   };
   GLOBAL_READS.forEach((method) => defineRead(method, ownItems));
   GLOBAL_PROMISED_READS.forEach((method) => defineRead(method, (promise) => promise.then(own)));
+  // The bids requestBids hands to its handler and resolves with.
+  const requestBids = (options = {}, ...rest) => {
+    const scoped = Object.assign({}, options);
+    if (typeof options.bidsBackHandler === 'function') {
+      scoped.bidsBackHandler = (bids, ...more) => options.bidsBackHandler(ownValues(bids), ...more);
+    }
+    const done = getGlobal().requestBids(scoped, ...rest);
+    return done && typeof done.then === 'function'
+      ? done.then((result) => isPlainObject(result) ? Object.assign({}, result, { bids: ownValues(result.bids) }) : result)
+      : done;
+  };
+
   // Calls of the global that the scope answers with its own read.
   Object.entries({
     getEvents: scopedEvents.getEvents,
-    getConfig: scopedConfig.getConfig,
-    readConfig: scopedConfig.readConfig,
+    // The page's getConfig and readConfig read every topic, `ortb2`
+    // included, as `getAnyConfig` and `readAnyConfig` do.
+    getConfig: scopedConfig.getAnyConfig,
+    readConfig: scopedConfig.readAnyConfig,
     onEvent: scopedEvents.on,
     offEvent: scopedEvents.off,
+    requestBids,
   }).forEach(([method, read]) => {
     Object.defineProperty(pbjs, method, {
       get: () => typeof getGlobal()[method] === 'function' ? read : getGlobal()[method],
