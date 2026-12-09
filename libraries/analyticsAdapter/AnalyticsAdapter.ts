@@ -3,7 +3,7 @@ import { noCredsAjax as ajax } from '../../src/ajax.js';
 import { logError, logMessage } from '../../src/utils.js';
 import * as events from '../../src/events.js';
 import { config } from '../../src/config.js';
-import { tdlControl } from '../../src/tdlControl.js';
+import { tdlScope } from '../../src/tdlScope.js';
 import { MODULE_TYPE_ANALYTICS } from '../../src/activities/modules.js';
 
 export const _internal = {
@@ -134,6 +134,7 @@ export default function AnalyticsAdapter<PROVIDER extends AnalyticsProvider>(opt
 
   const queue = [];
   let handlers;
+  let reads;
   let enabled = false;
   let sampled = true;
   let provider: PROVIDER;
@@ -219,6 +220,13 @@ export default function AnalyticsAdapter<PROVIDER extends AnalyticsProvider>(opt
     return provider ?? adapter.code ?? '';
   }
 
+  // The adapter's own reads of the events and of what core hands it, each
+  // giving the adapter's version under the code it is a receiver under.
+  function readsOf(adapter) {
+    reads = reads || tdlScope(MODULE_TYPE_ANALYTICS, () => receiverName(adapter));
+    return reads;
+  }
+
   function _enqueue({ eventType, args, sequence }) {
     queue.push(() => {
       if (lastTrackedEvent == null || sequence > lastTrackedEvent) {
@@ -230,7 +238,7 @@ export default function AnalyticsAdapter<PROVIDER extends AnalyticsProvider>(opt
       // event is handed to `track`, after the debounce, so it reflects the payload
       // as it is then. A payload that is itself such an element is not handed over
       // at all.
-      let seen = tdlControl.versionFor(MODULE_TYPE_ANALYTICS, receiverName(this), args);
+      let seen = readsOf(this).versionOf(args);
       if (seen === undefined && args !== undefined) {
         return;
       }
@@ -255,6 +263,7 @@ export default function AnalyticsAdapter<PROVIDER extends AnalyticsProvider>(opt
     }
 
     if (sampled) {
+      readsOf(this);
       const trackedEvents: Set<keyof events.Events> = (() => {
         const { includeEvents = DEFAULT_INCLUDE_EVENTS, excludeEvents = [] } = (config || {});
         return new Set(
@@ -265,7 +274,7 @@ export default function AnalyticsAdapter<PROVIDER extends AnalyticsProvider>(opt
       })();
 
       // first send all events fired before enableAnalytics called
-      events.getEvents()
+      reads.events.getEvents()
         .filter(({ sequence }) => lastTrackedEvent == null || sequence > lastTrackedEvent)
         .forEach(event => {
           if (!event || !trackedEvents.has(event.eventType)) {
@@ -280,7 +289,7 @@ export default function AnalyticsAdapter<PROVIDER extends AnalyticsProvider>(opt
         Array.from(trackedEvents)
           .map((ev) => {
             const handler = ({ eventType, sequence, args }) => this.enqueue({ eventType, args, sequence });
-            events.listen(ev, handler);
+            reads.events.listen(ev, handler);
             return [ev, handler];
           })
       );
@@ -298,7 +307,7 @@ export default function AnalyticsAdapter<PROVIDER extends AnalyticsProvider>(opt
 
   function _disable() {
     Object.entries(handlers || {}).forEach(([event, handler]: any) => {
-      events.off(event, handler);
+      reads.events.off(event, handler);
     });
     this.enableAnalytics = this._oldEnable ? this._oldEnable : _enable;
     enabled = false;

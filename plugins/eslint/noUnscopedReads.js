@@ -23,10 +23,6 @@ const CHECKED_FOLDERS = ['modules/', 'libraries/'];
 const EXCEPTIONS = [
   // Hand-offs. They read the shared data to give each receiver its own view.
   {
-    path: 'libraries/analyticsAdapter/',
-    why: 'hands every event to each analytics adapter through its view'
-  },
-  {
     path: 'modules/rtdModule/',
     why: 'hands auctions and events to each RTD submodule through its view'
   },

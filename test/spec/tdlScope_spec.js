@@ -8,6 +8,8 @@ import { targeting } from 'src/targeting.js';
 import { getGlobal } from 'src/prebidGlobal.js';
 import { tdlControl, tdlControlFactory } from 'src/tdlControl.js';
 import { tdlScope } from 'src/tdlScope.js';
+import adapterManager from 'src/adapterManager.js';
+import { registerBidder } from 'src/adapters/bidderFactory.js';
 import {
   MODULE_TYPE_ANALYTICS,
   MODULE_TYPE_BIDDER,
@@ -20,7 +22,7 @@ const OTHER_TERMS = 'https://terms.example/other/1.txt';
 
 const DICTIONARY = {
   [TERMS]: {
-    'publisher.example': ['analytics:paired', 'rtd:paired', 'userId:paired', 'pairedBidder'],
+    'publisher.example': ['analytics:paired', 'rtd:paired', 'userId:paired', 'pairedBidder', 'tdlAlias'],
   },
   [OTHER_TERMS]: { 'publisher.example': ['analytics:paired'] },
 };
@@ -38,7 +40,7 @@ function bidderRequest(bidder, labeled = true) {
       site: { page: 'https://publisher.example/' },
       user: { eids: [entry('open')].concat(labeled ? [entry('closed', [TERMS])] : []) },
     },
-    bids: [{ bidder, adUnitCode: 'slot', params: { id: 1 } }],
+    bids: [{ bidder, bidId: `${bidder}-1`, adUnitCode: 'slot', params: { id: 1 } }],
   };
 }
 
@@ -81,6 +83,12 @@ describe('tdlScope', function() {
   });
 
   describe('versionFor', function() {
+    it('is what versionOf of a scope asks, for a hand-off', function() {
+      const data = bidderRequest('any');
+      expect(eidsOf(tdlScope(MODULE_TYPE_ANALYTICS, 'other').versionOf(data))).to.deep.equal(['open']);
+      sinon.assert.calledOnceWithExactly(tdlControl.versionFor, MODULE_TYPE_ANALYTICS, 'other', data);
+    });
+
     it('is what every scoped read asks', function() {
       const data = bidderRequest('any');
       sandbox.stub(auctionManager, 'findBidByAdId').returns(data);
@@ -376,6 +384,45 @@ describe('tdlScope', function() {
       sinon.assert.notCalled(other);
     });
 
+    it('gives a listener each event\'s own version with the sequence number core keeps', function() {
+      const other = sinon.stub();
+      const paired = sinon.stub();
+      const otherReads = tdlScope(MODULE_TYPE_ANALYTICS, 'other');
+      const pairedReads = tdlScope(MODULE_TYPE_ANALYTICS, 'paired');
+      otherReads.events.listen(EVENTS.BID_REQUESTED, other);
+      pairedReads.events.listen(EVENTS.BID_REQUESTED, paired);
+      try {
+        const first = bidderRequest('a');
+        const second = bidderRequest('b');
+        events.emit(EVENTS.BID_REQUESTED, first);
+        events.emit(EVENTS.BID_REQUESTED, second);
+        const sequences = events.getEvents().map((record) => record.sequence);
+        expect(other.getCalls().map((call) => call.args[0].sequence)).to.deep.equal(sequences);
+        expect(other.getCalls().map((call) => call.args[0].eventType)).to.deep.equal([EVENTS.BID_REQUESTED, EVENTS.BID_REQUESTED]);
+        expect(other.getCalls().map((call) => eidsOf(call.args[0].args))).to.deep.equal([['open'], ['open']]);
+        expect(eidsOf(other.firstCall.args[1])).to.deep.equal(['open']);
+        expect(other.secondCall.args[0].args.bidderCode).to.equal('b');
+        expect(paired.firstCall.args[0].args).to.equal(first);
+        expect(paired.firstCall.args[1]).to.equal(first);
+        expect(paired.getCalls().map((call) => call.args[0].sequence)).to.deep.equal(sequences);
+        expect(eidsOf(first)).to.deep.equal(['open', 'closed']);
+      } finally {
+        otherReads.events.off(EVENTS.BID_REQUESTED, other);
+        pairedReads.events.off(EVENTS.BID_REQUESTED, paired);
+      }
+      events.emit(EVENTS.BID_REQUESTED, bidderRequest('c'));
+      sinon.assert.calledTwice(other);
+    });
+
+    it('does not call a listener with a payload it may not have', function() {
+      const other = sinon.stub();
+      const reads = tdlScope(MODULE_TYPE_ANALYTICS, 'other');
+      reads.events.listen(EVENTS.BID_REQUESTED, other);
+      events.emit(EVENTS.BID_REQUESTED, entry('closed', [TERMS]));
+      reads.events.off(EVENTS.BID_REQUESTED, other);
+      sinon.assert.notCalled(other);
+    });
+
     it('gives each event of getEvents in the module\'s version', function() {
       const labeled = bidderRequest('a');
       const plain = bidderRequest('b', false);
@@ -557,12 +604,41 @@ describe('tdlScope', function() {
       expect(tdlScope(MODULE_TYPE_ANALYTICS, 'paired').pbjs.getHighestCpmBids().length).to.equal(1);
     });
 
-    it('keeps every other call and property of the global', function() {
+    it('keeps the calls that set up the page, giving back nothing of core\'s', function() {
       const pbjs = tdlScope(MODULE_TYPE_RTD, 'other').pbjs;
-      expect(pbjs.que).to.equal(getGlobal().que);
       expect(pbjs.version).to.equal(getGlobal().version);
-      expect(pbjs.addAdUnits).to.equal(getGlobal().addAdUnits);
+      expect(pbjs.setConfig({ debug: false })).to.equal(undefined);
       expect(pbjs.requestBids).to.not.equal(getGlobal().requestBids);
+      expect(pbjs.que.push(() => {})).to.not.be.an('object');
+    });
+
+    it('gives code it is handed no way to the global or to unscoped data', function() {
+      const saved = getGlobal().getEncryptedEidsForSource;
+      getGlobal().getEncryptedEidsForSource = () => Promise.resolve('secret');
+      try {
+        const pbjs = tdlScope(MODULE_TYPE_RTD, 'other').pbjs;
+        expect(Object.getPrototypeOf(pbjs)).to.equal(null);
+        expect(pbjs.constructor).to.equal(undefined);
+        expect('__proto__' in pbjs).to.equal(false);
+        expect(pbjs.getEncryptedEidsForSource).to.equal(undefined);
+        expect(pbjs.bidderSettings).to.equal(undefined);
+        expect(pbjs.aliasBidder).to.equal(undefined);
+        expect(pbjs.registerBidAdapter).to.equal(undefined);
+        expect(pbjs.que).to.not.equal(getGlobal().que);
+        expect(pbjs.installedModules).to.not.equal(getGlobal().installedModules);
+        Object.getOwnPropertyNames(pbjs).filter((key) => key !== 'adUnits').forEach((key) => {
+          const value = pbjs[key];
+          expect(value, key).to.not.equal(getGlobal());
+          if (value !== null && typeof value === 'object') {
+            expect(value, key).to.not.equal(getGlobal()[key]);
+          }
+          if (typeof value === 'function') {
+            expect(value, key).to.not.equal(getGlobal()[key]);
+          }
+        });
+      } finally {
+        getGlobal().getEncryptedEidsForSource = saved;
+      }
     });
 
     it('answers getEvents and onEvent with the module\'s own reads', function() {
@@ -581,6 +657,123 @@ describe('tdlScope', function() {
       tdlScope(MODULE_TYPE_ANALYTICS, 'other').pbjs.getHighestCpmBids();
       expect(getGlobal().getHighestCpmBids).to.equal(own);
       expect(getGlobal().getHighestCpmBids()[0].tdl).to.deep.equal([TERMS]);
+    });
+  });
+  describe('reads of a path', function() {
+    afterEach(function() {
+      config.resetConfig();
+    });
+
+    it('withholds a value whose parent names terms the module may not have', function() {
+      config.setConfig({ user: { id: 'u1', ext: { tdl: [TERMS] } } });
+      const other = tdlScope(MODULE_TYPE_BIDDER, 'other');
+      expect(other.config.getConfig('user.id')).to.equal(undefined);
+      expect(other.config.getAnyConfig('user.id')).to.equal(undefined);
+      expect(other.config.readConfig('user.id')).to.equal(undefined);
+      expect(other.config.readAnyConfig('user.id')).to.equal(undefined);
+      expect(other.pbjs.getConfig('user.id')).to.equal(undefined);
+      expect(other.pbjs.readConfig('user.id')).to.equal(undefined);
+      const paired = tdlScope(MODULE_TYPE_BIDDER, 'pairedBidder');
+      expect(paired.config.getConfig('user.id')).to.equal('u1');
+      expect(paired.pbjs.readConfig('user.id')).to.equal('u1');
+      expect(config.getConfig('user.id')).to.equal('u1');
+    });
+
+    it('withholds a value under a labeled object deeper in the path', function() {
+      config.setConfig({ ortb2: { user: { data: [{ name: 'segment' }], ext: { tdl: [TERMS] } }, site: { page: 'p' } } });
+      const other = tdlScope(MODULE_TYPE_BIDDER, 'other');
+      expect(other.config.getAnyConfig('ortb2.user.data')).to.equal(undefined);
+      expect(other.config.getAnyConfig('ortb2.site.page')).to.equal('p');
+      expect(tdlScope(MODULE_TYPE_BIDDER, 'pairedBidder').config.getAnyConfig('ortb2.user.data')).to.deep.equal([{ name: 'segment' }]);
+    });
+
+    it('gives a path in data with no terms as the configuration holds it', function() {
+      config.setConfig({ user: { ids: ['a'] } });
+      expect(tdlScope(MODULE_TYPE_BIDDER, 'other').config.getConfig('user.ids')).to.equal(config.getConfig('user.ids'));
+    });
+  });
+
+  describe('index reads of what a bidder request holds', function() {
+    let request;
+
+    beforeEach(function() {
+      request = Object.assign(bidderRequest('a', false), { tdl: [TERMS] });
+      request.bids[0].mediaTypes = { banner: {} };
+      sandbox.stub(auctionManager.index, 'getBidderRequest').callsFake(() => request);
+      sandbox.stub(auctionManager.index, 'getBidRequest').callsFake(() => request.bids[0]);
+    });
+
+    it('withholds a bid request, its media types and its first party data where the bidder request names terms', function() {
+      const index = tdlScope(MODULE_TYPE_ANALYTICS, 'other').auctionManager.index;
+      expect(index.getBidRequest({ requestId: 'a-1' })).to.equal(undefined);
+      expect(index.getMediaTypes({ requestId: 'a-1' })).to.equal(undefined);
+      expect(index.getOrtb2({ requestId: 'a-1' })).to.equal(undefined);
+    });
+
+    it('gives them to a paired module as they are', function() {
+      const index = tdlScope(MODULE_TYPE_ANALYTICS, 'paired').auctionManager.index;
+      expect(index.getBidRequest({ requestId: 'a-1' })).to.equal(request.bids[0]);
+      expect(index.getMediaTypes({ requestId: 'a-1' })).to.equal(request.bids[0].mediaTypes);
+      expect(index.getOrtb2({ requestId: 'a-1' })).to.equal(request.ortb2);
+    });
+  });
+
+  describe('a bidder alias', function() {
+    afterEach(function() {
+      ['tdlMain', 'tdlAlias'].forEach((code) => {
+        delete adapterManager.bidderRegistry[code];
+        delete adapterManager.aliasRegistry[code];
+      });
+    });
+
+    it('reads under the alias code, which core runs the alias under', function() {
+      config.setConfig({ user: { id: 'u1', ext: { tdl: [TERMS] } } });
+      const reads = tdlScope(MODULE_TYPE_BIDDER, 'tdlMain');
+      const seen = [];
+      registerBidder({
+        code: 'tdlMain',
+        isBidRequestValid: () => true,
+        buildRequests: (requests, request) => {
+          seen.push([request.bidderCode, config.getCurrentBidder(), reads.config.getConfig('user.id')]);
+          return [];
+        },
+        interpretResponse: () => [],
+      });
+      adapterManager.aliasBidAdapter('tdlMain', 'tdlAlias');
+      const adUnits = [{ code: 'slot', mediaTypes: { banner: { sizes: [[300, 250]] } }, bids: [{ bidder: 'tdlMain' }, { bidder: 'tdlAlias' }] }];
+      try {
+        const requests = adapterManager.makeBidRequests(adUnits, 1, 'auction', 1000, [], {});
+        adapterManager.callBids(adUnits, requests, () => {}, () => {});
+        // Core calls bidders in an order of its own, so the calls are sorted.
+        expect(seen.sort()).to.deep.equal([['tdlAlias', 'tdlAlias', 'u1'], ['tdlMain', 'tdlMain', undefined]]);
+        expect(reads.config.getConfig('user.id')).to.equal(undefined);
+      } finally {
+        config.resetConfig();
+      }
+    });
+
+    it('withholds from an unpaired alias of a paired bidder', function() {
+      config.setConfig({ user: { id: 'u1', ext: { tdl: [TERMS] } } });
+      adapterManager.aliasRegistry.unpairedAlias = 'pairedBidder';
+      try {
+        const reads = tdlScope(MODULE_TYPE_BIDDER, 'pairedBidder');
+        expect(reads.config.getConfig('user')).to.not.equal(undefined);
+        expect(config.runWithBidder('unpairedAlias', () => reads.config.getConfig('user'))).to.equal(undefined);
+        expect(config.runWithBidder('unpairedAlias', () => reads.config.getConfig('user.id'))).to.equal(undefined);
+      } finally {
+        delete adapterManager.aliasRegistry.unpairedAlias;
+        config.resetConfig();
+      }
+    });
+
+    it('does not read under the code of another bidder core is running', function() {
+      config.setConfig({ user: { id: 'u1', ext: { tdl: [TERMS] } } });
+      try {
+        const value = config.runWithBidder('pairedBidder', () => tdlScope(MODULE_TYPE_BIDDER, 'other').config.getConfig('user.id'));
+        expect(value).to.equal(undefined);
+      } finally {
+        config.resetConfig();
+      }
     });
   });
 });

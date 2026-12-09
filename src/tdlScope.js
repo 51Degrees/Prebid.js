@@ -1,10 +1,12 @@
+import adapterManager from './adapterManager.js';
+import { MODULE_TYPE_BIDDER } from './activities/modules.js';
 import { auctionManager } from './auctionManager.js';
 import { config } from './config.js';
 import * as events from './events.js';
 import { getGlobal } from './prebidGlobal.js';
 import { targeting } from './targeting.js';
 import { tdlControl } from './tdlControl.js';
-import { isPlainObject } from './utils.js';
+import { deepAccess, isPlainObject } from './utils.js';
 
 /**
  * Scoped reads of the request data Prebid.js shares between modules, for a
@@ -96,8 +98,47 @@ const GLOBAL_READS = [
   'getConsentMetadata',
 ];
 
+// The page's own calls that change what is set up or ask core to act, and
+// give back no request data.
+const GLOBAL_ACTIONS = [
+  'setConfig',
+  'mergeConfig',
+  'setBidderConfig',
+  'mergeBidderConfig',
+  'addAdUnits',
+  'removeAdUnit',
+  'setTargetingForGPTAsync',
+  'setTargetingForAst',
+  'renderAd',
+  'markWinningBidAsUsed',
+  'triggerBilling',
+  'triggerUserSyncs',
+  'removeUserSyncs',
+  'refreshPageViewId',
+  'convertCurrency',
+];
+
 // The page's own calls that answer a promise of request data.
 const GLOBAL_PROMISED_READS = ['getUserIdsAsync', 'refreshUserIds'];
+
+// The value at a dotted path, such as `user.id`, read from the version of
+// the path's first part, so that a value inside an element the receiver may
+// not have is withheld with it.
+function atPath(version, rest) {
+  return rest.length === 0 || version == null ? version : deepAccess(version, rest.join('.'));
+}
+
+// The code a bidder reads under. Core runs a bidder's code under the code its
+// request goes out under, which for an alias is the alias's own code, and
+// the rule judges that request under the same code. So where the bidder
+// running now is the named bidder or an alias of it, its code is used.
+function bidderCode(name) {
+  const current = config.getCurrentBidder();
+  return current != null && current !== name &&
+    adapterManager.resolveAlias(current) === adapterManager.resolveAlias(name)
+    ? current
+    : name;
+}
 
 /**
  * The scoped reads for one module.
@@ -105,12 +146,14 @@ const GLOBAL_PROMISED_READS = ['getUserIdsAsync', 'refreshUserIds'];
  * @param {string} moduleType one of the `MODULE_TYPE_*` constants
  * @param {string|function(): string} moduleName the module's code or name, or
  *        a function that gives it when a read is made, for a module whose code
- *        is known only once the page enables it
+ *        is known only once the page enables it. A bidder named by its own
+ *        code reads under an alias's code while core runs it as that alias
  * @returns {Object} the module's reads of the auctions, the configuration, the
  *          targeting, the events and the page's global
  */
 export function tdlScope(moduleType, moduleName) {
-  const name = typeof moduleName === 'function' ? moduleName : () => moduleName;
+  const named = typeof moduleName === 'function' ? moduleName : () => moduleName;
+  const name = moduleType === MODULE_TYPE_BIDDER ? () => bidderCode(named()) : named;
   const own = (data) => tdlControl.versionFor(moduleType, name(), data);
   const ownItems = (list) => versionOfItems(moduleType, name(), list);
   const ownValues = (data) => versionOfValues(moduleType, name(), data);
@@ -134,6 +177,36 @@ export function tdlScope(moduleType, moduleName) {
   AUCTION_INDEX_READS.forEach((method) => {
     index[method] = (query) => own(auctionManager.index[method](query));
   });
+  // A bid request, its media types and the first party data of a request are
+  // read from the version of the bidder request or auction that holds them,
+  // so that they are withheld where what holds them is.
+  const bidRequestOf = (query) => {
+    const holder = auctionManager.index.getBidderRequest({ requestId: query?.requestId });
+    if (holder == null) {
+      return own(auctionManager.index.getBidRequest(query));
+    }
+    const version = own(holder);
+    return version == null ? undefined : (version.bids || []).find((bid) => bid && bid.bidId === query.requestId);
+  };
+  index.getBidRequest = bidRequestOf;
+  index.getMediaTypes = (query = {}) => {
+    if (query.requestId != null) {
+      const request = bidRequestOf({ requestId: query.requestId });
+      if (request != null && (query.adUnitId == null || request.adUnitId === query.adUnitId)) {
+        return request.mediaTypes;
+      }
+      return undefined;
+    }
+    return index.getAdUnit({ adUnitId: query.adUnitId })?.mediaTypes;
+  };
+  index.getOrtb2 = (query) => {
+    const holder = auctionManager.index.getBidderRequest(query);
+    if (holder?.ortb2) {
+      return own(holder)?.ortb2;
+    }
+    const auction = auctionManager.index.getAuction(query);
+    return auction == null ? undefined : own(auction.getFPD())?.global;
+  };
 
   // A subscriber is called with its version of what it is given, and not at
   // all where that is itself an element it may not have.
@@ -149,10 +222,29 @@ export function tdlScope(moduleType, moduleName) {
     }
     return handlers.get(handler);
   };
+  // A listener is called with a copy of the event's record, with its type,
+  // id, time and sequence number as core keeps them and the listener's
+  // version of the payload, and not at all where the payload is itself an
+  // element it may not have.
+  const listeners = new WeakMap();
+  const wrappedListener = (listener) => {
+    if (!listeners.has(listener)) {
+      listeners.set(listener, (record, ...args) => {
+        const version = own(record.args);
+        const payload = args[0] === record.args ? version : own(args[0]);
+        if (version === undefined || (payload === undefined && args[0] !== undefined)) {
+          return;
+        }
+        listener(Object.assign({}, record, { args: version }), payload, ...args.slice(1));
+      });
+    }
+    return listeners.get(listener);
+  };
 
   const scopedEvents = {
     on: (event, handler, id) => events.on(event, wrapped(handler), id),
-    off: (event, handler, id) => events.off(event, handlers.get(handler) || handler, id),
+    listen: (event, listener, id) => events.listen(event, wrappedListener(listener), id),
+    off: (event, handler, id) => events.off(event, handlers.get(handler) || listeners.get(handler) || handler, id),
     // Each record `events.getEvents` gives is a copy of its own, so the
     // module's version of the payload can be put on it.
     getEvents: () => events.getEvents()
@@ -184,13 +276,25 @@ export function tdlScope(moduleType, moduleName) {
       };
       return read(...scoped);
     }
-    return args.length === 0 ? ownValues(read()) : own(read(...args));
+    if (args.length === 0) {
+      return ownValues(read());
+    }
+    return readPath(read, args);
+  };
+  // A read of a dotted path reads its first part and takes the rest of the
+  // path from the receiver's version of it.
+  const readPath = (read, args) => {
+    if (typeof args[0] !== 'string') {
+      return own(read(...args));
+    }
+    const [topic, ...rest] = args[0].split('.');
+    return atPath(own(read(topic, ...args.slice(1))), rest);
   };
   const scopedConfig = {
     getConfig: configRead('getConfig'),
     getAnyConfig: configRead('getAnyConfig'),
-    readConfig: (...args) => own(config.readConfig(...args)),
-    readAnyConfig: (...args) => own(config.readAnyConfig(...args)),
+    readConfig: (...args) => readPath((...given) => config.readConfig(...given), args),
+    readAnyConfig: (...args) => readPath((...given) => config.readAnyConfig(...given), args),
     getBidderConfig: () => own(config.getBidderConfig()),
   };
 
@@ -199,23 +303,28 @@ export function tdlScope(moduleType, moduleName) {
     getAllTargeting: (...args) => ownValues(targeting.getAllTargeting(...args)),
   };
 
-  // The page's global as the module may see it. Every call and property the
-  // global has is the global's own, except the reads of request data, which
-  // give the receiver's version, and `adUnits`, which reads as the receiver's
-  // version and writes through to the global. So the object can be handed to
-  // code the module loads, in place of the global itself.
-  const pbjs = Object.create(getGlobal());
-  const defineRead = (method, wrap) => {
-    const call = (...args) => wrap(getGlobal()[method].apply(getGlobal(), args));
-    Object.defineProperty(pbjs, method, {
-      get: () => typeof getGlobal()[method] === 'function' ? call : getGlobal()[method],
-      set: (value) => { getGlobal()[method] = value; },
-      enumerable: true,
-      configurable: true,
-    });
+  // The page's global as the module may see it, for the module's own code
+  // and for code the module loads. It has no prototype, so neither the global
+  // nor anything else of core's is reached through it, and only the calls
+  // listed here. A read of request data gives the receiver's version, and
+  // every other call gives back nothing that refers to core's own objects.
+  const pbjs = Object.create(null);
+  const define = (key, descriptor) => Object.defineProperty(pbjs, key, Object.assign({ enumerable: true, configurable: true }, descriptor));
+  // A call of the global, made where the global has it.
+  const callOf = (method, wrap) => (...args) => {
+    const call = getGlobal()[method];
+    return typeof call === 'function' ? wrap(call.apply(getGlobal(), args)) : undefined;
   };
-  GLOBAL_READS.forEach((method) => defineRead(method, ownItems));
-  GLOBAL_PROMISED_READS.forEach((method) => defineRead(method, (promise) => promise.then(own)));
+  // A call the global has, only where it has it, so that a check such as
+  // `typeof pbjs.getUserIds === 'function'` answers as it does on the global.
+  const defineCall = (method, call) => define(method, {
+    get: () => typeof getGlobal()[method] === 'function' ? call : undefined,
+  });
+  const primitive = (value) => value !== null && (typeof value === 'object' || typeof value === 'function') ? undefined : value;
+
+  GLOBAL_READS.forEach((method) => defineCall(method, callOf(method, ownItems)));
+  GLOBAL_PROMISED_READS.forEach((method) => defineCall(method, callOf(method, (promise) => promise.then(own))));
+
   // The bids requestBids hands to its handler and resolves with.
   const requestBids = (options = {}, ...rest) => {
     const scoped = Object.assign({}, options);
@@ -225,7 +334,7 @@ export function tdlScope(moduleType, moduleName) {
     const done = getGlobal().requestBids(scoped, ...rest);
     return done && typeof done.then === 'function'
       ? done.then((result) => isPlainObject(result) ? Object.assign({}, result, { bids: ownValues(result.bids) }) : result)
-      : done;
+      : undefined;
   };
 
   // Calls of the global that the scope answers with its own read.
@@ -238,20 +347,27 @@ export function tdlScope(moduleType, moduleName) {
     onEvent: scopedEvents.on,
     offEvent: scopedEvents.off,
     requestBids,
-  }).forEach(([method, read]) => {
-    Object.defineProperty(pbjs, method, {
-      get: () => typeof getGlobal()[method] === 'function' ? read : getGlobal()[method],
-      set: (value) => { getGlobal()[method] = value; },
-      enumerable: true,
-      configurable: true,
-    });
-  });
-  Object.defineProperty(pbjs, 'adUnits', {
+  }).forEach(([method, read]) => defineCall(method, read));
+
+  // Calls that change what the page has set up or ask core to act, and give
+  // back no request data. Each gives back only a value that is not an object.
+  GLOBAL_ACTIONS.forEach((method) => defineCall(method, callOf(method, primitive)));
+
+  // The command queue. Core calls each command with nothing bound to it.
+  ['que', 'cmd'].forEach((key) => define(key, {
+    get: () => ({ push: (command) => primitive(getGlobal()[key]?.push(command)) }),
+  }));
+  define('version', { get: () => primitive(getGlobal().version) });
+  define('installedModules', { get: () => (getGlobal().installedModules || []).slice() });
+  define('adUnits', {
     get: () => ownItems(getGlobal().adUnits),
     set: (value) => { getGlobal().adUnits = value; },
-    enumerable: true,
-    configurable: true,
   });
+  // Left out on purpose: getEncryptedEidsForSource, which encodes a user ID
+  // read in full into text that no version can be taken of; the calls that
+  // register an adapter or enable analytics, since core then hands that code
+  // its data; bidderSettings and every other property that is one of core's
+  // own objects; and anything not listed here.
 
   return {
     auctionManager: {
@@ -270,6 +386,9 @@ export function tdlScope(moduleType, moduleName) {
     },
     config: scopedConfig,
     events: scopedEvents,
+    // The module's version of data core hands it, for a hand-off that
+    // gives each receiver its own version.
+    versionOf: own,
     targeting: scopedTargeting,
     pbjs,
   };

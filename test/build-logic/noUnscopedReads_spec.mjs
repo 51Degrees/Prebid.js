@@ -30,8 +30,8 @@ ruleTester.run('no-unscoped-reads', rule, {
       `
     },
     {
-      // an exception: the analytics library is the hand-off itself
-      filename: path.join(ROOT, 'libraries/analyticsAdapter/AnalyticsAdapter.ts'),
+      // an exception: the RTD module is the hand-off itself
+      filename: path.join(ROOT, 'modules/rtdModule/index.ts'),
       code: `
         import * as events from '../../src/events.js';
         events.getEvents();
