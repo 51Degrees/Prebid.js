@@ -157,25 +157,26 @@ export function prune(node, allowed) {
 // its own is read, because core hands out some request data through
 // properties that are not enumerable, such as `userIdAsEids` on a bid.
 function holdsWithheld(node, allowed, seen = new Set()) {
+  // Most of what an event carries is text and numbers, which hold nothing,
+  // so they are passed over before anything else is asked of them.
+  if (node == null || typeof node !== 'object' || seen.has(node)) {
+    return false;
+  }
   if (Array.isArray(node)) {
-    if (seen.has(node)) {
-      return false;
-    }
     seen.add(node);
     return node.some((item) => holdsWithheld(item, allowed, seen));
   }
-  if (isPlainObject(node)) {
-    if (seen.has(node)) {
-      return false;
-    }
-    seen.add(node);
+  if (!isPlainObject(node)) {
+    return false;
+  }
+  seen.add(node);
+  if (node.tdl !== undefined || (node.ext != null && node.ext.tdl !== undefined)) {
     const terms = termsOf(node);
     if (terms.length > 0 && !allowed(terms)) {
       return true;
     }
-    return Object.getOwnPropertyNames(node).some((key) => holdsWithheld(node[key], allowed, seen));
   }
-  return false;
+  return Object.getOwnPropertyNames(node).some((key) => holdsWithheld(node[key], allowed, seen));
 }
 
 // A copy of an object in which each property named in `kept` has the value
