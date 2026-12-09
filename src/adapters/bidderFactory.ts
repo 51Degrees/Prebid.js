@@ -137,7 +137,23 @@ export interface BidderSpec<BIDDER extends BidderCode> extends StorageDisclosure
    * @see https://iabeurope.eu/tcf-for-vendors/
    */
   gvlid?: number;
-  aliases?: readonly (BidderCode | { code: BidderCode, gvlid?: number, skipPbsAliasing?: boolean })[];
+  /**
+   * The primary domain of the organization behind this bidder, where it
+   * publishes its TDL Verify lists, such as `example.com`. The release step for
+   * TDL Verify reads it from the module metadata to find this bidder's agreed
+   * pairs. https://github.com/jwrosewell/data-labels/blob/main/TDL-Verify.md
+   */
+  domain?: string;
+  /**
+   * Other bidder codes for this adapter. An alias names its own gvlid and
+   * domain, because it can be another organization's.
+   */
+  aliases?: readonly (BidderCode | {
+    code: BidderCode,
+    gvlid?: number,
+    domain?: string,
+    skipPbsAliasing?: boolean
+  })[];
   isBidRequestValid(request: BidRequest<BIDDER>): boolean;
   buildRequests(validBidRequests: BidRequest<BIDDER>[], bidderRequest: ClientBidderRequest<BIDDER>): AdapterRequest | AdapterRequest[];
   interpretResponse(response: ServerResponse, request: AdapterRequest): AdapterResponse;
@@ -188,14 +204,16 @@ export function registerBidder<B extends BidderCode>(spec: BidderSpec<B>) {
     spec.aliases.forEach(alias => {
       let aliasCode: string = alias as any;
       let gvlid;
+      let domain;
       let skipPbsAliasing;
       if (isPlainObject(alias)) {
         aliasCode = alias.code as string;
         gvlid = alias.gvlid;
+        domain = alias.domain;
         skipPbsAliasing = alias.skipPbsAliasing;
       }
       adapterManager.aliasRegistry[aliasCode] = spec.code;
-      putBidder(Object.assign({}, spec, { code: aliasCode, gvlid, skipPbsAliasing }));
+      putBidder(Object.assign({}, spec, { code: aliasCode, gvlid, domain, skipPbsAliasing }));
     });
   }
 }

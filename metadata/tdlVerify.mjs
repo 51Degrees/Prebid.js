@@ -1,5 +1,7 @@
-import { writeFileSync } from 'fs';
-import { buildDictionary, readIndex, readList } from '../libraries/tdlParties/tdlReader.js';
+import { readdirSync, readFileSync, writeFileSync } from 'fs';
+import { join } from 'path';
+import { fileURLToPath } from 'url';
+import { buildDictionary, isDomainName, readIndex, readList } from '../libraries/tdlParties/tdlReader.js';
 
 /**
  * The release step for TDL Verify. It reads the party lists that TDL Verify
@@ -8,20 +10,100 @@ import { buildDictionary, readIndex, readList } from '../libraries/tdlParties/td
  * nothing, so a list read here never reaches a visitor.
  * https://github.com/jwrosewell/data-labels/blob/main/TDL-Verify.md
  *
- * The terms documents are no longer fixed here. The step reads each receiver's
- * index to find the terms documents it supports, so which terms documents apply
- * is a matter for the parties. The inputs that live here, because only this step
- * reads them, are the receivers:
- *  - BIDDER_DOMAINS: each bidder code to the domain it publishes its list and
- *    index on. It starts empty, because no bidder has published yet. A bidder
- *    joins by adding its entry, as it would add a gvlid.
+ * The step reads each receiver's index to find the terms documents it supports,
+ * so which terms documents apply is a matter for the parties. The receivers are:
+ *  - each module that names its primary organization domain on its spec, beside
+ *    its gvlid, read from the compiled module metadata. A bidder is keyed by its
+ *    bidder code, an analytics adapter `analytics:<code>`, an RTD submodule
+ *    `rtd:<name>`, and a user ID submodule `userId:<name>`.
  *  - SERVER_HOSTS: each Prebid Server host receiver code to the host's domain,
- *    keyed `s2s:<host domain>`. It starts empty for the same reason.
+ *    keyed `s2s:<host domain>`. They live here because a Prebid Server host has
+ *    no spec. It starts empty, because no host has published yet.
  */
 
-export const BIDDER_DOMAINS = {};
-
 export const SERVER_HOSTS = {};
+
+// The compiled module metadata, one file to a module, written by
+// `gulp compile-metadata`.
+const MODULES_DIR = new URL('./modules/', import.meta.url);
+
+// The receiver key prefix for each component type the metadata names. The types
+// are the MODULE_TYPE_* values in src/activities/modules.ts. A bidder keeps its
+// bidder code, so its prefix is empty. Other component types are not receivers.
+const KEY_PREFIX = {
+  bidder: '',
+  analytics: 'analytics:',
+  rtd: 'rtd:',
+  userId: 'userId:',
+};
+
+/**
+ * The receiver key for a component in the module metadata, or null where the
+ * component type is not a receiver.
+ *
+ * @param {string} componentType the component type, a MODULE_TYPE_* value
+ * @param {string} componentName the bidder code or module name
+ * @returns {string|null} the receiver key, or null
+ */
+export function receiverKey(componentType, componentName) {
+  if (!Object.prototype.hasOwnProperty.call(KEY_PREFIX, componentType)) {
+    return null;
+  }
+  return `${KEY_PREFIX[componentType]}${componentName}`;
+}
+
+/**
+ * Reads the components from every compiled module metadata file.
+ *
+ * @param {URL|string} [dir] the folder of module metadata files, as a URL or
+ *        a path
+ * @returns {Object[]} the components, in file name order
+ */
+export function readModuleComponents(dir = MODULES_DIR) {
+  const folder = dir instanceof URL ? fileURLToPath(dir) : dir;
+  return readdirSync(folder)
+    .filter((name) => name.endsWith('.json'))
+    .sort()
+    .flatMap((name) => {
+      const data = JSON.parse(readFileSync(join(folder, name), 'utf8'));
+      return Array.isArray(data.components) ? data.components : [];
+    });
+}
+
+/**
+ * Each receiver's domain from the module metadata, keyed by receiver key. A
+ * component with no domain is not a receiver. A domain that is not a domain
+ * name, or a second domain for a key that already has a different one, is
+ * ignored with a logged reason.
+ *
+ * @param {Object} options
+ * @param {Object[]} options.components the metadata components
+ * @param {{message:function, warn:function}} [options.log] where reasons go
+ * @returns {Object<string,string>} receiver key to its domain, in lower case
+ */
+export function receiverDomains({ components, log = consoleLog }) {
+  const domains = {};
+  components.forEach(({ componentType, componentName, domain }) => {
+    if (domain == null) {
+      return;
+    }
+    const key = receiverKey(componentType, componentName);
+    if (key == null) {
+      return;
+    }
+    if (!isDomainName(domain)) {
+      log.warn(`${key} names ${JSON.stringify(domain)} as its domain, which is not a domain name, so it is ignored`);
+      return;
+    }
+    const normal = domain.toLowerCase();
+    if (domains.hasOwnProperty(key) && domains[key] !== normal) {
+      log.warn(`${key} names both ${domains[key]} and ${normal} as its domain, so ${normal} is ignored`);
+      return;
+    }
+    domains[key] = normal;
+  });
+  return domains;
+}
 
 // Where the committed dictionary is written. Core imports this file directly,
 // so the dictionary ships in core and reaches every build, with no separate
@@ -35,17 +117,27 @@ const NOTICE = '// do not edit - this file is autogenerated by `gulp update-tdl-
  *
  * @param {Object} [options]
  * @param {Object<string,string>} [options.receivers] receiver code to its
- *        domain (bidders and Prebid Server hosts)
+ *        domain. It defaults to the domains in the module metadata, read from
+ *        `options.components`, with SERVER_HOSTS.
+ * @param {Object[]} [options.components] the module metadata components, which
+ *        default to those in the compiled module metadata files
  * @param {function(string, Object): Promise} [options.doFetch] the fetch to read
  *        an index or a list with
  * @param {{message:function, warn:function}} [options.log] where reasons go
  * @returns {Promise<Object>} the dictionary, keyed by TDL then publisher domain
  */
 export function buildTdlDictionary({
-  receivers = { ...BIDDER_DOMAINS, ...SERVER_HOSTS },
+  receivers,
+  components,
   doFetch = fetch,
   log = consoleLog,
 } = {}) {
+  if (receivers == null) {
+    receivers = {
+      ...receiverDomains({ components: components ?? readModuleComponents(), log }),
+      ...SERVER_HOSTS,
+    };
+  }
   return buildDictionary({
     receivers,
     readIndex: (url) => readIndex(url, doFetch),

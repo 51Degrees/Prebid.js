@@ -49,6 +49,13 @@ export type RtdProviderSpec<P extends RTDProvider> = Partial<EventHandlers<P>> &
    */
   gvlid?: number;
   /**
+   * The primary domain of the organization behind this submodule, where it
+   * publishes its TDL Verify lists, such as `example.com`. The release step for
+   * TDL Verify reads it from the module metadata to find this submodule's agreed
+   * pairs. https://github.com/jwrosewell/data-labels/blob/main/TDL-Verify.md
+   */
+  domain?: string;
+  /**
    * Invoked once on initialization.
    */
   init: (config: RTDProviderConfig<P>, consent: AllConsentData) => boolean;

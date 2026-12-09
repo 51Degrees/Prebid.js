@@ -85,7 +85,7 @@ export const dep = {
 
 const _bidderRegistry = {};
 const _aliasRegistry: { [aliasCode: BidderCode]: BidderCode } = {};
-const _analyticsRegistry: { [P in AnalyticsProvider]?: { adapter: AnalyticsAdapter<P>, gvlid?: number, enabled?: boolean, config?: SomeAnalyticsConfig } } = {};
+const _analyticsRegistry: { [P in AnalyticsProvider]?: { adapter: AnalyticsAdapter<P>, gvlid?: number, domain?: string, enabled?: boolean, config?: SomeAnalyticsConfig } } = {};
 
 let _s2sConfigs : any[] | any = [];
 config.getConfig('s2sConfig', config => {
@@ -238,6 +238,11 @@ export type AliasBidderOptions = {
    */
   useBaseGvlid?: boolean;
   /**
+   * The primary domain of the organization behind this alias, as on
+   * `BidderSpec.domain`. The alias does not take the original adapter's.
+   */
+  domain?: string;
+  /**
    * If true, the alias will not be communicated to Prebid Server.
    */
   skipPbsAliasing?: boolean
@@ -248,6 +253,15 @@ export type AnalyticsAdapter<P extends AnalyticsProvider> = StorageDisclosure & 
   enableAnalytics(config: AnalyticsConfig<P>): void;
   disableAnalytics?: () => void;
   gvlid?: number | ((config: AnalyticsConfig<P>) => number);
+  /**
+   * The primary domain of the organization behind this analytics adapter,
+   * where it publishes its TDL Verify lists, such as `example.com`. The
+   * release step for TDL Verify reads it from the module metadata to find this
+   * analytics adapter's agreed pairs. It can be given here or to
+   * `registerAnalyticsAdapter`, which takes precedence.
+   * https://github.com/jwrosewell/data-labels/blob/main/TDL-Verify.md
+   */
+  domain?: string;
 };
 
 function getBids<SRC extends BidSource, BIDDER extends BidderCode | null>({ bidderCode, auctionId, bidderRequestId, adUnits, src, metrics, getTid }: GetBidsOptions<SRC, BIDDER>): BidRequest<BIDDER>[] {
@@ -888,7 +902,10 @@ const adapterManager = {
             }
 
             const skipPbsAliasing = options && options.skipPbsAliasing;
-            newAdapter = newBidder(Object.assign({}, spec, { code: alias, gvlid, skipPbsAliasing }));
+            // An alias can be another organization's, so it takes only the
+            // domain it is given.
+            const domain = options?.domain;
+            newAdapter = newBidder(Object.assign({}, spec, { code: alias, gvlid, domain, skipPbsAliasing }));
             _aliasRegistry[alias] = bidderCode;
           }
           adapterManager.registerBidAdapter(newAdapter, alias, {
@@ -911,15 +928,20 @@ const adapterManager = {
     }
     return code;
   },
-  registerAnalyticsAdapter<P extends AnalyticsProvider>({ adapter, code, gvlid }: {
+  registerAnalyticsAdapter<P extends AnalyticsProvider>({ adapter, code, gvlid, domain }: {
     adapter: AnalyticsAdapter<P>,
     code: P,
-    gvlid?: number
+    gvlid?: number,
+    /**
+     * The primary domain of the organization behind this analytics adapter,
+     * as on `AnalyticsAdapter.domain`, given beside its gvlid.
+     */
+    domain?: string
   }) {
     if (adapter && code) {
       if (typeof adapter.enableAnalytics === 'function') {
         adapter.code = code;
-        _analyticsRegistry[code] = { adapter, gvlid };
+        _analyticsRegistry[code] = { adapter, gvlid, domain };
         GDPR_GVLIDS.register(MODULE_TYPE_ANALYTICS, code, gvlid);
       } else {
         logError(`Prebid Error: Analytics adaptor error for analytics "${code}"

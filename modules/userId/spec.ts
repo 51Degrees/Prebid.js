@@ -139,6 +139,13 @@ export type IdProviderSpec<P extends UserIdProvider> = StorageDisclosure & {
    * GVL ID to use for TCF. If omitted your module may be excluded when TCF is in scope.
    */
   gvlid?: number | typeof VENDORLESS_GVLID;
+  /**
+   * The primary domain of the organization behind this submodule, where it
+   * publishes its TDL Verify lists, such as `example.com`. The release step for
+   * TDL Verify reads it from the module metadata to find this submodule's agreed
+   * pairs. https://github.com/jwrosewell/data-labels/blob/main/TDL-Verify.md
+   */
+  domain?: string;
   disclosureURL?: string;
   /**
    * Invoked when:

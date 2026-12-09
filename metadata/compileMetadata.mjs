@@ -89,7 +89,7 @@ export function validatePurposes({component, gvlid}, {legIntPurposes, purposes, 
   })
 }
 
-async function metadataFor(moduleName, metas, fetch = true) {
+export async function metadataFor(moduleName, metas, fetch = true) {
   const disclosures = {};
   const purposes = {};
   for (const meta of metas) {

@@ -115,6 +115,18 @@ function normalizeDomain(domain) {
 }
 
 /**
+ * Whether a value is a domain name a party can publish a list on, by the same
+ * rule a list line or a party domain is checked against. Case is ignored, and
+ * anything other than a string, or a string with white space, is not one.
+ *
+ * @param {*} value the value to check
+ * @returns {boolean} true where the value is such a domain name
+ */
+export function isDomainName(value) {
+  return typeof value === 'string' && DOMAIN.test(value.toLowerCase());
+}
+
+/**
  * The address of a party's index of the terms documents it supports, or null
  * where the party domain is one that has no index. The index lists one terms
  * document to a line at index.txt under the well-known path.
@@ -239,7 +251,8 @@ export function readIndex(url, doFetch) {
  *
  * @param {Object} options
  * @param {Object<string,string>} options.receivers receiver code to its domain
- *        (bidders and Prebid Server hosts)
+ *        (bidders, analytics adapters, RTD and user ID submodules, and Prebid
+ *        Server hosts)
  * @param {function(string): Promise<Object>} options.readIndex reads an index
  *        address, as `readIndex` resolves
  * @param {function(string): Promise<Object>} options.readList reads a list
