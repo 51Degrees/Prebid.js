@@ -421,7 +421,9 @@ const AUCTION_READS = new Set([
   'getBidsReceived',
   'getAdUnits',
   'getProperties',
-  'getNoBids'
+  'getNoBids',
+  'getNonBids',
+  'getWinningBids'
 ]);
 
 const MESSAGES = {
@@ -1127,6 +1129,26 @@ function create(context) {
       def.node.init != null && isScoped(def.node.init, depth + 1);
   }
 
+  /**
+   * Whether a value is read from an import of a file under src/, through a
+   * chain of members and calls. Such a read is reported where the import is
+   * used.
+   */
+  function isFromCore(node) {
+    let current = node;
+    while (current) {
+      if (current.type === 'ChainExpression') {
+        current = current.expression;
+      } else if (current.type === 'MemberExpression') {
+        current = current.object;
+      } else if (current.type === 'CallExpression') {
+        current = current.callee;
+      } else {
+        break;
+      }
+    }
+    return current?.type === 'Identifier' && bindingOf(current) != null;
+  }
 
   function checkReexport(node) {
     if (node.source == null || node.exportKind === 'type') {
@@ -1343,10 +1365,11 @@ function create(context) {
           report(call, 'hook');
         }
       } else if (AUCTION_READS.has(name)) {
-        const object = sourceCode.getText(callee.object);
-        // a read through auctionManager is reported where it is named
-        if (/auction/i.test(object) && !/auctionManager$/.test(object) &&
-          !isScoped(callee.object, 0)) {
+        // Any object that answers these reads is taken for an auction, whatever
+        // its name, unless it comes from src/tdlScope.js. A read through an
+        // import of core, such as auctionManager, is reported where the import
+        // is used.
+        if (!isScoped(callee.object, 0) && !isFromCore(callee.object)) {
           report(call, 'auction', { name });
         }
       }

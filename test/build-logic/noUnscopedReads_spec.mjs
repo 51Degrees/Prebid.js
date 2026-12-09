@@ -551,6 +551,17 @@ ruleTester.run('no-unscoped-reads, values handed on and lines', rule, {
       `
     },
     {
+      // the auction reads of a scoped auction, whatever it is called
+      filename: BIDDER,
+      code: `
+        import { tdlScope } from '../src/tdlScope.js';
+        const reads = tdlScope('bidder', 'example');
+        const thing = reads.auctionManager.getAuctions()[0];
+        thing.getBidRequests();
+        thing.getWinningBids();
+      `
+    },
+    {
       // a name like the global's that is a local, not the global
       filename: BIDDER,
       code: `
@@ -653,6 +664,22 @@ ruleTester.run('no-unscoped-reads, values handed on and lines', rule, {
       errors: [
         { messageId: 'configHanded' },
         { messageId: 'handedWhole', data: { name: 'config' } }
+      ]
+    },
+    {
+      // an auction read is reported whatever the object is called
+      filename: ANALYTICS,
+      code: `
+        export function onEnd(thing, other) {
+          thing.getBidRequests();
+          other.getWinningBids();
+          other.getNonBids();
+        }
+      `,
+      errors: [
+        { messageId: 'auction', data: { name: 'getBidRequests' } },
+        { messageId: 'auction', data: { name: 'getWinningBids' } },
+        { messageId: 'auction', data: { name: 'getNonBids' } }
       ]
     },
     {
