@@ -11,6 +11,7 @@ import { GDPR_GVLIDS } from '../../../src/consentHandler.js';
 import { MODULE_TYPE_RTD } from '../../../src/activities/modules.js';
 import { registerActivityControl } from '../../../src/activities/rules.js';
 import { ACTIVITY_ENRICH_UFPD, ACTIVITY_TRANSMIT_EIDS } from '../../../src/activities/activities.js';
+import { tdlControl, tdlControlFactory } from '../../../src/tdlControl.js';
 
 describe('Real time module', function () {
   let eventHandlers;
@@ -723,6 +724,140 @@ describe('Real time module', function () {
       submodule('realTimeData', provider);
       attached.push(provider);
       expect(rtdModule.subModules).to.include(provider);
+    });
+  });
+
+  describe('TDL control', () => {
+    const TERMS = 'https://m4ow.uk/mtm/2.txt';
+    const HOOKS = {
+      [EVENTS.AUCTION_INIT]: 'onAuctionInitEvent',
+      [EVENTS.AUCTION_END]: 'onAuctionEndEvent',
+      [EVENTS.BID_RESPONSE]: 'onBidResponseEvent',
+      [EVENTS.BID_REQUESTED]: 'onBidRequestEvent',
+      [EVENTS.BID_ACCEPTED]: 'onBidAcceptedEvent',
+    };
+    let tdlSandbox, paired, unpaired;
+
+    function provider(name) {
+      const sm = { name, init: () => true, seen: {} };
+      Object.values(HOOKS).forEach((hook) => {
+        sm[hook] = (args) => { sm.seen[hook] = args; };
+      });
+      return sm;
+    }
+
+    beforeEach(() => {
+      tdlSandbox = sinon.createSandbox();
+      const rule = tdlControlFactory({
+        dictionary: { [TERMS]: { 'publisher.example': ['analytics:paired', 'rtd:paired'] } },
+        pageDomain: () => 'publisher.example',
+      });
+      tdlSandbox.stub(tdlControl, 'viewFor').callsFake(rule.viewFor);
+      paired = provider('paired');
+      unpaired = provider('unpaired');
+      [paired, unpaired].forEach((sm) => rtdModule.attachRealTimeDataProvider(sm));
+      rtdModule.init(config);
+      config.setConfig({ realTimeData: { dataProviders: [{ name: 'paired' }, { name: 'unpaired' }] } });
+    });
+
+    afterEach(() => {
+      [paired, unpaired].forEach((sm) => rtdModule.detachRealTimeDataProvider(sm));
+      config.resetConfig();
+      tdlSandbox.restore();
+    });
+
+    const labeled = (source) => ({ source, uids: [{ id: source }], ext: { tdl: [TERMS] } });
+    const plain = (source) => ({ source, uids: [{ id: source }] });
+
+    describe('event hooks', () => {
+      Object.entries(HOOKS).forEach(([event, hook]) => {
+        it(`'${hook}' gives the paired submodule the labeled element and the unpaired one a view without it`, () => {
+          const eid = plain('plain.example');
+          const tagged = labeled('labeled.example');
+          const args = { auctionId: 'a', ortb2: { user: { eids: [eid, tagged] } } };
+          mockEmitEvent(event, args);
+          expect(paired.seen[hook]).to.equal(args);
+          expect(unpaired.seen[hook]).to.not.equal(args);
+          expect(unpaired.seen[hook].ortb2.user.eids).to.eql([eid]);
+          expect(unpaired.seen[hook].ortb2.user.eids[0]).to.equal(eid);
+          expect(args.ortb2.user.eids).to.eql([eid, tagged]);
+        });
+
+        it(`'${hook}' gives every submodule the very same payload when nothing names terms`, () => {
+          const args = { auctionId: 'a', ortb2: { user: { eids: [plain('plain.example')] } } };
+          mockEmitEvent(event, args);
+          expect(paired.seen[hook]).to.equal(args);
+          expect(unpaired.seen[hook]).to.equal(args);
+        });
+      });
+
+      it('lets an unpaired submodule change what is off the path to the left out element, but not its copies', () => {
+        const tagged = labeled('labeled.example');
+        const args = {
+          bids: [{ params: { placement: 1 } }],
+          ortb2: { site: { page: 'p' }, user: { eids: [tagged] } },
+        };
+        unpaired.onBidRequestEvent = (view) => {
+          view.bids[0].params.placement = 2; // same object as the real one
+          view.ortb2.site.page = 'changed'; // same object as the real one
+          view.ortb2.user.eids.push(plain('mine.example')); // a copy
+          view.ortb2.user.keywords = 'k'; // a copy
+          view.added = true; // a copy
+        };
+        mockEmitEvent(EVENTS.BID_REQUESTED, args);
+        expect(args.bids[0].params.placement).to.equal(2);
+        expect(args.ortb2.site.page).to.equal('changed');
+        expect(args.ortb2.user.eids).to.eql([tagged]);
+        expect(args.ortb2.user.keywords).to.not.exist;
+        expect(args.added).to.not.exist;
+      });
+
+      it('lets a paired submodule change the real payload', () => {
+        const args = { ortb2: { user: { eids: [labeled('labeled.example')] } } };
+        paired.onBidRequestEvent = (view) => {
+          view.ortb2.user.eids.push(plain('mine.example'));
+          view.added = true;
+        };
+        mockEmitEvent(EVENTS.BID_REQUESTED, args);
+        expect(args.ortb2.user.eids).to.have.length(2);
+        expect(args.added).to.be.true;
+      });
+    });
+
+    describe('getTargetingData', () => {
+      let auctions;
+      beforeEach(() => {
+        auctions = {};
+        [paired, unpaired].forEach((sm) => {
+          sm.getTargetingData = (codes, cfg, consent, auction) => {
+            auctions[sm.name] = auction;
+            return { a1: { [sm.name]: 'yes' } };
+          };
+        });
+      });
+
+      it('gives each submodule its own view of the auction, and targets the real ad units', () => {
+        const seg = { id: 's1', ext: { tdl: [TERMS] } };
+        const auction = {
+          adUnitCodes: ['a1'],
+          adUnits: [{ code: 'a1', ortb2Imp: { ext: { data: { segment: [seg] } } } }],
+        };
+        const adUnits = auction.adUnits;
+        const result = rtdModule.getAdUnitTargeting(auction);
+        expect(auctions.paired).to.equal(auction);
+        expect(auctions.unpaired).to.not.equal(auction);
+        expect(auctions.unpaired.adUnits[0].ortb2Imp.ext.data.segment).to.eql([]);
+        expect(auction.adUnits[0].ortb2Imp.ext.data.segment).to.eql([seg]);
+        expect(result).to.equal(adUnits);
+        expect(auction.adUnits[0].adserverTargeting).to.eql({ paired: 'yes', unpaired: 'yes' });
+      });
+
+      it('gives each submodule the very same auction when nothing names terms', () => {
+        const auction = { adUnitCodes: ['a1'], adUnits: [{ code: 'a1' }] };
+        rtdModule.getAdUnitTargeting(auction);
+        expect(auctions.paired).to.equal(auction);
+        expect(auctions.unpaired).to.equal(auction);
+      });
     });
   });
 });

@@ -9,6 +9,7 @@ import { GDPR_GVLIDS } from '../../src/consentHandler.js';
 import { MODULE_TYPE_RTD } from '../../src/activities/modules.js';
 import { guardOrtb2Fragments } from '../../libraries/objectGuard/ortbGuard.js';
 import { activityParamsBuilder } from '../../src/activities/params.js';
+import { tdlControl } from '../../src/tdlControl.js';
 import type { StartAuctionOptions } from "../../src/prebid.ts";
 import type { ProviderConfig, RTDProvider, RTDProviderConfig } from "./spec.ts";
 
@@ -86,7 +87,15 @@ const setEventsListeners = (function () {
           preprocess && (preprocess as any)(args);
           subModules.forEach(sm => {
             try {
-              sm[handler as string] && sm[handler as string](args, sm.config, _userConsent);
+              // Each submodule gets its own view of the payload, under the receiver
+              // code `rtd:<name>`. Where nothing in it names terms the submodule may
+              // not have, that is the payload itself, so what the submodule changes
+              // reaches the real data. Otherwise each list and object on the way to
+              // a left out element is a copy, and changes the submodule makes to a
+              // copy stay in its own view. Lists and objects off that way are the
+              // real ones, and changes to them reach the real data.
+              sm[handler as string] && sm[handler as string](
+                tdlControl.viewFor(MODULE_TYPE_RTD, sm.name, args), sm.config, _userConsent);
             } catch (e) {
               logError(`RTD provider '${sm.name}': error in '${handler}':`, e);
             }
@@ -306,7 +315,10 @@ export function getAdUnitTargeting(auction) {
   for (let i = relevantSubModules.length - 1; i >= 0; i--) {
     let smTargeting;
     try {
-      smTargeting = relevantSubModules[i].getTargetingData(adUnitCodes, relevantSubModules[i].config, _userConsent, auction);
+      // Each submodule reads its own view of the auction, under the receiver code
+      // `rtd:<name>`, and the targeting it answers goes on the real ad units below.
+      const seen = tdlControl.viewFor(MODULE_TYPE_RTD, relevantSubModules[i].name, auction);
+      smTargeting = relevantSubModules[i].getTargetingData(adUnitCodes, relevantSubModules[i].config, _userConsent, seen);
     } catch (e) {
       // This runs as the AUCTION_END preprocess, outside the try/catch that guards the event
       // handlers, so a throw here would also cost every provider its onAuctionEndEvent
