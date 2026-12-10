@@ -5,6 +5,9 @@ const noRedundantValidatedCondition = require('./noRedundantValidatedCondition.j
 const noExtraFunctionArgs = require('./noExtraFunctionArgs.js');
 const augmentationReachable = require('./augmentationReachable.js');
 const noUnscopedReads = require('./noUnscopedReads.js');
+const noDeepAccessImport = require('./noDeepAccessImport.js');
+const noSynchronousLayoutRead = require('./noSynchronousLayoutRead.js');
+const noWindowTop = require('./noWindowTop.js');
 
 const COMPARISON_OPERATORS = new Set(['<', '<=', '>', '>=']);
 
@@ -50,9 +53,12 @@ module.exports = {
       }
     },
     'no-redundant-validated-condition': noRedundantValidatedCondition,
+    'no-deep-access-import': noDeepAccessImport,
     'no-extra-function-args': noExtraFunctionArgs,
     'augmentation-reachable': augmentationReachable,
     'no-unscoped-reads': noUnscopedReads,
+    'no-synchronous-layout-read': noSynchronousLayoutRead,
+    'no-window-top': noWindowTop,
     'validate-imports': {
       meta: {
         docs: {
