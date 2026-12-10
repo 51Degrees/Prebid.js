@@ -17,7 +17,7 @@ import { beforeInitAuction } from 'src/auction.js';
 import { getCreativeDefaultRendererSource } from 'src/creativeRenderers.js';
 import { enrichFPD } from 'src/fpd/enrichment.js';
 import { normalizeFPD } from 'src/fpd/normalize.js';
-import { isMessageAllowed } from 'src/secureCreatives.js';
+import { isMessageAllowed, receiveMessage } from 'src/secureCreatives.js';
 import { getHighestCpmBidsFromBidPool } from 'src/targeting.js';
 import { isRendererAllowed } from 'src/utils/renderers.js';
 import { videoBidRequiresRenderer } from 'src/video.js';
@@ -25,6 +25,7 @@ import { buildActivityParams } from 'src/activities/params.js';
 import 'modules/prebidServerBidAdapter/index.js';
 import 'modules/yieldoneAnalyticsAdapter.js';
 import { buildGamVideoUrl } from 'modules/gamAdServerVideo.js';
+import { getNativeRenderingData } from 'src/native.js';
 import { filterBidData } from 'modules/dataControllerModule/index.js';
 import adapterManager from 'src/adapterManager.js';
 import { spec as livewrapped } from 'modules/livewrappedBidAdapter.js';
@@ -1106,6 +1107,50 @@ describe('TDL routes between modules', function () {
           expect(url).to.include('hb_adomain=labeled.example');
           expect(withoutAdomain(url).includes('labeled.example')).to.equal(false);
         });
+      });
+    });
+  });
+
+  // Route 6. Rendering. The winning bidder's creative is handed its rendering
+  // data in the reply to its frame's render request, which core finds with
+  // getBidForMessage and getBidToRender. A native creative also gets the
+  // native rendering data, built from the bid and the ad unit's native request.
+  // These record what arrives in each case.
+  describe('route 6, rendering, what the winning bidder\'s creative is handed', function () {
+    const seen = {};
+    [...WITHHELD, BOTH].forEach((outcome) => {
+      it(`display: the reply to a render request, where ${outcome}`, async function () {
+        const terms = tdlVerify(sandbox, 'tdlRouteA', outcome);
+        auctionManager.clearAllAuctions();
+        await wholeAuction(terms, { withBid: true });
+        const bid = auctionManager.getBidsReceived().find((received) => received.bidderCode === 'tdlRouteA');
+        const replies = [];
+        receiveMessage({
+          data: JSON.stringify({ message: 'Prebid Request', adId: bid.adId }),
+          origin: 'https://creative.example',
+          ports: [],
+          source: { postMessage: (message) => replies.push(message) },
+        });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        seen[`display ${outcome}`] = replies.join();
+        expect(replies.length).to.equal(1);
+        // Measured: the reply carries the bidder's own ad and size and nothing
+        // from the bid's labeled meta, its targeting or the request, in every
+        // case, so this route has nothing labeled to hand.
+        expect(replies[0]).to.not.include('labeled.example');
+      });
+
+      it(`native: the native rendering data, with a labeled element in the ad unit's native request, where ${outcome}`, function () {
+        const terms = tdlVerify(sandbox, 'tdlRouteA', outcome);
+        const request = { assets: [{ id: 1, required: 1, title: { len: 80 }, ext: labeled(terms, { id: 'labeled.example' }) }] };
+        const data = getNativeRenderingData(
+          { bidderCode: 'tdlRouteA', native: { title: 'A title' } },
+          { code: 'slot', mediaTypes: { native: { ortb: request } }, nativeOrtbRequest: request },
+        );
+        // Measured as it is today: core copies the request's asset, labeled
+        // element and all, into the native response for the creative, in
+        // every case.
+        expect(JSON.stringify(data)).to.include('labeled.example');
       });
     });
   });
