@@ -5,7 +5,7 @@ import { config } from './config.js';
 import * as events from './events.js';
 import { getGlobal } from './prebidGlobal.js';
 import { targeting } from './targeting.js';
-import { NO_RECEIVER } from './tdlControl.js';
+import { NO_RECEIVER, tdlControl } from './tdlControl.js';
 import { tdlScope } from './tdlScope.js';
 
 /**
@@ -242,5 +242,87 @@ export function bindReads(receivers) {
       }
       return pbjsViews.get(global);
     },
+  };
+}
+
+// Whether a value is one of core's hooks, as `hook()` in `src/hook.ts` makes.
+const isHookable = (target) => typeof target === 'function' &&
+  ['before', 'after', 'getHooks', 'removeAll'].every((method) => typeof target[method] === 'function');
+
+// A module's hook function, given the receiver's version of what core hands
+// it: the arguments of a before hook or the result of an after hook. What the
+// module passes on through `next` is merged back into the real data, so a
+// write may add or change elements the receiver could see, and an element it
+// was not given stays where it was, even where the module passed on another
+// object in its place. Where nothing is left out, the module gets the real
+// data, as it does without the rule.
+function asReceiver(receiver, fn) {
+  return function (next, ...args) {
+    const [moduleType, moduleName] = receiver();
+    const real = Object.assign({}, args);
+    const scope = tdlControl.writeScopeFor(moduleType, moduleName, real);
+    const version = scope.version;
+    if (version === real) {
+      return fn.call(this, next, ...args);
+    }
+    const onward = function (...given) {
+      Object.keys(version).forEach((key) => {
+        if (Number(key) >= given.length) {
+          delete version[key];
+        }
+      });
+      given.forEach((value, index) => {
+        version[index] = value;
+      });
+      scope.mergeBack();
+      return next.apply(this, Array.from({ length: given.length }, (_, index) => real[index]));
+    };
+    onward.bail = (result) => next.bail(result);
+    return fn.call(this, onward, ...Array.from({ length: args.length }, (_, index) => version[index]));
+  };
+}
+
+// One wrapper for each hook function of each set of receivers, so a module
+// that later finds its hook with `getHooks({hook})`, to remove it, finds it.
+const hookWrappers = new Map();
+
+/**
+ * A module's registrations of hooks on core functions, bound to the module
+ * when the bundle is built. `plugins/tdlBinding.js` turns a module's
+ * `x.before(...)`, `x.after(...)` and `x.getHooks(...)` into calls of the
+ * function made here, which wraps the hook function where `x` is one of
+ * core's hooks and otherwise calls the method as it was.
+ *
+ * @param {{components: Array<[string, string]>}} receivers the components a
+ *        module is a receiver as, from its metadata
+ * @returns {function(*, string, ...*): *} the call of a method on a value
+ */
+export function bindHooks(receivers) {
+  const receiver = receiverOf(receivers);
+  const receiversKey = JSON.stringify(receivers);
+  if (!hookWrappers.has(receiversKey)) {
+    hookWrappers.set(receiversKey, new WeakMap());
+  }
+  const wrappers = hookWrappers.get(receiversKey);
+  const wrap = (fn) => {
+    if (typeof fn !== 'function') {
+      return fn;
+    }
+    if (!wrappers.has(fn)) {
+      wrappers.set(fn, asReceiver(receiver, fn));
+    }
+    return wrappers.get(fn);
+  };
+  return (target, method, ...args) => {
+    if (!isHookable(target)) {
+      return target[method](...args);
+    }
+    if (method === 'getHooks') {
+      const [options, ...rest] = args;
+      const hook = options?.hook;
+      return target.getHooks(typeof hook === 'function' && wrappers.has(hook) ? { ...options, hook: wrappers.get(hook) } : options, ...rest);
+    }
+    const [fn, ...rest] = args;
+    return target[method](wrap(fn), ...rest);
   };
 }

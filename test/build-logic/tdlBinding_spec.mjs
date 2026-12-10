@@ -209,6 +209,54 @@ describe('tdlBinding', () => {
     });
   });
 
+  describe('hooks on core functions', () => {
+    const HOOKING = `import { getHook } from '../src/hook.js';\nconst startAuction = getHook('startAuction');\nstartAuction.before(fn, 19);\nadapterManager.makeBidRequests.after(other);\nstartAuction.getHooks({ hook: fn }).remove();`;
+
+    it('binds every before, after and getHooks call of a module that is a party, as its receivers', () => {
+      const out = transform('modules/transfonSecurityRtdProvider.js', HOOKING);
+      expect(out).to.include(`__tdlHooks0(startAuction, "before", fn, 19)`);
+      expect(out).to.include(`__tdlHooks0(adapterManager.makeBidRequests, "after", other)`);
+      expect(out).to.include(`__tdlHooks0(startAuction, "getHooks", {`);
+      expect(out).to.include(`import { bindHooks as __bindHooks0 } from '../src/tdlBinding.js'`);
+      expect(/__bindHooks0\((\{.*?\})\);/s.exec(out)[1].replace(/\s/g, '')).to.equal(JSON.stringify({ components: [['rtd', 'transfonSecurity']] }));
+      expect(out).to.not.include('bindReads');
+    });
+
+    it('binds the hooks and the reads of a module that has both', () => {
+      const out = transform('modules/magniteAnalyticsAdapter.js', `import { config } from '../src/config.js';\nimport { getHook } from '../src/hook.js';\ngetHook('callPrebidCache').before(fn);`);
+      expect(out).to.include('__bindReads');
+      expect(out).to.include(`__tdlHooks0(getHook('callPrebidCache'), "before", fn)`);
+    });
+
+    it('binds a file with no imports', () => {
+      const out = transform('modules/stackupRtdProvider.ts', `element.after(node);`);
+      expect(out).to.include(`__tdlHooks0(element, "after", node)`);
+      expect(out.indexOf('import { bindHooks')).to.equal(0);
+    });
+
+    it('leaves the hooks of Prebid.js\'s own modules and of the shared libraries as they are', () => {
+      expect(transform('modules/currency.ts', HOOKING)).to.not.include('__tdlHooks');
+      expect(transform('libraries/percentInView/percentInView.js', HOOKING)).to.not.include('__tdlHooks');
+    });
+
+    it('leaves a computed member and an optional call as they are', () => {
+      const out = transform('modules/transfonSecurityRtdProvider.js', `x['before'](fn);\nx?.before(fn);`);
+      expect(out).to.not.include('__tdlHooks');
+    });
+
+    it("binds only the getHooks calls of a hooking module's own spec", () => {
+      const out = transform('test/spec/modules/transfonSecurityRtdProvider_spec.js', `import { getHook } from 'src/hook.js';\ngetHook('startAuction').getHooks({ hook: markStarted });\ngetHook('startAuction').before(spy);`);
+      expect(out).to.include(`__tdlHooks0(getHook('startAuction'), "getHooks", {`);
+      expect(out).to.include(`getHook('startAuction').before(spy)`);
+      expect(out).to.not.include('bindReads');
+    });
+
+    it('leaves the spec of a module that does not hook core functions as it is', () => {
+      expect(transform('test/spec/modules/appnexusBidAdapter_spec.js', `getHook('startAuction').getHooks({ hook: fn });`)).to.not.include('__tdlHooks');
+      expect(transform('test/spec/modules/currency_spec.js', `getHook('startAuction').getHooks({ hook: fn });`)).to.not.include('__tdlHooks');
+    });
+  });
+
   describe('imports it cannot bind', () => {
     it('warns for a namespace import of an object other than the events', () => {
       const out = transform('modules/ixBidAdapter.js', `import * as cfg from '../src/config.js';`);

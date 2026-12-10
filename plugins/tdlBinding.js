@@ -38,6 +38,9 @@ const SHARED = {
   'src/prebidGlobal.js': { getGlobal: 'getGlobal' },
 };
 const SELF_SCOPED = ['src/tdlScope.js', 'src/tdlControl.js'];
+// The methods of core's hooks a module registers, finds and takes off its hook
+// functions with.
+const HOOK_METHODS = ['before', 'after', 'getHooks'];
 const BINDING = 'src/tdlBinding.js';
 
 const MODULES_DIR = osPath.join(PREBID_ROOT, 'modules');
@@ -79,6 +82,13 @@ function receiversOfComponents(components) {
   const oneParty = components.every(({ componentType, domain }) =>
     componentType === first.componentType && (domain ?? null) === (first.domain ?? null));
   return { components: oneParty ? receivers.slice(0, 1) : receivers };
+}
+
+// Whether a module's hooks on core functions are bound: a module that is a
+// party, from its metadata. Prebid.js's own modules, with no metadata, and the
+// shared libraries hook core as Prebid.js.
+function bindsHooks(receivers) {
+  return receivers.components != null && receivers.components.every(([moduleType]) => moduleType !== 'prebid');
 }
 
 // A module's own spec, test/spec/modules/<name>_spec.js, binds its getGlobal
@@ -140,10 +150,24 @@ const handsGlobalOn = (() => {
 })();
 
 /**
+ * The receivers a module's own spec binds its lookups of the module's hooks
+ * to, `x.getHooks({hook})`, or null where the file is not a module's own spec
+ * or its module does not hook core functions as a party. Core holds the
+ * module's hook functions wrapped for its receiver, so the spec finds them by
+ * the functions the module gave only through the same binding.
+ */
+/**
  * The receivers a module's own spec binds its getGlobal to, or null where the
  * file is not a module's own spec, its module is not bound, or its module
  * does not hand the global object itself on.
  */
+function specHookReceiversOf(filename) {
+  const moduleFile = moduleFileOf(filename);
+  if (moduleFile == null || importsSelfScoped(moduleFile)) return null;
+  const receivers = receiversOf(moduleFile);
+  return receivers != null && bindsHooks(receivers) && /\.(before|after|getHooks)\(/.test(fs.readFileSync(moduleFile, 'utf8')) ? receivers : null;
+}
+
 function specReceiversOf(filename) {
   const moduleFile = moduleFileOf(filename);
   if (moduleFile == null || importsSelfScoped(moduleFile) || !handsGlobalOn(moduleFile)) return null;
@@ -158,9 +182,13 @@ module.exports = function (api) {
       Program: { exit(program, state) {
         const filename = state.filename;
         const moduleReceivers = receiversOf(filename);
-        const receivers = moduleReceivers ?? specReceiversOf(filename);
+        const specGlobal = moduleReceivers == null ? specReceiversOf(filename) : null;
+        const specHooks = moduleReceivers == null ? specHookReceiversOf(filename) : null;
+        const receivers = moduleReceivers ?? specGlobal ?? specHooks;
         if (receivers == null) return;
-        const shared = moduleReceivers != null ? SHARED : SPEC_SHARED;
+        const shared = moduleReceivers != null ? SHARED : specGlobal != null ? SPEC_SHARED : {};
+        const hookMethods = moduleReceivers != null ? (bindsHooks(moduleReceivers) ? HOOK_METHODS : [])
+          : specHooks != null ? ['getHooks'] : [];
         const relFilename = osPath.relative(PREBID_ROOT, filename);
         const imports = program.get('body').filter((path) => path.isImportDeclaration());
         if (imports.some((path) => path.node.source.value.endsWith('.ts'))) {
@@ -170,6 +198,21 @@ module.exports = function (api) {
         const sourceOf = (path) => Object.keys(SHARED).concat(SELF_SCOPED)
           .find((file) => path.node.source.value === relPath(filename, file) || path.node.source.value === file);
         if (imports.some((path) => SELF_SCOPED.includes(sourceOf(path)))) return;
+
+        // A module that is a party hooks core functions as its receiver.
+        let hooks = null;
+        if (hookMethods.length > 0) {
+          program.traverse({
+            CallExpression(path) {
+              const callee = path.node.callee;
+              if (!t.isMemberExpression(callee) || callee.computed || !t.isIdentifier(callee.property) ||
+                !hookMethods.includes(callee.property.name)) return;
+              hooks = hooks ?? getFreeName(program, '__tdlHooks');
+              path.replaceWith(t.callExpression(t.identifier(hooks),
+                [callee.object, t.stringLiteral(callee.property.name), ...path.node.arguments]));
+            }
+          });
+        }
 
         const replaced = [];
         imports.forEach((path) => {
@@ -196,16 +239,31 @@ module.exports = function (api) {
             replaced.push([local, view]);
           });
         });
-        if (replaced.length === 0) return;
+        if (replaced.length === 0 && hooks == null) return;
 
-        const bindReads = getFreeName(program, '__bindReads');
-        const reads = getFreeName(program, '__tdlReads');
-        const statements = [
-          `import { bindReads as ${bindReads} } from '${relPath(filename, BINDING)}';`,
-          `const ${reads} = ${bindReads}(${JSON.stringify(receivers)});`,
-        ].concat(replaced.map(([local, view]) => `const ${local} = ${reads}.${view};`));
+        const statements = [];
+        if (replaced.length > 0) {
+          const bindReads = getFreeName(program, '__bindReads');
+          const reads = getFreeName(program, '__tdlReads');
+          statements.push(
+            `import { bindReads as ${bindReads} } from '${relPath(filename, BINDING)}';`,
+            `const ${reads} = ${bindReads}(${JSON.stringify(receivers)});`,
+            ...replaced.map(([local, view]) => `const ${local} = ${reads}.${view};`),
+          );
+        }
+        if (hooks != null) {
+          const bindHooks = getFreeName(program, '__bindHooks');
+          statements.push(
+            `import { bindHooks as ${bindHooks} } from '${relPath(filename, BINDING)}';`,
+            `const ${hooks} = ${bindHooks}(${JSON.stringify(receivers)});`,
+          );
+        }
         const nodes = api.parseSync(statements.join('\n'), { sourceType: 'module', configFile: false, babelrc: false }).program.body;
-        imports[imports.length - 1].insertAfter(nodes);
+        if (imports.length > 0) {
+          imports[imports.length - 1].insertAfter(nodes);
+        } else {
+          program.unshiftContainer('body', nodes);
+        }
       } }
     }
   };
@@ -214,3 +272,4 @@ module.exports = function (api) {
 module.exports.receiversOf = receiversOf;
 module.exports.receiversOfComponents = receiversOfComponents;
 module.exports.specReceiversOf = specReceiversOf;
+module.exports.specHookReceiversOf = specHookReceiversOf;
