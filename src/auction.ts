@@ -23,7 +23,7 @@ import { bidderSettings } from './bidderSettings.js';
 import * as events from './events.js';
 import adapterManager, { activityParams, type BidderRequest, type BidRequest } from './adapterManager.js';
 import { EVENTS, GRANULARITY_OPTIONS, JSON_MAPPING, REJECTION_REASON, S2S, TARGETING_KEYS } from './constants.js';
-import { labelDerived, termsOf } from './tdlDerived.js';
+import { derivedTermsOf, labelDerived, termsOf } from './tdlDerived.js';
 import { defer, PbPromise } from './utils/promise.js';
 import { type Metrics, useMetrics } from './utils/perfMetrics.js';
 import { adjustCpm } from './utils/cpm.js';
@@ -906,6 +906,9 @@ function labelTargeting(bidObject: Bid, keys: string[]) {
   keys.forEach((key) => {
     const sources = TARGETING_SOURCES[key];
     const terms = new Set<string>(termsOf(bidObject));
+    if (key === TARGETING_KEYS.PRICE_BUCKET) {
+      derivedTermsOf(bidObject, 'cpm').forEach((value) => terms.add(value));
+    }
     if (sources != null) {
       sources.forEach((part) => termsOf(bidObject[part]).forEach((value) => terms.add(value)));
     } else {
@@ -916,6 +919,23 @@ function labelTargeting(bidObject: Bid, keys: string[]) {
   });
 }
 
+/**
+ * Records the terms of the currency rates on what is computed with them: a
+ * converted bid's cpm, and the function that converts it again, so they reach
+ * a receiver only where the receiver may have what the rates were created
+ * under.
+ */
+function labelConversion(bidObject: Bid) {
+  const terms = termsAnywhere(config.getConfig('currency'), new Set<string>());
+  if (terms.size === 0) return;
+  if ((bidObject as any).originalCurrency != null && (bidObject as any).originalCurrency !== bidObject.currency) {
+    labelDerived(bidObject, 'cpm', terms);
+  }
+  if (typeof (bidObject as any).getCpmInNewCurrency === 'function') {
+    labelDerived(bidObject, 'getCpmInNewCurrency', terms);
+  }
+}
+
 function setupBidTargeting(bidObject: Bid) {
   let keyValues;
   if (bidObject.bidderCode && (isCpmEligible(bidObject) || bidObject.dealId)) {
@@ -924,6 +944,7 @@ function setupBidTargeting(bidObject: Bid) {
 
   // use any targeting provided as defaults, otherwise just set from getKeyValueTargetingPairs
   bidObject.adserverTargeting = Object.assign(bidObject.adserverTargeting || {}, keyValues);
+  labelConversion(bidObject);
   labelTargeting(bidObject, Object.keys(keyValues || {}));
 }
 

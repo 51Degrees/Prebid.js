@@ -54,9 +54,15 @@ describe('tdlBinding', () => {
         .to.eql({ components: [['userId', 'sharedId']] });
     });
 
-    it('binds a module with no metadata as prebid:<module>', () => {
-      const out = transform('modules/priceFloors.ts', `import { config } from '../src/config.js';`);
-      expect(receiversIn(out)).to.eql({ components: [['prebid', 'priceFloors']] });
+    it('binds a module with no metadata that is not one of Prebid.js\'s own as prebid:<module>', () => {
+      const out = transform('modules/gptPreAuction.ts', `import { config } from '../src/config.js';`);
+      expect(receiversIn(out)).to.eql({ components: [['prebid', 'gptPreAuction']] });
+    });
+
+    it('leaves the reads of Prebid.js\'s own modules and libraries as they are, like core\'s', () => {
+      for (const file of ['modules/priceFloors.ts', 'modules/schain.ts', 'modules/rules/index.ts', 'libraries/consentManagement/cmUtils.ts']) {
+        expect(transform(file, `import { config } from '../src/config.js';`)).to.not.include('bindReads');
+      }
     });
 
     it('binds a file inside a module folder by the folder', () => {

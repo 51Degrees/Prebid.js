@@ -57,6 +57,7 @@ import 'modules/previousAuctionInfo/index.js';
 import 'modules/sizeMappingV2.js';
 import 'modules/consentManagementTcf.js';
 import 'modules/consentManagementUsp.js';
+import 'modules/rules/index.js';
 
 // Data that carries a TDL reaches a receiver only where both the publisher
 // and the receiver advertise support for that TDL through TDL-Verify. The
@@ -806,12 +807,13 @@ describe('TDL routes between modules', function () {
     };
   }
 
-  async function wholeAuction(terms, { withBid = false } = {}) {
+  async function wholeAuction(terms, { withBid = false, settings = {} } = {}) {
     handed.tdlRouteA.length = 0;
     handed.tdlRouteB.length = 0;
     bidMeta = withBid ? labeled(terms, { advertiserDomains: ['labeled.example'], mediaType: 'banner' }) : null;
     server.respondWith('POST', 'https://bidder-a.example/bid', [200, { 'Content-Type': 'application/json' }, '{}']);
     config.setConfig(MODULES_ON);
+    config.setConfig(settings);
     const { adUnits, ortb2 } = labeledRequest(terms);
     const done = new Promise((resolve) => getGlobal().requestBids({ adUnits, ortb2, timeout: 1000, bidsBackHandler: resolve }));
     if (withBid) {
@@ -1356,5 +1358,66 @@ describe('TDL routes between modules', function () {
       expect(requested.length).to.be.greaterThan(0);
       return JSON.stringify(requested).includes('labeled.example');
     }, ['tdlRouteA']);
+  });
+
+  // Fix 5. schain, priceFloors and rules are Prebid.js's own, so they read the
+  // publisher's settings in full, as core does. What they hand a bidder after
+  // core's filtering point is that bidder's version: the schain node in its
+  // request, and the floor its bids give. The publisher's settings carry the
+  // TDL here.
+  describe('Prebid.js\'s own modules, from the publisher\'s labeled settings', function () {
+    const floorOf = (code) => {
+      const bids = handedRaw[code][0]?.bids || [];
+      return bids.map((bid) => (typeof bid.getFloor === 'function' ? bid.getFloor({ currency: 'USD', mediaType: 'banner', size: '*' }) : null));
+    };
+    async function labeledSettingsAuction(terms) {
+      handedRaw.tdlRouteA.length = 0;
+      handedRaw.tdlRouteB.length = 0;
+      await wholeAuction(terms, {
+        settings: {
+          schain: { validation: 'off', config: { ver: '1.0', complete: 1, nodes: [{ asi: 'labeled.example', sid: '1', hp: 1, ext: { tdl: [terms] } }] } },
+          floors: { enforcement: { enforceJS: false }, data: { currency: 'USD', schema: { fields: ['mediaType'] }, values: { banner: 1.5 }, ext: { tdl: [terms] } } },
+        },
+      });
+    }
+
+    describe('the schain node in a bidder\'s request', function () {
+      route('tdlRouteA', async (terms) => {
+        await labeledSettingsAuction(terms);
+        expect(handed.tdlRouteB[0]).to.not.include('labeled.example');
+        return handed.tdlRouteA[0].includes('labeled.example');
+      });
+    });
+
+    describe('the floor a bidder\'s bid gives', function () {
+      route('tdlRouteA', async (terms) => {
+        await labeledSettingsAuction(terms);
+        expect(floorOf('tdlRouteB').every((floor) => floor == null || floor.floor == null)).to.equal(true);
+        return floorOf('tdlRouteA').some((floor) => floor?.floor === 1.5);
+      });
+    });
+
+    describe('a rule from the publisher\'s labeled settings', function () {
+      [...WITHHELD, BOTH].forEach((outcome) => {
+        it(`applies where ${outcome}`, async function () {
+          const terms = tdlVerify(sandbox, 'tdlRouteA', outcome);
+          handed.tdlRouteB.length = 0;
+          await wholeAuction(terms, {
+            settings: {
+              shapingRules: {
+                rules: {
+                  enabled: true,
+                  timestamp: '1',
+                  ext: { tdl: [terms] },
+                  ruleSets: [{ name: 'labeled', stage: 'processed-auction-request', version: '1', modelGroups: [{ weight: 100, selected: true, analyticsKey: 'k', version: '1', schema: [{ function: 'adUnitCode', args: [] }], rules: [{ conditions: ['slot'], results: [{ function: 'excludeBidders', args: [{ bidders: ['tdlRouteB'], analyticsValue: 'excluded' }] }] }] }] }],
+                },
+              },
+            },
+          });
+          expect(handed.tdlRouteB.length).to.equal(0);
+          config.setConfig({ shapingRules: { rules: { enabled: false, timestamp: '2', ruleSets: [] } } });
+        });
+      });
+    });
   });
 });

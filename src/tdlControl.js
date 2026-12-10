@@ -1132,7 +1132,13 @@ export function tdlControlFactory({
    * Applies the rule to the first party data of the request, before core merges
    * it for each bidder and hands it to Prebid Server.
    */
+  // The terms of the floors each ad unit's bids are priced with, from the
+  // floors setting and the ad unit's own, noted as core makes the bid requests.
+  let floorTerms = new Map();
+
   function applyToRequest(next, adUnits, auctionStart, auctionId, cbTimeout, labels, ortb2Fragments, ...rest) {
+    const settingTerms = termsIn(config.getConfig('floors'));
+    floorTerms = new Map((adUnits || []).map((adUnit) => [adUnit?.adUnitId ?? adUnit?.code, termsIn(adUnit?.floors, new Set(settingTerms))]));
     if (isPlainObject(ortb2Fragments)) {
       const own = ortb2Fragments.bidder || {};
       const bidders = biddersOf(adUnits).concat(Object.keys(own));
@@ -1158,6 +1164,17 @@ export function tdlControlFactory({
       (bidderRequest.bids || []).forEach((bid) => {
         if (bid.ortb2Imp) {
           bid.ortb2Imp = pruned(bid.ortb2Imp, allowedForBidder(bid.bidder));
+        }
+        // A floor is computed from the floors it is priced with, so where they
+        // name terms the bidder may not have, the bidder gets no floor, and
+        // anyone handed the bid later gets its floor only under those terms.
+        const terms = Array.from(floorTerms.get(bid.adUnitId) || floorTerms.get(bid.adUnitCode) || []);
+        if (typeof bid.getFloor === 'function' && terms.length > 0) {
+          if (!allowedForBidder(bid.bidder)(terms)) {
+            delete bid.getFloor;
+          } else {
+            labelDerived(bid, 'getFloor', terms);
+          }
         }
       });
       (bidderRequest.adUnitsS2SCopy || []).forEach((adUnit) => {
