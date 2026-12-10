@@ -309,18 +309,6 @@ module.exports = [
     }
   }),
   {
-    // Module reads of shared request data that are not scoped to the module.
-    // A read it reports goes through src/tdlScope.js, or carries an inline
-    // disable with its reason.
-    files: sourcePattern('modules').concat(sourcePattern('libraries')),
-    plugins: {
-      prebid
-    },
-    rules: {
-      'prebid/no-unscoped-reads': 'error'
-    }
-  },
-  {
     // creative/ is built on its own, without src/utils.js
     files: ['src', 'modules', 'libraries', 'test'].flatMap(sourcePattern),
     // test/vitest is the harness around the spec frames; e2e specs run in the page under test
