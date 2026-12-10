@@ -587,7 +587,7 @@ describe('tdlScope', function() {
       const other = tdlScope(MODULE_TYPE_BIDDER, 'other').config;
       expect(other.getConfig('device')).to.deep.equal({ ext: {}, w: 1 });
       expect(ids(other.getConfig().ortb2.user.eids)).to.deep.equal(['open']);
-      expect(ids(other.getAnyConfig('ortb2').user.eids)).to.deep.equal(['open']);
+      expect(ids(other.getConfig('ortb2').user.eids)).to.deep.equal(['open']);
       expect(ids(other.getBidderConfig().a.ortb2.user.eids)).to.deep.equal(['open']);
       expect(other.readConfig('device')).to.deep.equal({ ext: {}, w: 1 });
       const paired = tdlScope(MODULE_TYPE_BIDDER, 'pairedBidder').config;
@@ -795,9 +795,9 @@ describe('tdlScope', function() {
       config.setConfig({ user: { id: 'u1', ext: { tdl: [TERMS] } } });
       const other = tdlScope(MODULE_TYPE_BIDDER, 'other');
       expect(other.config.getConfig('user.id')).to.equal(undefined);
-      expect(other.config.getAnyConfig('user.id')).to.equal(undefined);
+      expect(other.config.getConfig(['user', 'id'])).to.equal(undefined);
       expect(other.config.readConfig('user.id')).to.equal(undefined);
-      expect(other.config.readAnyConfig('user.id')).to.equal(undefined);
+      expect(other.config.readConfig(['user', 'id'])).to.equal(undefined);
       expect(other.pbjs.getConfig('user.id')).to.equal(undefined);
       expect(other.pbjs.readConfig('user.id')).to.equal(undefined);
       const paired = tdlScope(MODULE_TYPE_BIDDER, 'pairedBidder');
@@ -809,9 +809,10 @@ describe('tdlScope', function() {
     it('withholds a value under a labeled object deeper in the path', function() {
       config.setConfig({ ortb2: { user: { data: [{ name: 'segment' }], ext: { tdl: [TERMS] } }, site: { page: 'p' } } });
       const other = tdlScope(MODULE_TYPE_BIDDER, 'other');
-      expect(other.config.getAnyConfig('ortb2.user.data')).to.equal(undefined);
-      expect(other.config.getAnyConfig('ortb2.site.page')).to.equal('p');
-      expect(tdlScope(MODULE_TYPE_BIDDER, 'pairedBidder').config.getAnyConfig('ortb2.user.data')).to.deep.equal([{ name: 'segment' }]);
+      expect(other.config.getConfig('ortb2.user.data')).to.equal(undefined);
+      expect(other.config.getConfig(['ortb2', 'user', 'data'])).to.equal(undefined);
+      expect(other.config.getConfig('ortb2.site.page')).to.equal('p');
+      expect(tdlScope(MODULE_TYPE_BIDDER, 'pairedBidder').config.getConfig('ortb2.user.data')).to.deep.equal([{ name: 'segment' }]);
     });
 
     it('gives a path in data with no terms as the configuration holds it', function() {

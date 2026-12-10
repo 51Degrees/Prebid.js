@@ -102,7 +102,7 @@ const scoped = (pick, path) => () => {
   return typeof member === 'function' ? (...args) => memberOf(pick, path)(...args) : member;
 };
 
-const CONFIG_READS = ['getConfig', 'getAnyConfig', 'readConfig', 'readAnyConfig', 'getBidderConfig'];
+const CONFIG_READS = ['getConfig', 'readConfig', 'getBidderConfig'];
 const TARGETING_READS = ['getWinningBids', 'getAllTargeting'];
 const AUCTION_MANAGER_READS = [
   'getBidsRequested',

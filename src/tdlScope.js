@@ -316,20 +316,19 @@ export function tdlScope(moduleType, moduleName) {
     }
     return readPath(read, args);
   };
-  // A read of a dotted path reads its first part and takes the rest of the
-  // path from the receiver's version of it.
+  // A read of a path, dotted or given as a list, reads its first part and
+  // takes the rest of the path from the receiver's version of it.
   const readPath = (read, args) => {
-    if (typeof args[0] !== 'string') {
+    const path = typeof args[0] === 'string' ? args[0].split('.') : (Array.isArray(args[0]) ? args[0] : null);
+    if (path == null || path.length === 0) {
       return own(read(...args));
     }
-    const [topic, ...rest] = args[0].split('.');
+    const [topic, ...rest] = path;
     return atPath(own(read(topic, ...args.slice(1))), rest);
   };
   const scopedConfig = {
     getConfig: configRead('getConfig'),
-    getAnyConfig: configRead('getAnyConfig'),
     readConfig: (...args) => readPath((...given) => config.readConfig(...given), args),
-    readAnyConfig: (...args) => readPath((...given) => config.readAnyConfig(...given), args),
     getBidderConfig: () => own(config.getBidderConfig()),
   };
 
@@ -374,10 +373,8 @@ export function tdlScope(moduleType, moduleName) {
   // Calls of the global that the scope answers with its own read.
   Object.entries({
     getEvents: scopedEvents.getEvents,
-    // The page's getConfig and readConfig read every topic, `ortb2`
-    // included, as `getAnyConfig` and `readAnyConfig` do.
-    getConfig: scopedConfig.getAnyConfig,
-    readConfig: scopedConfig.readAnyConfig,
+    getConfig: scopedConfig.getConfig,
+    readConfig: scopedConfig.readConfig,
     onEvent: scopedEvents.on,
     offEvent: scopedEvents.off,
     requestBids,
