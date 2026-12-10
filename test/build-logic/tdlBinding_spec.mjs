@@ -234,9 +234,26 @@ describe('tdlBinding', () => {
       expect(out.indexOf('import { bindHooks')).to.equal(0);
     });
 
-    it('leaves the hooks of Prebid.js\'s own modules and of the shared libraries as they are', () => {
+    it('leaves the hooks of Prebid.js\'s own modules that send no request data out as they are', () => {
       expect(transform('modules/currency.ts', HOOKING)).to.not.include('__tdlHooks');
-      expect(transform('libraries/percentInView/percentInView.js', HOOKING)).to.not.include('__tdlHooks');
+      expect(transform('modules/dataControllerModule/index.js', HOOKING)).to.not.include('__tdlHooks');
+      expect(transform('libraries/consentManagement/cmUtils.ts', HOOKING)).to.not.include('__tdlHooks');
+    });
+
+    it('binds the hooks of a Prebid.js module that sends request data out, as prebid:<module>', () => {
+      const out = transform('modules/gptPreAuction.ts', HOOKING);
+      expect(out).to.include(`__tdlHooks0(startAuction, "before", fn, 19)`);
+      expect(/__bindHooks0\((\{.*?\})\);/s.exec(out)[1].replace(/\s/g, '')).to.equal(JSON.stringify({ components: [['prebid', 'gptPreAuction']] }));
+    });
+
+    it('binds the hooks of a shared library vendor modules use, as a library', () => {
+      const out = transform('libraries/percentInView/percentInView.js', HOOKING);
+      expect(/__bindHooks0\((\{.*?\})\);/s.exec(out)[1].replace(/\s/g, '')).to.equal(JSON.stringify({ library: true }));
+    });
+
+    it('binds the hooks of a Prebid.js module or library it has not classified, failing closed', () => {
+      expect(transform('modules/noSuchModule.js', HOOKING)).to.include('__tdlHooks0(startAuction, "before", fn, 19)');
+      expect(transform('libraries/noSuchLibrary/index.js', HOOKING)).to.include('__tdlHooks0(startAuction, "before", fn, 19)');
     });
 
     it('leaves a computed member and an optional call as they are', () => {

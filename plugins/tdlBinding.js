@@ -84,11 +84,36 @@ function receiversOfComponents(components) {
   return { components: oneParty ? receivers.slice(0, 1) : receivers };
 }
 
-// Whether a module's hooks on core functions are bound: a module that is a
-// party, from its metadata. Prebid.js's own modules, with no metadata, and the
-// shared libraries hook core as Prebid.js.
-function bindsHooks(receivers) {
-  return receivers.components != null && receivers.components.every(([moduleType]) => moduleType !== 'prebid');
+// Prebid.js's own modules and shared libraries that hook core functions and
+// send no request data out of Prebid.js. They work only in the page, for the
+// publisher, so their hooks see the data as core does. Each was checked for
+// ajax, fetch, sendBeacon, pixels, iframes, scripts and messages it sends, and
+// a shared library takes the class of the modules that use it. rtdModule,
+// userId and videoModule hand each receiver its own version themselves, so the
+// plugin leaves them as they are. gptPreAuction, which hands user data
+// segments to GPT, and the percentInView and vastTrackers libraries, which
+// vendor modules use, are receivers, and so is any module or library not
+// listed here.
+const PREBID_JS_HOOKS = {
+  modules: [
+    '_moduleMetadata', 'adChoices', 'bidResponseFilter', 'consentManagementGcm', 'consentManagementGpp',
+    'consentManagementTcf', 'consentManagementUsp', 'currency', 'dataControllerModule', 'dchain', 'debugging',
+    'dsaControl', 'fpdModule', 'multibid', 'nativeRendering', 'previousAuctionInfo', 'priceFloors', 'rules',
+    's2sTesting', 'safeRendering', 'schain', 'sizeMapping', 'sizeMappingV2', 'storageControl',
+  ],
+  libraries: ['consentManagement'],
+};
+
+// Whether a file's hooks on core functions are bound: a module that is a party
+// from its metadata, and any other module or library that isn't one of
+// Prebid.js's own above, failing closed.
+function bindsHooks(receivers, filename) {
+  if (receivers.library) {
+    const library = osPath.relative(LIBRARIES_DIR, filename).split(osPath.sep)[0];
+    return !PREBID_JS_HOOKS.libraries.includes(library);
+  }
+  return receivers.components.every(([moduleType, moduleName]) =>
+    moduleType !== 'prebid' || !PREBID_JS_HOOKS.modules.includes(moduleName));
 }
 
 // A module's own spec, test/spec/modules/<name>_spec.js, binds its getGlobal
@@ -165,7 +190,7 @@ function specHookReceiversOf(filename) {
   const moduleFile = moduleFileOf(filename);
   if (moduleFile == null || importsSelfScoped(moduleFile)) return null;
   const receivers = receiversOf(moduleFile);
-  return receivers != null && bindsHooks(receivers) && /\.(before|after|getHooks)\(/.test(fs.readFileSync(moduleFile, 'utf8')) ? receivers : null;
+  return receivers != null && bindsHooks(receivers, moduleFile) && /\.(before|after|getHooks)\(/.test(fs.readFileSync(moduleFile, 'utf8')) ? receivers : null;
 }
 
 function specReceiversOf(filename) {
@@ -187,7 +212,7 @@ module.exports = function (api) {
         const receivers = moduleReceivers ?? specGlobal ?? specHooks;
         if (receivers == null) return;
         const shared = moduleReceivers != null ? SHARED : specGlobal != null ? SPEC_SHARED : {};
-        const hookMethods = moduleReceivers != null ? (bindsHooks(moduleReceivers) ? HOOK_METHODS : [])
+        const hookMethods = moduleReceivers != null ? (bindsHooks(moduleReceivers, filename) ? HOOK_METHODS : [])
           : specHooks != null ? ['getHooks'] : [];
         const relFilename = osPath.relative(PREBID_ROOT, filename);
         const imports = program.get('body').filter((path) => path.isImportDeclaration());
@@ -273,3 +298,5 @@ module.exports.receiversOf = receiversOf;
 module.exports.receiversOfComponents = receiversOfComponents;
 module.exports.specReceiversOf = specReceiversOf;
 module.exports.specHookReceiversOf = specHookReceiversOf;
+module.exports.bindsHooks = bindsHooks;
+module.exports.PREBID_JS_HOOKS = PREBID_JS_HOOKS;
