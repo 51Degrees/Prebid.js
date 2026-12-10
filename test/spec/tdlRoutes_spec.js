@@ -26,6 +26,9 @@ import 'modules/prebidServerBidAdapter/index.js';
 import 'modules/yieldoneAnalyticsAdapter.js';
 import { buildGamVideoUrl } from 'modules/gamAdServerVideo.js';
 import { getNativeRenderingData } from 'src/native.js';
+import { getPPID } from 'src/adserver.js';
+import { init as initUserIds, setSubmoduleRegistry } from 'modules/userId/index.js';
+import 'modules/videoModule/index.js';
 import { filterBidData } from 'modules/dataControllerModule/index.js';
 import adapterManager from 'src/adapterManager.js';
 import { spec as livewrapped } from 'modules/livewrappedBidAdapter.js';
@@ -1151,6 +1154,89 @@ describe('TDL routes between modules', function () {
         // element and all, into the native response for the creative, in
         // every case.
         expect(JSON.stringify(data)).to.include('labeled.example');
+      });
+    });
+  });
+
+  // Route 7, the RTD module's event hooks and getTargetingData. A probe
+  // submodule records what each is handed in a whole auction with a labeled
+  // eid, segment, ad unit and bid. The hb_adomain value core copies into a
+  // bid's targeting (see route 1) is taken out before the check and counted
+  // apart.
+  describe('route 7, the RTD module\'s event hooks and getTargetingData', function () {
+    const HANDLERS = ['onAuctionInitEvent', 'onBidRequestEvent', 'onBidResponseEvent', 'onBidAcceptedEvent', 'onAuctionEndEvent', 'getTargetingData'];
+    const received = {};
+    const probe = {
+      name: 'tdlRouteEvents',
+      init: () => true,
+      ...Object.fromEntries(HANDLERS.map((handler) => [handler, (...args) => {
+        received[handler] = (received[handler] || '') + JSON.stringify(handler === 'getTargetingData' ? args[3] : args[0]);
+        return handler === 'getTargetingData' ? {} : undefined;
+      }])),
+    };
+    const withoutAdomain = (text) => text.replace(/"hb_adomain":"labeled\.example"/g, '');
+    before(function () {
+      rtdModule.attachRealTimeDataProvider(probe);
+    });
+    after(function () {
+      rtdModule.detachRealTimeDataProvider(probe);
+    });
+    [...WITHHELD, BOTH].forEach((outcome) => {
+      it(`hands each the labeled data only where both advertise, apart from the targeting copy, where ${outcome}`, async function () {
+        const terms = tdlVerify(sandbox, 'rtd:tdlRouteEvents', outcome, ['tdlRouteA']);
+        HANDLERS.forEach((handler) => delete received[handler]);
+        config.setConfig({ realTimeData: { auctionDelay: 0, dataProviders: [{ name: 'tdlRouteEvents', waitForIt: false }] } });
+        rtdModule.init(config);
+        await wholeAuction(terms, { withBid: true });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        HANDLERS.forEach((handler) => {
+          expect(received[handler], handler).to.be.a('string');
+          expect(withoutAdomain(received[handler]).includes('labeled.example'), handler).to.equal(outcome === BOTH);
+        });
+      });
+    });
+  });
+
+  // Route 7, the video module and the user ID module. The video module hands
+  // the player its own version of a video bid when core renders it. The user ID
+  // module reads the IDs it takes the PPID from in its own version, and the
+  // PPID goes to the ad server. User ID submodules are handed their settings,
+  // consent and stored ID only, so no request data reaches them through it.
+  describe('route 7, the video module and the user ID module', function () {
+    describe('the video module, the bid it hands the player', function () {
+      route('prebid:videoModule', (terms) => {
+        const renderBid = sandbox.spy();
+        sandbox.stub(getGlobal(), 'videoModule').value({ renderBid });
+        sandbox.stub(auctionManager.index, 'getAdUnit').returns({ video: { divId: 'div1' } });
+        doRender({
+          bidResponse: { mediaType: 'video', adUnitId: 'unit', vastXml: '<VAST/>', meta: labeled(terms, { advertiserDomains: ['labeled.example'] }) },
+          renderFn: () => {},
+          resizeFn: () => {},
+          doc: document,
+        });
+        expect(renderBid.calledOnce).to.equal(true);
+        return JSON.stringify(renderBid.args[0][1]).includes('labeled.example');
+      });
+    });
+
+    describe('the user ID module, the PPID it hands the ad server', function () {
+      const PPID = 'labeledexample0123456789abcdef';
+      let idTerms;
+      const submodule = {
+        name: 'tdlRouteIds',
+        getId: () => ({ id: PPID }),
+        decode: (value) => ({ tdlRouteIds: value }),
+        eids: { tdlRouteIds: { source: 'labeled.example', atype: 1, getValue: (value) => value, getEidExt: () => ({ tdl: [idTerms] }) } },
+      };
+      route('prebid:userId', async (terms) => {
+        idTerms = terms;
+        initUserIds(config);
+        setSubmoduleRegistry([submodule]);
+        config.setConfig({ userSync: { ppid: 'labeled.example', userIds: [{ name: 'tdlRouteIds', value: { tdlRouteIds: PPID } }] } });
+        await getGlobal().getUserIdsAsync();
+        const eids = getGlobal().getUserIdsAsEids();
+        expect(JSON.stringify(eids)).to.include('labeled.example');
+        return getPPID() === PPID;
       });
     });
   });
