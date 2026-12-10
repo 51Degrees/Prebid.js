@@ -1,4 +1,4 @@
-import adapterManager from './adapterManager.js';
+import adapterManager, { versionCallbacksWith } from './adapterManager.js';
 import { config } from './config.js';
 import { getRefererInfo } from './refererDetection.js';
 import { deepClone, isPlainObject, mergeDeep } from './utils.js';
@@ -1347,3 +1347,6 @@ adapterManager.makeBidRequests.after(installed.applyToImps);
  * test can put a rule with its own dictionary in their place.
  */
 export const tdlControl = { viewFor: installed.viewFor, versionFor: installed.versionFor, writeScopeFor: installed.writeScopeFor };
+
+// A bidder's callbacks, such as onBidWon, are handed the bidder's own version.
+versionCallbacksWith((bidder, param) => tdlControl.versionFor(MODULE_TYPE_BIDDER, bidder, param));

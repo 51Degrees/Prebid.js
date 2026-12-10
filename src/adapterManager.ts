@@ -1174,11 +1174,23 @@ function invokeBidderMethod(bidder, method, spec, fn, ...params) {
   }
 }
 
+// What a bidder's callback is handed in place of `param`: the bidder's own
+// version under the TDL rule, which core sets at load.
+let callbackVersion: (bidder: string, param: unknown) => unknown = (bidder, param) => param;
+
+/**
+ * Sets how a bidder's callbacks are handed their parameter, see
+ * `src/tdlControl.js`.
+ */
+export function versionCallbacksWith(version: (bidder: string, param: unknown) => unknown) {
+  callbackVersion = version;
+}
+
 function tryCallBidderMethod(bidder, method, param) {
   if (param?.source !== S2S.SRC) {
     const target = getBidderMethod(bidder, method);
     if (target != null) {
-      invokeBidderMethod(bidder, method, ...target, param);
+      invokeBidderMethod(bidder, method, ...target, callbackVersion(bidder, param));
     }
   }
 }

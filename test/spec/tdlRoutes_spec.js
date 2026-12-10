@@ -998,19 +998,13 @@ describe('TDL routes between modules', function () {
       onAdRenderSucceeded: (terms) => adapterManager.callAdRenderSucceededBidder(RECEIVER, bidFor(terms)),
       onIntervention: (terms) => adapterManager.callOnInterventionBidder(RECEIVER, bidFor(terms), { reason: 'test' }),
     };
-    // Stopped on this route. Core calls each method with the parameter as it
-    // is (src/adapterManager.ts tryCallBidderMethod), so the labeled element
-    // arrives in every case. These record that until it is ruled on. See the
-    // item's status.md.
     Object.entries(CALLS).forEach(([method, call]) => {
-      describe(`${method}, as it is today: the bidder gets the labeled element in every case`, function () {
-        [...WITHHELD, BOTH].forEach((outcome) => {
-          it(`where ${outcome}`, function () {
-            const terms = tdlVerify(sandbox, RECEIVER, outcome);
-            delete called[method];
-            call(terms);
-            expect(called[method]).to.include('labeled.example');
-          });
+      describe(method, function () {
+        route(RECEIVER, (terms) => {
+          delete called[method];
+          call(terms);
+          expect(called[method]).to.be.a('string');
+          return called[method].includes('labeled.example');
         });
       });
     });
