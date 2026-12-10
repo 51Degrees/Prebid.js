@@ -1,0 +1,205 @@
+import adapterManager from './adapterManager.js';
+import { MODULE_TYPE_BIDDER } from './activities/modules.js';
+import { auctionManager } from './auctionManager.js';
+import { config } from './config.js';
+import * as events from './events.js';
+import { getGlobal } from './prebidGlobal.js';
+import { targeting } from './targeting.js';
+import { NO_RECEIVER } from './tdlControl.js';
+import { tdlScope } from './tdlScope.js';
+
+/**
+ * A module's reads of the data Prebid.js shares between modules, bound to the
+ * module when the bundle is built. `plugins/tdlBinding.js` replaces a module's
+ * imports of the configuration, the events, the auction manager, the targeting
+ * and the page's global with the views made here, so the module's own source
+ * is unchanged.
+ *
+ * A view gives each read the receiver's version, as `src/tdlScope.js` does,
+ * and every other member is the shared object's own, so a module still writes
+ * the configuration, emits events and calls the page's global as before.
+ *
+ * The receiver of a read is decided when the read is made:
+ * - a module with one component reads as that component;
+ * - a module with several, such as a bidder with aliases, reads as the bidder
+ *   core is running, where that is one of them, and otherwise gets the version
+ *   with every labeled element left out;
+ * - a shared library reads as the bidder core is running, and otherwise gets
+ *   the version with every labeled element left out.
+ */
+
+// One scope for each receiver, made when the receiver first reads.
+const scopes = new Map();
+function scopeOf([moduleType, moduleName]) {
+  const key = `${moduleType}\u0000${moduleName}`;
+  if (!scopes.has(key)) {
+    scopes.set(key, tdlScope(moduleType, moduleName));
+  }
+  return scopes.get(key);
+}
+
+const NONE = [NO_RECEIVER, ''];
+
+// The bidder core is running, where it is one of `bidders` or an alias of one
+// of them. Its own code is used, as `tdlScope` does for an alias.
+function runningBidder(bidders) {
+  const current = config.getCurrentBidder();
+  if (current == null) {
+    return undefined;
+  }
+  if (bidders == null || bidders.includes(current) || bidders.includes(adapterManager.resolveAlias(current))) {
+    return current;
+  }
+  return undefined;
+}
+
+function receiverOf(receivers) {
+  if (receivers.library) {
+    return () => {
+      const bidder = runningBidder();
+      return bidder == null ? NONE : [MODULE_TYPE_BIDDER, bidder];
+    };
+  }
+  const components = receivers.components;
+  if (components.length === 1) {
+    const only = components[0];
+    return () => only;
+  }
+  const bidders = components
+    .filter(([moduleType]) => moduleType === MODULE_TYPE_BIDDER)
+    .map(([, moduleName]) => moduleName);
+  return () => {
+    const bidder = runningBidder(bidders);
+    return bidder == null ? NONE : [MODULE_TYPE_BIDDER, bidder];
+  };
+}
+
+// A view of `target` whose `reads` are the receiver's and whose every other
+// member is the target's own. A function is called on the target, and a write
+// goes to the target.
+function passThrough(target, reads) {
+  return new Proxy(target, {
+    get(object, key) {
+      if (Object.prototype.hasOwnProperty.call(reads, key)) {
+        return reads[key]();
+      }
+      const value = Reflect.get(object, key);
+      return typeof value === 'function' ? value.bind(object) : value;
+    },
+    set(object, key, value) {
+      return Reflect.set(object, key, value);
+    },
+  });
+}
+
+// A member of the scope chosen when it is read. A method chooses the scope
+// again at each call, so a module that keeps the method, such as
+// `const getConfig = config.getConfig`, still reads as the receiver of the
+// call.
+const memberOf = (pick, path) => path.reduce((value, key) => value?.[key], pick());
+const scoped = (pick, path) => () => {
+  const member = memberOf(pick, path);
+  return typeof member === 'function' ? (...args) => memberOf(pick, path)(...args) : member;
+};
+
+const CONFIG_READS = ['getConfig', 'getAnyConfig', 'readConfig', 'readAnyConfig', 'getBidderConfig'];
+const TARGETING_READS = ['getWinningBids', 'getAllTargeting'];
+const AUCTION_MANAGER_READS = [
+  'getBidsRequested',
+  'getBidsReceived',
+  'getAllWinningBids',
+  'getNoBids',
+  'getAdUnits',
+  'getAllBidsForAdUnitCode',
+  'findBidByAdId',
+  'getAuctions',
+  'onExpiry',
+];
+const INDEX_READS = ['getAuction', 'getAdUnit', 'getMediaTypes', 'getBidderRequest', 'getBidRequest', 'getOrtb2'];
+// The page's global members that read request data. Every other member is
+// the global's own, as it is on `window` for any code on the page.
+const GLOBAL_READS = [
+  'getUserIds',
+  'getUserIdsAsEids',
+  'getUserIdsAsEidBySource',
+  'getUserIdsAsync',
+  'refreshUserIds',
+  'getBidResponses',
+  'getBidResponsesForAdUnitCode',
+  'getNoBids',
+  'getNoBidsForAdUnitCode',
+  'getAllWinningBids',
+  'getAllPrebidWinningBids',
+  'getHighestCpmBids',
+  'getHighestUnusedBidResponseForAdUnitCode',
+  'getAdserverTargeting',
+  'getAdserverTargetingForAdUnitCode',
+  'getAdserverTargetingForAdUnitCodeStr',
+  'getBidResponseByAdId',
+  'getConsentMetadata',
+  'getEvents',
+  'getConfig',
+  'readConfig',
+  'onEvent',
+  'offEvent',
+  'requestBids',
+  'adUnits',
+];
+const EVENT_READS = ['on', 'off', 'listen', 'getEvents'];
+
+const readsOf = (pick, path, names) => Object.fromEntries(names.map((name) => [name, scoped(pick, path.concat(name))]));
+
+function eventsView(pick) {
+  // The scope a handler was given to, so that it is taken off the same one.
+  const registeredWith = new WeakMap();
+  const register = (method) => (event, handler, ...rest) => {
+    const scope = pick();
+    if (typeof handler === 'function') {
+      registeredWith.set(handler, scope);
+    }
+    return scope.events[method](event, handler, ...rest);
+  };
+  const own = {
+    on: () => register('on'),
+    listen: () => register('listen'),
+    off: () => (event, handler, ...rest) => (registeredWith.get(handler) || pick()).events.off(event, handler, ...rest),
+    getEvents: () => (...args) => pick().events.getEvents(...args),
+  };
+  const view = {};
+  Object.keys(events).forEach((key) => Object.defineProperty(view, key, {
+    enumerable: true,
+    get: () => EVENT_READS.includes(key) ? own[key]() : events[key],
+  }));
+  return view;
+}
+
+/**
+ * The views of the shared objects for a module or library.
+ *
+ * @param {{components: Array<[string, string]>}|{library: true}} receivers the
+ *        components a module is a receiver as, from its metadata, or a shared
+ *        library
+ * @returns {Object} the views `plugins/tdlBinding.js` puts in place of the
+ *          module's imports
+ */
+export function bindReads(receivers) {
+  const receiver = receiverOf(receivers);
+  const pick = () => scopeOf(receiver());
+  const pbjsViews = new WeakMap();
+  return {
+    config: passThrough(config, readsOf(pick, ['config'], CONFIG_READS)),
+    events: eventsView(pick),
+    targeting: passThrough(targeting, readsOf(pick, ['targeting'], TARGETING_READS)),
+    auctionManager: passThrough(auctionManager, Object.assign(
+      readsOf(pick, ['auctionManager'], AUCTION_MANAGER_READS),
+      { index: () => passThrough(auctionManager.index, readsOf(pick, ['auctionManager', 'index'], INDEX_READS)) },
+    )),
+    getGlobal: () => {
+      const global = getGlobal();
+      if (!pbjsViews.has(global)) {
+        pbjsViews.set(global, passThrough(global, readsOf(pick, ['pbjs'], GLOBAL_READS)));
+      }
+      return pbjsViews.get(global);
+    },
+  };
+}

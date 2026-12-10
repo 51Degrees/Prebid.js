@@ -13,6 +13,13 @@ function receiverCode(moduleType, moduleName) {
 }
 
 /**
+ * The receiver type of a read that is no one receiver's, such as a shared
+ * library's read outside any bidder's run. Its version leaves out every labeled
+ * element, whatever the dictionary lists.
+ */
+export const NO_RECEIVER = 'none';
+
+/**
  * Keeps data created under a terms document from any party that has not agreed
  * those terms with the publisher, using a dictionary of agreed pairs built at
  * release time and inlined into the bundle. Nothing is fetched in the page.
@@ -1056,9 +1063,11 @@ export function tdlControlFactory({
   // tested as `allowedForBidder`, because a bidder's data can go on to a Prebid
   // Server host that carries it, so the bidder and every such host must be paired,
   // not the bidder alone. Every other kind of module is tested by its receiver code.
-  const allowedFor = (moduleType, moduleName) => moduleType === MODULE_TYPE_BIDDER
-    ? allowedForBidder(moduleName)
-    : (terms) => permits(receiverCode(moduleType, moduleName), terms);
+  const allowedFor = (moduleType, moduleName) => moduleType === NO_RECEIVER
+    ? () => false
+    : moduleType === MODULE_TYPE_BIDDER
+      ? allowedForBidder(moduleName)
+      : (terms) => permits(receiverCode(moduleType, moduleName), terms);
 
   const biddersOf = (adUnits) => [].concat(...(adUnits || []).map((adUnit) => adUnit.bids || []))
     .map((bid) => bid.bidder)
