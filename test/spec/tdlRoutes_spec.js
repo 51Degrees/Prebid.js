@@ -6,9 +6,10 @@ import { config } from 'src/config.js';
 import { EVENTS } from 'src/constants.js';
 import { auctionManager } from 'src/auctionManager.js';
 import { getGlobal } from 'src/prebidGlobal.js';
-import { getHook } from 'src/hook.js';
 import { getStorageManager } from 'src/storageManager.js';
 import { startAuction } from 'src/prebid.js';
+import { processBidderRequests } from 'src/adapters/bidderFactory.js';
+import { callPrebidCache } from 'src/videoCache.js';
 import adapterManager from 'src/adapterManager.js';
 import { spec as livewrapped } from 'modules/livewrappedBidAdapter.js';
 import { spec as eplanning } from 'modules/eplanningBidAdapter.js';
@@ -17,7 +18,7 @@ import { onBidResponseEvent as mileOnBidResponse } from 'modules/mileRtdProvider
 import yandexAnalytics, { EVENTS_TO_TRACK } from 'modules/yandexAnalyticsAdapter.js';
 import { getUserSyncs as mgidUserSyncs } from 'libraries/mgidUtils/mgidUtils.js';
 import * as rtdModule from 'modules/rtdModule/index.js';
-import { bindReads } from 'src/tdlBinding.js';
+import { bindHooks, bindReads } from 'src/tdlBinding.js';
 import 'modules/genericAnalyticsAdapter.js';
 import 'modules/appnexusBidAdapter.js';
 import 'modules/ixBidAdapter.js';
@@ -37,8 +38,9 @@ import 'modules/ixBidAdapter.js';
 //   closed and the receiver gets nothing labeled
 // - both advertise it, so the data arrives
 //
-// The routes the binding cannot cover are at the end. Each shows what a
-// module gets there, measured, rather than assumed.
+// Core hooks registered by vendor modules follow the same four cases, and
+// then what a hook's writes do. Browser storage, a stated limit, is at the end,
+// measured rather than assumed.
 
 const PUBLISHER = 'publisher.example';
 const WITHHELD = ['the receiver does not advertise the TDL', 'the publisher does not advertise the TDL', 'the check cannot decide'];
@@ -48,13 +50,15 @@ let count = 0;
 // The outcome of TDL-Verify for one test, as the inlined dictionary and the
 // page domain. Each test names a TDL of its own, because the rule keeps what
 // it reads of a TDL for the life of the page.
-function tdlVerify(sandbox, receiver, outcome) {
+// `others` are receivers the publisher pairs for the TDL wherever the check
+// can decide, so a test can show the receiver doesn't get what they're given.
+function tdlVerify(sandbox, receiver, outcome, others = []) {
   const terms = `https://terms.example/route/${++count}.txt`;
   const entries = {
-    [WITHHELD[0]]: { [terms]: { [PUBLISHER]: ['someone-else'] } },
-    [WITHHELD[1]]: { [terms]: { 'other-publisher.example': [receiver] } },
+    [WITHHELD[0]]: { [terms]: { [PUBLISHER]: ['someone-else', ...others] } },
+    [WITHHELD[1]]: { [terms]: Object.assign({ 'other-publisher.example': [receiver] }, others.length > 0 ? { [PUBLISHER]: others } : {}) },
     [WITHHELD[2]]: {},
-    [BOTH]: { [terms]: { [PUBLISHER]: [receiver] } },
+    [BOTH]: { [terms]: { [PUBLISHER]: [receiver, ...others] } },
   };
   sandbox.replace(dictionary, 'TDL_DICTIONARY', entries[outcome]);
   const real = refererDetection.getRefererInfo;
@@ -85,14 +89,14 @@ describe('TDL routes between modules', function () {
 
   // Runs the four cases for one route. `arrives(terms)` does what the route
   // does and answers whether the labeled data reached the receiver.
-  function route(receiver, arrives) {
+  function route(receiver, arrives, others) {
     WITHHELD.forEach((outcome) => {
       it(`gives ${receiver} nothing labeled where ${outcome}`, async function () {
-        expect(await arrives(tdlVerify(sandbox, receiver, outcome))).to.equal(false);
+        expect(await arrives(tdlVerify(sandbox, receiver, outcome, others))).to.equal(false);
       });
     });
     it(`gives ${receiver} the labeled data where ${BOTH}`, async function () {
-      expect(await arrives(tdlVerify(sandbox, receiver, BOTH))).to.equal(true);
+      expect(await arrives(tdlVerify(sandbox, receiver, BOTH, others))).to.equal(true);
     });
   }
 
@@ -345,26 +349,180 @@ describe('TDL routes between modules', function () {
   // Routes the binding does not cover. Each test measures what a module gets
   // there with the receiver not paired. Labeled data arriving is the measured
   // fact that the route is open.
-  describe('routes the binding does not cover', function () {
-    it('a module that hooks startAuction gets the request with labeled data it is not paired for', async function () {
-      const terms = tdlVerify(sandbox, 'rtd:hooking', WITHHELD[0]);
-      let seen;
-      const hookFn = function (next, options) {
-        seen = options.ortb2Fragments?.global?.user?.ext?.eids;
+  // A vendor module's hook on a core function, as the build binds it: the
+  // plugin turns each `x.before(fn, priority)`, `x.after(fn, priority)` and
+  // `x.getHooks(options)` in a module that is a party into this call, with the
+  // module's receivers from its metadata.
+  const asModule = (components) => bindHooks({ components });
+
+  // Registers `probe` on `hookable` as the module would, with an observer that
+  // runs right after it, unbound, as the next hook or core would, and records
+  // what the module passed on. The observer stops the call, so core's own
+  // function doesn't run for a before hook.
+  function withHook(components, hookable, kind, probe, run) {
+    const hooks = asModule(components);
+    const passedOn = {};
+    const observer = function (next, ...args) {
+      passedOn.args = args;
+      if (kind === 'before') {
         next.bail();
-      };
-      getHook('startAuction').before(hookFn, 1000);
-      try {
-        startAuction({
-          adUnits: [],
-          ortb2Fragments: { global: { user: { ext: { eids: [labeled(terms, { source: 'labeled.example', uids: [{ id: 'l' }] })] } } }, bidder: {} },
-        });
-      } finally {
-        getHook('startAuction').getHooks({ hook: hookFn }).remove();
+      } else {
+        next(...args);
       }
-      expect((seen || []).map((eid) => eid.source)).to.deep.equal(['labeled.example']);
+    };
+    hooks(hookable, kind, probe, 1000);
+    hookable[kind](observer, 999);
+    try {
+      run();
+    } finally {
+      expect(hooks(hookable, 'getHooks', { hook: probe }).length).to.equal(1);
+      hooks(hookable, 'getHooks', { hook: probe }).remove();
+      hookable.getHooks({ hook: observer }).remove();
+    }
+    return passedOn.args;
+  }
+
+  const eidOf = (terms, source) => labeled(terms, { source, uids: [{ id: source }] });
+  const sources = (eids) => (eids || []).map((eid) => eid.source);
+  const fragments = (terms) => ({ global: { user: { ext: { eids: [eidOf(terms, 'labeled.example'), { source: 'plain.example', uids: [{ id: 'p' }] }] } } }, bidder: {} });
+  const AD_UNITS = [{ code: 'slot', mediaTypes: { banner: { sizes: [[300, 250]] } }, bids: [{ bidder: 'appnexus', params: { placementId: 1 } }] }];
+
+  // Each hook a vendor module registers on a core function, by the function
+  // and by before or after. MEASURED by the plugin's rewrite of every
+  // `.before(`, `.after(` and `.getHooks(` call in the vendor files (only
+  // these five modules have any).
+  const HOOKS = [
+    {
+      name: 'startAuction, before (encypher x2, stackup, transfon x2)',
+      modules: [['rtd', 'encypher'], ['rtd', 'stackupRtd'], ['rtd', 'transfonSecurity']],
+      hookable: startAuction,
+      kind: 'before',
+      run: (terms) => startAuction({ adUnits: [], ortb2Fragments: fragments(terms) }),
+      read: ([options]) => sources(options?.ortb2Fragments?.global?.user?.ext?.eids),
+    },
+    {
+      name: 'makeBidRequests, before (transfon)',
+      modules: [['rtd', 'transfonSecurity']],
+      hookable: adapterManager.makeBidRequests,
+      kind: 'before',
+      run: (terms) => adapterManager.makeBidRequests(AD_UNITS, 1, 'auction', 1000, [], fragments(terms)),
+      read: (args) => sources(args[5]?.global?.user?.ext?.eids),
+    },
+    {
+      name: 'makeBidRequests, after, with appnexus paired for the TDL (transfon)',
+      modules: [['rtd', 'transfonSecurity']],
+      others: ['appnexus'],
+      hookable: adapterManager.makeBidRequests,
+      kind: 'after',
+      run: (terms) => adapterManager.makeBidRequests(AD_UNITS, 1, 'auction', 1000, [], fragments(terms)),
+      read: ([requests]) => (requests || []).flatMap((request) => sources(request.ortb2?.user?.ext?.eids)),
+    },
+    {
+      name: 'processBidderRequests, before (raveltech)',
+      modules: [['rtd', 'raveltech']],
+      hookable: processBidderRequests,
+      kind: 'before',
+      run: (terms) => processBidderRequests({ code: 'appnexus' }, [{ bidId: 'b1', userIdAsEids: [eidOf(terms, 'labeled.example')] }],
+        { bidderCode: 'appnexus', ortb2: fragments(terms).global }, () => {}, (fn) => fn, {}),
+      read: (args) => sources(args[2]?.ortb2?.user?.ext?.eids).concat(sources(args[1]?.[0]?.userIdAsEids)),
+    },
+    {
+      name: 'callPrebidCache, before (magnite analytics)',
+      modules: [['analytics', 'magnite']],
+      hookable: callPrebidCache,
+      kind: 'before',
+      run: (terms) => callPrebidCache({}, { adId: 'b1', bidder: 'appnexus', signal: labeled(terms, { id: 'labeled' }) }, () => {}, {}),
+      read: (args) => args[1]?.signal?.id === 'labeled' ? ['labeled.example'] : [],
+    },
+  ];
+
+  describe('core hooks registered by vendor modules, as the build binds them', function () {
+    HOOKS.forEach((hook) => {
+      hook.modules.forEach(([moduleType, moduleName]) => {
+        describe(`${hook.name}, as ${moduleType}:${moduleName}`, function () {
+          route(`${moduleType}:${moduleName}`, (terms) => {
+            let seen;
+            withHook([[moduleType, moduleName]], hook.hookable, hook.kind, function (next, ...args) {
+              seen = hook.read(args);
+              next(...args);
+            }, () => hook.run(terms));
+            return seen.includes('labeled.example');
+          }, hook.others);
+        });
+      });
     });
 
+    it('gives a module the real arguments, and keeps what it passes on, where nothing is labeled', function () {
+      tdlVerify(sandbox, 'rtd:transfonSecurity', WITHHELD[0]);
+      const options = { adUnits: [], ortb2Fragments: { global: { user: { ext: { eids: [{ source: 'plain.example', uids: [{ id: 'p' }] }] } } }, bidder: {} } };
+      let given;
+      const passed = withHook([['rtd', 'transfonSecurity']], startAuction, 'before', function (next, received) {
+        given = received;
+        received.ortb2Fragments.global.user.ext.eids = [];
+        next(received);
+      }, () => startAuction(options));
+      expect(given).to.equal(options);
+      expect(passed[0].ortb2Fragments.global.user.ext.eids).to.deep.equal([]);
+    });
+  });
+
+  describe('a hook\'s writes, where data carries a TDL the module is not paired for', function () {
+    it('lands a write to what the module could see, and keeps the labeled element it could not', function () {
+      const terms = tdlVerify(sandbox, 'rtd:transfonSecurity', WITHHELD[0]);
+      const options = { adUnits: [], ortb2Fragments: fragments(terms) };
+      const passed = withHook([['rtd', 'transfonSecurity']], startAuction, 'before', function (next, received) {
+        received.ortb2Fragments.global.user.ext.eids.push({ source: 'added.example', uids: [{ id: 'a' }] });
+        received.ortb2Fragments.global.site = { page: 'https://publisher.example/' };
+        next(received);
+      }, () => startAuction(options));
+      expect(passed[0]).to.equal(options);
+      expect(sources(passed[0].ortb2Fragments.global.user.ext.eids)).to.have.members(['labeled.example', 'plain.example', 'added.example']);
+      expect(passed[0].ortb2Fragments.global.site.page).to.equal('https://publisher.example/');
+    });
+
+    it('keeps the labeled element where the module empties the list that holds it', function () {
+      const terms = tdlVerify(sandbox, 'rtd:transfonSecurity', WITHHELD[0]);
+      const passed = withHook([['rtd', 'transfonSecurity']], startAuction, 'before', function (next, received) {
+        received.ortb2Fragments.global.user.ext.eids = [];
+        next(received);
+      }, () => startAuction({ adUnits: [], ortb2Fragments: fragments(terms) }));
+      expect(sources(passed[0].ortb2Fragments.global.user.ext.eids)).to.deep.equal(['labeled.example']);
+    });
+
+    it('keeps the labeled element where the module passes on a new object in place of the argument', function () {
+      const terms = tdlVerify(sandbox, 'rtd:transfonSecurity', WITHHELD[0]);
+      const passed = withHook([['rtd', 'transfonSecurity']], startAuction, 'before', function (next, received) {
+        next({ adUnits: [], ortb2Fragments: { global: { user: { ext: { eids: [] } }, site: { page: 'new' } }, bidder: {} } });
+      }, () => startAuction({ adUnits: [], ortb2Fragments: fragments(terms) }));
+      expect(sources(passed[0].ortb2Fragments.global.user.ext.eids)).to.deep.equal(['labeled.example']);
+      expect(passed[0].ortb2Fragments.global.site.page).to.equal('new');
+    });
+
+    it('measures what passes on where transfon drops every bid request and one carries labeled data meant for appnexus', function () {
+      const terms = tdlVerify(sandbox, 'rtd:transfonSecurity', WITHHELD[0], ['appnexus']);
+      const passed = withHook([['rtd', 'transfonSecurity']], adapterManager.makeBidRequests, 'after', function (next) {
+        next([]);
+      }, () => adapterManager.makeBidRequests(AD_UNITS, 1, 'auction', 1000, [], fragments(terms)));
+      // The labeled eid can't be removed, so a stand in for the dropped
+      // request holds it, and nothing else, and passes on to core.
+      expect(passed[0].length).to.equal(1);
+      expect(Object.keys(passed[0][0]).sort()).to.deep.equal(['bids', 'ortb2']);
+      expect(passed[0][0].ortb2).to.deep.equal({});
+      expect(passed[0][0].bids.length).to.equal(1);
+      expect(Object.keys(passed[0][0].bids[0])).to.deep.equal(['ortb2']);
+      expect(sources(passed[0][0].bids[0].ortb2.user.ext.eids)).to.deep.equal(['labeled.example']);
+    });
+
+    it('passes on transfon\'s empty list where nothing in the requests is labeled', function () {
+      tdlVerify(sandbox, 'rtd:transfonSecurity', WITHHELD[0], ['appnexus']);
+      const passed = withHook([['rtd', 'transfonSecurity']], adapterManager.makeBidRequests, 'after', function (next) {
+        next([]);
+      }, () => adapterManager.makeBidRequests(AD_UNITS, 1, 'auction', 1000, [], { global: {}, bidder: {} }));
+      expect(passed[0]).to.deep.equal([]);
+    });
+  });
+
+  describe('a stated limit, browser storage', function () {
     it('a module that reads browser storage gets what another module wrote there, labeled or not', function () {
       const terms = tdlVerify(sandbox, 'rtd:tdlRouteReader', WITHHELD[0]);
       const writer = getStorageManager({ moduleType: 'rtd', moduleName: 'tdlRouteWriter' });
@@ -377,30 +535,6 @@ describe('TDL routes between modules', function () {
       } finally {
         writer.removeDataFromLocalStorage(key);
       }
-    });
-
-    it('a module that hooks makeBidRequests after core sees another bidder\'s paired labeled data', function () {
-      const terms = tdlVerify(sandbox, 'appnexus', BOTH);
-      let seen;
-      const hookFn = function (next, requests) {
-        seen = requests;
-        next(requests);
-      };
-      adapterManager.makeBidRequests.after(hookFn);
-      try {
-        adapterManager.makeBidRequests([{
-          code: 'slot',
-          mediaTypes: { banner: { sizes: [[300, 250]] } },
-          bids: [{ bidder: 'appnexus', params: { placementId: 1 } }],
-        }], 1, 'auction', 1000, [], {
-          global: { user: { ext: { eids: [labeled(terms, { source: 'labeled.example', uids: [{ id: 'l' }] })] } } },
-          bidder: {},
-        });
-      } finally {
-        adapterManager.makeBidRequests.getHooks({ hook: hookFn }).remove();
-      }
-      const appnexus = seen.find((request) => request.bidderCode === 'appnexus');
-      expect(appnexus.ortb2.user.ext.eids.map((eid) => eid.source)).to.deep.equal(['labeled.example']);
     });
   });
 });
