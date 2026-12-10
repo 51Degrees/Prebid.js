@@ -8,7 +8,7 @@ import { getGlobal } from 'src/prebidGlobal.js';
 import { tdlControl, tdlControlFactory } from 'src/tdlControl.js';
 import { medianetRtdModule } from 'modules/medianetRtdProvider.js';
 import { createRtdSubmodule } from 'modules/humansecurityMalvDefenseRtdProvider.js';
-import { mileRtdSubmodule, onBidResponseEvent as mileOnBidResponse } from 'modules/mileRtdProvider.js';
+import { onBidResponseEvent as mileOnBidResponse } from 'modules/mileRtdProvider.js';
 
 // RTD submodules that read shared request data themselves get their own
 // version of it, with every element that names terms the submodule and the
@@ -142,13 +142,18 @@ describe('RTD submodule reads of shared request data', function () {
       expect(snapshotOf.args[0][0].adUnits[0].ortb2Imp.ext).to.deep.equal({});
     });
 
-    it('gives its targeting for a labeled ad unit to the auction, not to its copy', async function () {
+    it('writes its targeting onto the auction\'s own ad unit when nothing is labeled', async function () {
+      const adUnit = { code: 'slot' };
+      auctionManager.index.getAuction.returns({
+        getAdUnitCodes: () => ['slot'],
+        getAdUnits: () => [adUnit],
+        getBidRequests: () => [],
+        getBidsReceived: () => [],
+      });
       window.mileRtdRuntime = { getMileTargetingByAdUnit: () => ({ slot: 'segA' }) };
       mileOnBidResponse({ adUnitCode: 'slot', auctionId: 'a1' }, {}, {});
       await new Promise((resolve) => setTimeout(resolve, 0));
-      // The RTD module writes this answer onto the auction's own ad units.
-      expect(mileRtdSubmodule.getTargetingData(['slot'], {}, {}, { auctionId: 'a1' }))
-        .to.deep.equal({ slot: { mile_rtd: 'segA' } });
+      expect(adUnit.adserverTargeting).to.deep.equal({ mile_rtd: 'segA' });
     });
 
     it('reads the labeled data where it is paired', function () {
