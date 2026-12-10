@@ -23,6 +23,8 @@ import { isRendererAllowed } from 'src/utils/renderers.js';
 import { videoBidRequiresRenderer } from 'src/video.js';
 import { buildActivityParams } from 'src/activities/params.js';
 import 'modules/prebidServerBidAdapter/index.js';
+import 'modules/yieldoneAnalyticsAdapter.js';
+import { buildGamVideoUrl } from 'modules/gamAdServerVideo.js';
 import { filterBidData } from 'modules/dataControllerModule/index.js';
 import adapterManager from 'src/adapterManager.js';
 import { spec as livewrapped } from 'modules/livewrappedBidAdapter.js';
@@ -1057,6 +1059,53 @@ describe('TDL routes between modules', function () {
         expect(deletion.tdlRouteB.join()).to.not.include('labeled.example');
         expect(deletion.tdlRouteA.length).to.equal(1);
         return deletion.tdlRouteA[0].includes('labeled.example');
+      });
+    });
+  });
+
+  // Route 5. Targeting, end to end, after a whole auction whose bid carries a
+  // TDL in its meta. yieldone's analytics adapter reads the targeting at
+  // auction end and sends it, and gamAdServerVideo builds the ad server's
+  // address from it. Both as shipped.
+  //
+  // Stopped on this route. Where the module isn't paired, the labeled
+  // advertiser domain still reaches it as the hb_adomain value core copied
+  // into the bid's targeting (src/auction.ts 1062 and 879), and nowhere else.
+  // These record that, four ways, until it is ruled on. See the item's
+  // status.md.
+  describe('route 5, targeting end to end, as it is today', function () {
+    const withoutAdomain = (text) => text
+      .replace(/"hb_adomain":"labeled\.example"/g, '')
+      .replace(/hb_adomain=labeled\.example/g, '');
+
+    describe('yieldoneAnalyticsAdapter, what it sends', function () {
+      afterEach(function () {
+        adapterManager.getAnalyticsAdapter('yieldone')?.adapter.disableAnalytics();
+      });
+      [...WITHHELD, BOTH].forEach((outcome) => {
+        it(`where ${outcome}`, async function () {
+          const terms = tdlVerify(sandbox, 'analytics:yieldone', outcome, ['tdlRouteA']);
+          const before = server.requests.length;
+          adapterManager.enableAnalytics({ provider: 'yieldone', options: { pubId: '1', url: 'https://yieldone.example/stat' } });
+          await wholeAuction(terms, { withBid: true });
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          const sent = server.requests.slice(before).filter((request) => request.url.startsWith('https://yieldone.example/'))
+            .map((request) => String(request.requestBody)).join();
+          expect(sent).to.include('"hb_adomain":"labeled.example"');
+          expect(withoutAdomain(sent).includes('labeled.example')).to.equal(outcome === BOTH);
+        });
+      });
+    });
+
+    describe('gamAdServerVideo, the address it builds', function () {
+      [...WITHHELD, BOTH].forEach((outcome) => {
+        it(`where ${outcome}`, async function () {
+          const terms = tdlVerify(sandbox, 'prebid:gamAdServerVideo', outcome, ['tdlRouteA']);
+          await wholeAuction(terms, { withBid: true });
+          const url = decodeURIComponent(decodeURIComponent(buildGamVideoUrl({ adUnit: { code: 'slot', mediaTypes: { video: { playerSize: [640, 480] } } }, params: { iu: '/1/slot' } })));
+          expect(url).to.include('hb_adomain=labeled.example');
+          expect(withoutAdomain(url).includes('labeled.example')).to.equal(false);
+        });
       });
     });
   });
