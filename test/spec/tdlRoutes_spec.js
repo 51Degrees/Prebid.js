@@ -11,6 +11,18 @@ import { startAuction } from 'src/prebid.js';
 import { processBidderRequests, registerBidder } from 'src/adapters/bidderFactory.js';
 import { callPrebidCache } from 'src/videoCache.js';
 import { server } from 'test/mocks/xhr.js';
+import { getHook } from 'src/hook.js';
+import { markWinningBid, getRenderingData, doRender } from 'src/adRendering.js';
+import { beforeInitAuction } from 'src/auction.js';
+import { getCreativeDefaultRendererSource } from 'src/creativeRenderers.js';
+import { enrichFPD } from 'src/fpd/enrichment.js';
+import { normalizeFPD } from 'src/fpd/normalize.js';
+import { isMessageAllowed } from 'src/secureCreatives.js';
+import { getHighestCpmBidsFromBidPool } from 'src/targeting.js';
+import { isRendererAllowed } from 'src/utils/renderers.js';
+import { videoBidRequiresRenderer } from 'src/video.js';
+import { buildActivityParams } from 'src/activities/params.js';
+import 'modules/prebidServerBidAdapter/index.js';
 import { filterBidData } from 'modules/dataControllerModule/index.js';
 import adapterManager from 'src/adapterManager.js';
 import { spec as livewrapped } from 'modules/livewrappedBidAdapter.js';
@@ -824,6 +836,125 @@ describe('TDL routes between modules', function () {
           const response = batches.find((event) => event.eventType === EVENTS.BID_RESPONSE);
           expect(JSON.stringify(response.args.meta ?? {}).includes('labeled.example')).to.equal(outcome === BOTH);
           expect(response.args.adserverTargeting.hb_adomain).to.equal('labeled.example');
+        });
+      });
+    });
+  });
+
+  // Route 2. A vendor module's hook on any core function, bound as the plugin
+  // binds a vendor module, on every hookable among the 36 whose arguments or
+  // result can carry request data. Each argument holds a labeled element
+  // nested in it. callDataDeletionRequest, discloseStorageUse,
+  // enableAnalyticsCb and the submodule registries carry none and are left
+  // out. getPPID takes no argument and gives no request data.
+  describe('route 2, a vendor hook on each hookable that can carry request data', function () {
+    const NAMED = ['requestBids', 'startAuction', 'makeBidRequests', 'processBidderRequests', 'processPBSRequest', 'addBidderRequests',
+      'filterBidsForAdUnit', 'setupAdUnitMediaTypes', 'partitionBidders', 'checkAdUnitSetup', 'addBidResponse', 'bidsBackCallback',
+      'setTargetingForGPT', 'targetingDone', 'updateVast', 'callPrebidCache', 'checkAudioBidSetup', 'registerSyncs'];
+    const IMPORTED = {
+      markWinningBid,
+      getRenderingData,
+      doRender,
+      beforeInitAuction,
+      getCreativeDefaultRendererSource,
+      enrichFPD,
+      normalizeFPD,
+      isMessageAllowed,
+      getHighestCpmBidsFromBidPool,
+      isRendererAllowed,
+      videoBidRequiresRenderer,
+      buildActivityParams,
+    };
+    const hookables = Object.assign(Object.fromEntries(NAMED.map((name) => [name, getHook(name)])), IMPORTED);
+    const carrying = (terms) => Array.from({ length: 5 }, (_, index) => ({ position: index, nested: labeled(terms, { id: 'labeled.example' }) }));
+
+    Object.entries(hookables).forEach(([name, hookable]) => {
+      describe(`${name}, before`, function () {
+        route('rtd:tdlRouteProbe', (terms) => {
+          let seen;
+          withHook([['rtd', 'tdlRouteProbe']], hookable, 'before', function (next, ...args) {
+            seen = JSON.stringify(args);
+            next(...args);
+          }, () => hookable(...carrying(terms)));
+          expect(seen).to.include('"position":0');
+          return seen.includes('labeled.example');
+        });
+      });
+    });
+
+    // Core functions whose body hands its argument back, so an after hook sees
+    // a result that carries request data.
+    const AFTER = {
+      buildActivityParams: (terms) => ({ position: 0, nested: labeled(terms, { id: 'labeled.example' }) }),
+      normalizeFPD: (terms) => ({ global: { position: 0, nested: labeled(terms, { id: 'labeled.example' }) }, bidder: {} }),
+    };
+    Object.entries(AFTER).forEach(([name, argument]) => {
+      describe(`${name}, after`, function () {
+        route('rtd:tdlRouteProbe', (terms) => {
+          let seen;
+          const hooks = asModule([['rtd', 'tdlRouteProbe']]);
+          const probe = function (next, result) {
+            seen = JSON.stringify(result);
+            next(result);
+          };
+          hooks(hookables[name], 'after', probe, 1000);
+          try {
+            hookables[name](argument(terms));
+          } finally {
+            hooks(hookables[name], 'getHooks', { hook: probe }).remove();
+          }
+          expect(seen).to.include('"position":0');
+          return seen.includes('labeled.example');
+        });
+      });
+    });
+
+    // enrichFPD gives a promise of the page's first party data. An after hook
+    // is handed the promise, and a version is made of plain objects and lists
+    // only, so this measures what a vendor's after hook reads from it.
+    describe('enrichFPD, after, through the promise it gives', function () {
+      [...WITHHELD, BOTH].forEach((outcome) => {
+        it(`what an unpaired or paired module reads where ${outcome}`, async function () {
+          const terms = tdlVerify(sandbox, 'rtd:tdlRouteProbe', outcome);
+          let handed;
+          const hooks = asModule([['rtd', 'tdlRouteProbe']]);
+          const probe = function (next, result) {
+            handed = result;
+            next(result);
+          };
+          hooks(enrichFPD, 'after', probe, 1000);
+          let resolved;
+          try {
+            await enrichFPD(Promise.resolve({ user: { ext: { eids: [eidOf(terms, 'labeled.example')] } } }));
+            resolved = await handed;
+          } finally {
+            hooks(enrichFPD, 'getHooks', { hook: probe }).remove();
+          }
+          // Measured as it is today: the module reads the labeled eid through
+          // the promise in every case.
+          expect(typeof handed?.then).to.equal('function');
+          expect(JSON.stringify(resolved)).to.include('labeled.example');
+        });
+      });
+    });
+
+    // enrichFPD and responsesReady take a promise from core, as their argument.
+    // This measures what a vendor's before hook reads through it.
+    describe('enrichFPD and responsesReady, before, through the promise core hands them', function () {
+      ['enrichFPD', 'responsesReady'].forEach((name) => {
+        [...WITHHELD, BOTH].forEach((outcome) => {
+          it(`${name}: what the module reads where ${outcome}`, async function () {
+            const terms = tdlVerify(sandbox, 'rtd:tdlRouteProbe', outcome);
+            const hookable = name === 'enrichFPD' ? enrichFPD : getHook('responsesReady');
+            let handed;
+            withHook([['rtd', 'tdlRouteProbe']], hookable, 'before', function (next, promise) {
+              handed = promise;
+              next(promise);
+            }, () => hookable(Promise.resolve({ user: { ext: { eids: [eidOf(terms, 'labeled.example')] } } })));
+            // Measured as it is today: read in every case.
+            expect(typeof handed?.then).to.equal('function');
+            expect(JSON.stringify(await handed)).to.include('labeled.example');
+          });
         });
       });
     });
