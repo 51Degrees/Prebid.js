@@ -256,32 +256,66 @@ const isHookable = (target) => typeof target === 'function' &&
 // was not given stays where it was, even where the module passed on another
 // object in its place. Where nothing is left out, the module gets the real
 // data, as it does without the rule.
+const isPromise = (value) => Object.prototype.toString.call(value) === '[object Promise]';
+
+// The receiver's side of a promise core hands a hook: `handed` resolves to the
+// receiver's version of what core's promise resolves to, and `back` turns
+// what the module passes on into a promise of the real value with the
+// module's writes merged in under the write rule.
+function promisedVersion(moduleType, moduleName, promise) {
+  const holder = {};
+  let scope;
+  const handed = promise.then((value) => {
+    holder[0] = value;
+    scope = tdlControl.writeScopeFor(moduleType, moduleName, holder);
+    return scope.version[0];
+  });
+  const back = (passed) => Promise.all([handed, passed]).then(([, value]) => {
+    scope.version[0] = value;
+    scope.mergeBack();
+    return holder[0];
+  });
+  return { handed, back };
+}
+
 function asReceiver(receiver, fn) {
   return function (next, ...args) {
     const [moduleType, moduleName] = receiver();
     const real = Object.assign({}, args);
     const scope = tdlControl.writeScopeFor(moduleType, moduleName, real);
     const version = scope.version;
-    if (version === real) {
+    const promised = new Map();
+    args.forEach((value, index) => {
+      if (isPromise(value)) {
+        promised.set(index, promisedVersion(moduleType, moduleName, value));
+      }
+    });
+    if (version === real && promised.size === 0) {
       return fn.call(this, next, ...args);
     }
     const onward = function (...given) {
+      const passed = given.map((value, index) => (promised.has(index) ? promised.get(index).back(value) : value));
+      if (version === real) {
+        return next.apply(this, passed);
+      }
       Object.keys(version).forEach((key) => {
-        if (Number(key) >= given.length) {
+        if (Number(key) >= passed.length) {
           delete version[key];
         }
       });
-      given.forEach((value, index) => {
+      passed.forEach((value, index) => {
         version[index] = value;
       });
       scope.mergeBack();
-      return next.apply(this, Array.from({ length: given.length }, (_, index) => real[index]));
+      return next.apply(this, Array.from({ length: passed.length }, (_, index) => real[index]));
     };
     onward.bail = (result) => {
       scope.mergeBack();
       return next.bail(result);
     };
-    return fn.call(this, onward, ...Array.from({ length: args.length }, (_, index) => version[index]));
+    const handed = Array.from({ length: args.length }, (_, index) =>
+      promised.has(index) ? promised.get(index).handed : version[index]);
+    return fn.call(this, onward, ...handed);
   };
 }
 

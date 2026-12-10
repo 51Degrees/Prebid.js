@@ -105,6 +105,7 @@ function tdlVerify(sandbox, receiver, outcome, others = []) {
 // Each records what it is handed. The first answers with a bid whose meta
 // carries the TDL of the test, set in `bidMeta`.
 const handed = { tdlRouteA: [], tdlRouteB: [] };
+const handedRaw = { tdlRouteA: [], tdlRouteB: [] };
 const deletion = { tdlRouteA: [], tdlRouteB: [] };
 let bidMeta = null;
 ['tdlRouteA', 'tdlRouteB'].forEach((code) => registerBidder({
@@ -112,6 +113,7 @@ let bidMeta = null;
   isBidRequestValid: () => true,
   buildRequests: (bids, bidderRequest) => {
     handed[code].push(JSON.stringify({ ortb2: bidderRequest.ortb2, bids }));
+    handedRaw[code].push({ bidderRequest, bids });
     return code === 'tdlRouteA' && bidMeta != null ? [{ method: 'POST', url: 'https://bidder-a.example/bid', data: '{}', bids }] : [];
   },
   onDataDeletionRequest: (bidderRequests) => deletion[code].push(JSON.stringify(bidderRequests)),
@@ -929,52 +931,52 @@ describe('TDL routes between modules', function () {
       });
     });
 
-    // enrichFPD gives a promise of the page's first party data. An after hook
-    // is handed the promise, and a version is made of plain objects and lists
-    // only, so this measures what a vendor's after hook reads from it.
-    describe('enrichFPD, after, through the promise it gives', function () {
-      [...WITHHELD, BOTH].forEach((outcome) => {
-        it(`what an unpaired or paired module reads where ${outcome}`, async function () {
-          const terms = tdlVerify(sandbox, 'rtd:tdlRouteProbe', outcome);
-          let handed;
+    // A promise core hands a hook, as an argument or as an after hook's
+    // result, becomes a promise of the receiver's version of what it
+    // resolves to, and what the hook passes on resolves to the real value
+    // with the hook's writes merged in.
+    const PROMISED = [
+      ['enrichFPD, after', () => enrichFPD, 'after', (hookable, fpd) => hookable(Promise.resolve(fpd))],
+      ['enrichFPD, before', () => enrichFPD, 'before', (hookable, fpd) => hookable(Promise.resolve(fpd))],
+      ['responsesReady, before', () => getHook('responsesReady'), 'before', (hookable, fpd) => hookable(Promise.resolve(fpd))],
+    ];
+    PROMISED.forEach(([name, hookableOf, kind, call]) => {
+      describe(`${name}, through the promise core hands it`, function () {
+        route('rtd:tdlRouteProbe', async (terms) => {
+          const hookable = hookableOf();
+          const fpd = { user: { ext: { eids: [eidOf(terms, 'labeled.example'), { source: 'plain.example', uids: [{ id: 'p' }] }] } } };
+          let read;
+          let passedOn;
           const hooks = asModule([['rtd', 'tdlRouteProbe']]);
-          const probe = function (next, result) {
-            handed = result;
-            next(result);
+          const probe = function (next, promise) {
+            const written = promise.then((value) => {
+              read = JSON.stringify(value);
+              value.user.written = true;
+              return value;
+            });
+            next(written);
           };
-          hooks(enrichFPD, 'after', probe, 1000);
-          let resolved;
-          try {
-            await enrichFPD(Promise.resolve({ user: { ext: { eids: [eidOf(terms, 'labeled.example')] } } }));
-            resolved = await handed;
-          } finally {
-            hooks(enrichFPD, 'getHooks', { hook: probe }).remove();
-          }
-          // Measured as it is today: the module reads the labeled eid through
-          // the promise in every case.
-          expect(typeof handed?.then).to.equal('function');
-          expect(JSON.stringify(resolved)).to.include('labeled.example');
-        });
-      });
-    });
-
-    // enrichFPD and responsesReady take a promise from core, as their argument.
-    // This measures what a vendor's before hook reads through it.
-    describe('enrichFPD and responsesReady, before, through the promise core hands them', function () {
-      ['enrichFPD', 'responsesReady'].forEach((name) => {
-        [...WITHHELD, BOTH].forEach((outcome) => {
-          it(`${name}: what the module reads where ${outcome}`, async function () {
-            const terms = tdlVerify(sandbox, 'rtd:tdlRouteProbe', outcome);
-            const hookable = name === 'enrichFPD' ? enrichFPD : getHook('responsesReady');
-            let handed;
-            withHook([['rtd', 'tdlRouteProbe']], hookable, 'before', function (next, promise) {
-              handed = promise;
+          const observer = function (next, promise) {
+            passedOn = promise;
+            if (kind === 'before') {
+              next.bail(promise);
+            } else {
               next(promise);
-            }, () => hookable(Promise.resolve({ user: { ext: { eids: [eidOf(terms, 'labeled.example')] } } })));
-            // Measured as it is today: read in every case.
-            expect(typeof handed?.then).to.equal('function');
-            expect(JSON.stringify(await handed)).to.include('labeled.example');
-          });
+            }
+          };
+          hooks(hookable, kind, probe, 1000);
+          hookable[kind](observer, 999);
+          try {
+            await call(hookable, fpd);
+            const value = await passedOn;
+            expect(sources(value.user.ext.eids)).to.have.members(['labeled.example', 'plain.example']);
+            expect(value.user.written).to.equal(true);
+          } finally {
+            hooks(hookable, 'getHooks', { hook: probe }).remove();
+            hookable.getHooks({ hook: observer }).remove();
+          }
+          expect(read).to.include('plain.example');
+          return read.includes('labeled.example');
         });
       });
     });
@@ -1266,6 +1268,85 @@ describe('TDL routes between modules', function () {
       expect(sent.length).to.equal(1);
       expect(handed.tdlRouteB[0]).to.not.include('labeled.example');
       return String(sent[0].requestBody).includes('labeled.example');
+    }, ['tdlRouteA']);
+  });
+
+  // The values a version passes through as they are, by kind and last name,
+  // as a whole auction hands them on. The metrics methods time the auction and
+  // hold no request data. getSize reads the bid's own size, and bidsBackHandler
+  // is the publisher's own callback. getFloor and getCpmInNewCurrency compute
+  // from module state, the floors and the currency rates. userIdAsEids reads the
+  // bidder request's own eids.
+  const CENSUS_FUNCTIONS = ['checkpoint', 'fork', 'getMetrics', 'join', 'measureHookTime', 'measureTime', 'newMetrics',
+    'renameWith', 'setMetric', 'startTiming', 'timeBetween', 'timeSince', 'toJSON', 'getFloor', 'getCpmInNewCurrency',
+    'getSize', 'bidsBackHandler'];
+  const CENSUS_GETTERS = ['userIdAsEids'];
+
+  // What a version passes through as it is: everything that is not a plain
+  // object or a list. This walks what core handed the bidders and the events
+  // of a whole auction and records the path and kind of each such value.
+  describe('the kinds of value a version passes through', function () {
+    it('finds, in what a whole auction hands on, only these', async function () {
+      const terms = tdlVerify(sandbox, 'tdlRouteA', BOTH);
+      handedRaw.tdlRouteA.length = 0;
+      auctionManager.clearAllAuctions();
+      await wholeAuction(terms, { withBid: true });
+      const found = new Map();
+      const walk = (value, path, seen) => {
+        if (value == null || (typeof value !== 'object' && typeof value !== 'function')) return;
+        if (seen.has(value)) return;
+        seen.add(value);
+        const tag = Object.prototype.toString.call(value).slice(8, -1);
+        if (typeof value === 'function') {
+          found.set(`function ${path.replace(/\.\d+/g, '.*')}`, true);
+          return;
+        }
+        if (tag !== 'Object' && tag !== 'Array') {
+          found.set(`${tag} ${path.replace(/\.\d+/g, '.*')}`, true);
+          return;
+        }
+        Object.getOwnPropertyNames(value).forEach((key) => {
+          const descriptor = Object.getOwnPropertyDescriptor(value, key);
+          if (descriptor.get) {
+            found.set(`getter ${path.replace(/\.\d+/g, '.*')}.${key}`, true);
+            return;
+          }
+          walk(descriptor.value, `${path}.${key}`, seen);
+        });
+      };
+      walk(handedRaw.tdlRouteA[0], 'bidder', new Set());
+      events.getEvents().forEach((event) => walk(event.args, `event:${event.eventType}`, new Set()));
+      const kinds = Array.from(found.keys()).sort();
+      // A new kind, or a function or getter not yet listed, fails this test.
+      expect(kinds.length).to.be.greaterThan(0);
+      kinds.forEach((kind) => {
+        const [what, path] = kind.split(' ');
+        const name = path.split('.').pop();
+        if (what === 'function') {
+          expect(CENSUS_FUNCTIONS, kind).to.include(name);
+        } else {
+          expect(what, kind).to.equal('getter');
+          expect(CENSUS_GETTERS, kind).to.include(name);
+        }
+      });
+    });
+  });
+
+  // The userIdAsEids getter userId puts on each bid reads the bidder request's
+  // own eids. Once userId is on, the bids every event carries hold it, so this
+  // runs the generic analytics adapter through a whole auction again with it.
+  describe('the userIdAsEids getter on the bids events carry, with userId on', function () {
+    afterEach(function () {
+      adapterManager.getAnalyticsAdapter('generic')?.adapter.disableAnalytics();
+    });
+    route('analytics:generic', async (terms) => {
+      const batches = [];
+      adapterManager.enableAnalytics({ provider: 'generic', options: { handler: (batch) => batches.push(...batch), batchSize: 1, batchDelay: 1 } });
+      await wholeAuction(terms);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const requested = batches.filter((event) => event.eventType === EVENTS.BID_REQUESTED);
+      expect(requested.length).to.be.greaterThan(0);
+      return JSON.stringify(requested).includes('labeled.example');
     }, ['tdlRouteA']);
   });
 });
