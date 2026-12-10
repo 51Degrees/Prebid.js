@@ -1240,4 +1240,38 @@ describe('TDL routes between modules', function () {
       });
     });
   });
+
+  // Route 8. Prebid Server hosts, through the hooks core installs. Bidder
+  // tdlRouteA is moved to a Prebid Server host, and the request the Prebid
+  // Server adapter sends there is checked. The bidder is paired wherever the
+  // check can decide, so what decides each case is the host.
+  describe('route 8, a Prebid Server host, in a whole auction', function () {
+    afterEach(function () {
+      config.setConfig({ s2sConfig: [] });
+    });
+    route('s2s:pbs.example', async (terms) => {
+      const before = server.requests.length;
+      server.respondWith('POST', /^https:\/\/pbs\.example\//, [200, { 'Content-Type': 'application/json' }, '{}']);
+      config.setConfig({
+        s2sConfig: {
+          accountId: '1',
+          enabled: true,
+          adapter: 'prebidServer',
+          bidders: ['tdlRouteA'],
+          timeout: 500,
+          endpoint: { p1Consent: 'https://pbs.example/openrtb2/auction', noP1Consent: 'https://pbs.example/openrtb2/auction' },
+        },
+      });
+      const auction = wholeAuction(terms);
+      for (let i = 0; i < 20; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        server.respond();
+      }
+      await auction;
+      const sent = server.requests.slice(before).filter((request) => request.url.startsWith('https://pbs.example/'));
+      expect(sent.length).to.equal(1);
+      expect(handed.tdlRouteB[0]).to.not.include('labeled.example');
+      return String(sent[0].requestBody).includes('labeled.example');
+    }, ['tdlRouteA']);
+  });
 });
