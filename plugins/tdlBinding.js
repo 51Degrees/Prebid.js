@@ -18,8 +18,9 @@ const osPath = require('path');
  *   const __tdlReads0 = __bindReads0({"components": [["bidder", "example"]]});
  *   const config = __tdlReads0.config;
  *
- * The receivers come from the module's metadata, as for `callerContext.js`. A
- * module with no metadata is `prebid:<module>`, and a file under `libraries/`
+ * The receivers come from the module's metadata, as for `callerContext.js`,
+ * with the aliases of one party read as the first of them. A module with no
+ * metadata is `prebid:<module>`, and a file under `libraries/`
  * reads as the bidder core is running (see `src/tdlBinding.js`). Core (`src/`)
  * and the tests are left as they are, and so is a file that imports
  * `src/tdlScope.js` or `src/tdlControl.js`, because it hands data on to other
@@ -58,9 +59,25 @@ function receiversOf(filename) {
   const moduleName = moduleOf(filename);
   const metadata = getMetadata(moduleName);
   if (metadata != null && metadata.components.length > 0) {
-    return { components: metadata.components.map(({ componentType, componentName }) => [componentType, componentName]) };
+    return receiversOfComponents(metadata.components);
   }
   return { components: [['prebid', moduleName]] };
+}
+
+/**
+ * The receivers of a module's components. Components of one type that declare
+ * the same domain, or none, are aliases of one party, which the dictionary
+ * pairs alike, so the module reads as its first component. Components that
+ * differ in type or in domain each keep their place, and the module reads as
+ * the bidder core is running where that is one of them (see
+ * `src/tdlBinding.js`).
+ */
+function receiversOfComponents(components) {
+  const receivers = components.map(({ componentType, componentName }) => [componentType, componentName]);
+  const [first] = components;
+  const oneParty = components.every(({ componentType, domain }) =>
+    componentType === first.componentType && (domain ?? null) === (first.domain ?? null));
+  return { components: oneParty ? receivers.slice(0, 1) : receivers };
 }
 
 module.exports = function (api) {
@@ -122,3 +139,4 @@ module.exports = function (api) {
 };
 
 module.exports.receiversOf = receiversOf;
+module.exports.receiversOfComponents = receiversOfComponents;

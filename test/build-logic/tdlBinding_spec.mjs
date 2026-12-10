@@ -34,12 +34,10 @@ describe('tdlBinding', () => {
   });
 
   describe('receivers', () => {
-    it('binds a bidder module to every component in its metadata', () => {
+    it('binds a bidder whose aliases declare no domain of their own to its first component', () => {
+      expect(require('../../metadata/modules/appnexusBidAdapter.json').components.length).to.be.greaterThan(1);
       const out = transform('modules/appnexusBidAdapter.js', `import { config } from '../src/config.js';\nconfig.getConfig('ortb2');`);
-      const receivers = receiversIn(out);
-      expect(receivers.components[0]).to.eql(['bidder', 'appnexus']);
-      expect(receivers.components.length).to.be.greaterThan(1);
-      expect(receivers.components.every(([type]) => type === 'bidder')).to.equal(true);
+      expect(receiversIn(out)).to.eql({ components: [['bidder', 'appnexus']] });
     });
 
     it('binds a bidder with one component to that component', () => {
@@ -52,10 +50,8 @@ describe('tdlBinding', () => {
         .to.eql({ components: [['analytics', 'generic']] });
       expect(receiversIn(transform('modules/51DegreesRtdProvider.js', `import { getGlobal } from '../src/prebidGlobal.js';`)))
         .to.eql({ components: [['rtd', '51Degrees']] });
-      const sharedId = require('../../metadata/modules/sharedIdSystem.json').components
-        .map(({ componentType, componentName }) => [componentType, componentName]);
       expect(receiversIn(transform('modules/sharedIdSystem.ts', `import { config } from '../src/config.js';`)))
-        .to.eql({ components: sharedId });
+        .to.eql({ components: [['userId', 'sharedId']] });
     });
 
     it('binds a module with no metadata as prebid:<module>', () => {
@@ -71,6 +67,37 @@ describe('tdlBinding', () => {
     it('binds a shared library to the bidder core is running', () => {
       const out = transform('libraries/vidazooUtils/bidderUtils.js', `import { config } from '../../src/config.js';`);
       expect(receiversIn(out)).to.eql({ library: true });
+    });
+  });
+
+  describe('components', () => {
+    const { receiversOfComponents } = plugin;
+    const component = (componentType, componentName, domain) => ({ componentType, componentName, ...(domain ? { domain } : {}) });
+
+    it('reads as the first of components of one type that declare no domain', () => {
+      expect(receiversOfComponents([component('userId', 'sharedId'), component('userId', 'pubCommonId')]))
+        .to.eql({ components: [['userId', 'sharedId']] });
+    });
+
+    it('reads as the first of components of one type that declare the same domain', () => {
+      expect(receiversOfComponents([component('bidder', 'a', 'a.example'), component('bidder', 'b', 'a.example')]))
+        .to.eql({ components: [['bidder', 'a']] });
+    });
+
+    it('keeps every component where their domains differ', () => {
+      expect(receiversOfComponents([component('bidder', 'a', 'a.example'), component('bidder', 'b', 'b.example')]))
+        .to.eql({ components: [['bidder', 'a'], ['bidder', 'b']] });
+      expect(receiversOfComponents([component('bidder', 'a', 'a.example'), component('bidder', 'b')]))
+        .to.eql({ components: [['bidder', 'a'], ['bidder', 'b']] });
+    });
+
+    it('keeps every component where their types differ', () => {
+      expect(receiversOfComponents([component('bidder', 'a'), component('analytics', 'a')]))
+        .to.eql({ components: [['bidder', 'a'], ['analytics', 'a']] });
+    });
+
+    it('keeps a single component', () => {
+      expect(receiversOfComponents([component('rtd', 'x')])).to.eql({ components: [['rtd', 'x']] });
     });
   });
 
