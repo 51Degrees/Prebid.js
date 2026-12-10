@@ -58,14 +58,18 @@ function moduleOf(filename) {
  */
 function receiversOf(filename) {
   if (isInDirectory(filename, TEST_DIR)) return null;
-  if (isInDirectory(filename, LIBRARIES_DIR)) return { library: true };
+  if (isInDirectory(filename, LIBRARIES_DIR)) {
+    const library = osPath.relative(LIBRARIES_DIR, filename).split(osPath.sep)[0];
+    return PREBID_JS.libraries.includes(library) ? null : { library: true };
+  }
   if (!isInDirectory(filename, MODULES_DIR)) return null;
   const moduleName = moduleOf(filename);
   const metadata = getMetadata(moduleName);
   if (metadata != null && metadata.components.length > 0) {
     return receiversOfComponents(metadata.components);
   }
-  return { components: [['prebid', moduleName]] };
+  if (AD_SERVER_MODULES[moduleName] != null) return { components: [AD_SERVER_MODULES[moduleName]] };
+  return PREBID_JS.modules.includes(moduleName) ? null : { components: [['prebid', moduleName]] };
 }
 
 /**
@@ -84,9 +88,11 @@ function receiversOfComponents(components) {
   return { components: oneParty ? receivers.slice(0, 1) : receivers };
 }
 
-// Prebid.js's own modules and shared libraries that hook core functions and
-// send no request data out of Prebid.js. They work only in the page, for the
-// publisher, so their hooks see the data as core does. Each was checked for
+// Prebid.js's own modules and shared libraries that send no request data out
+// of Prebid.js. They work only in the page, for the publisher, so like core
+// their reads are not bound and their hooks see the data as core does, and
+// what they hand a receiver after core's filtering point is that receiver's
+// version. Each was checked for
 // ajax, fetch, sendBeacon, pixels, iframes, scripts and messages it sends, and
 // a shared library takes the class of the modules that use it. rtdModule,
 // userId and videoModule hand each receiver its own version themselves, so the
@@ -94,7 +100,14 @@ function receiversOfComponents(components) {
 // segments to GPT, and the percentInView and vastTrackers libraries, which
 // vendor modules use, are receivers, and so is any module or library not
 // listed here.
-const PREBID_JS_HOOKS = {
+// The modules that build what Prebid.js hands an ad server, such as its
+// address for a video ad, which read as that ad server, the receiver core
+// hands GPT's targeting to (`AD_SERVER` in `src/tdlControl.js`).
+const AD_SERVER_MODULES = {
+  gamAdServerVideo: ['adserver', 'gam'],
+};
+
+const PREBID_JS = {
   modules: [
     '_moduleMetadata', 'adChoices', 'bidResponseFilter', 'consentManagementGcm', 'consentManagementGpp',
     'consentManagementTcf', 'consentManagementUsp', 'currency', 'dataControllerModule', 'dchain', 'debugging',
@@ -110,10 +123,10 @@ const PREBID_JS_HOOKS = {
 function bindsHooks(receivers, filename) {
   if (receivers.library) {
     const library = osPath.relative(LIBRARIES_DIR, filename).split(osPath.sep)[0];
-    return !PREBID_JS_HOOKS.libraries.includes(library);
+    return !PREBID_JS.libraries.includes(library);
   }
   return receivers.components.every(([moduleType, moduleName]) =>
-    moduleType !== 'prebid' || !PREBID_JS_HOOKS.modules.includes(moduleName));
+    moduleType !== 'prebid' || !PREBID_JS.modules.includes(moduleName));
 }
 
 // A module's own spec, test/spec/modules/<name>_spec.js, binds its getGlobal
@@ -299,4 +312,4 @@ module.exports.receiversOfComponents = receiversOfComponents;
 module.exports.specReceiversOf = specReceiversOf;
 module.exports.specHookReceiversOf = specHookReceiversOf;
 module.exports.bindsHooks = bindsHooks;
-module.exports.PREBID_JS_HOOKS = PREBID_JS_HOOKS;
+module.exports.PREBID_JS = PREBID_JS;

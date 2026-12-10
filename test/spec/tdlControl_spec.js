@@ -2,17 +2,18 @@ import adapterManager from 'src/adapterManager.js';
 import { config } from 'src/config.js';
 import { deepAccess, deepClone } from 'src/utils.js';
 import { TDL_DICTIONARY } from 'src/tdlDictionary.js';
-import { premergeFpd } from 'modules/prebidServerBidAdapter/bidderConfig.js';
-import { buildPBSRequest } from 'modules/prebidServerBidAdapter/ortbConverter.js';
-import * as redactorModule from 'src/activities/redactor.js';
 import {
+  labelDerived,
   prune,
   share,
   tdlControl,
   tdlControlFactory,
   termsOf,
-  view,
+  view
 } from 'src/tdlControl.js';
+import { premergeFpd } from 'modules/prebidServerBidAdapter/bidderConfig.js';
+import { buildPBSRequest } from 'modules/prebidServerBidAdapter/ortbConverter.js';
+import * as redactorModule from 'src/activities/redactor.js';
 
 const TERMS = 'https://m4ow.uk/mtm/2.txt';
 const OTHER_TERMS = 'https://terms.example/other/1.txt';
@@ -385,6 +386,39 @@ describe('tdlControl', function() {
 
     it('is what core calls through tdlControl under the empty inlined dictionary', function() {
       expect(ids(tdlControl.versionFor('analytics', 'paired', payload()))).to.deep.equal(['open']);
+    });
+  });
+
+  describe('a value derived from a labeled element', function() {
+    // rtd:paired may have TERMS. A bid's targeting value made from its labeled
+    // meta is recorded as carrying TERMS.
+    const DICTIONARY = { [TERMS]: { 'publisher.example': ['rtd:paired'] } };
+    const rule = () => tdlControlFactory({ dictionary: DICTIONARY, pageDomain: () => 'publisher.example' });
+    const bid = () => {
+      const made = { adId: 'a', meta: { advertiserDomains: ['labeled.example'], ext: { tdl: [TERMS] } }, adserverTargeting: { hb_adomain: 'labeled.example', hb_bidder: 'b' } };
+      labelDerived(made.adserverTargeting, 'hb_adomain', [TERMS]);
+      return made;
+    };
+
+    it('is left out of an unpaired receiver\'s version and view, and kept for a paired one', function() {
+      const r = rule();
+      const data = bid();
+      for (const take of [r.versionFor, r.viewFor]) {
+        const unpaired = take('rtd', 'unpaired', data);
+        expect(unpaired.adserverTargeting).to.deep.equal({ hb_bidder: 'b' });
+        expect(unpaired).to.not.have.property('meta');
+        expect(take('rtd', 'paired', data).adserverTargeting.hb_adomain).to.equal('labeled.example');
+      }
+      expect(data.adserverTargeting).to.deep.equal({ hb_adomain: 'labeled.example', hb_bidder: 'b' });
+    });
+
+    it('stays in the real data when an unpaired module writes the object that holds it', function() {
+      const data = bid();
+      const scope = rule().writeScopeFor('rtd', 'unpaired', data);
+      expect(scope.version.adserverTargeting).to.not.have.property('hb_adomain');
+      scope.version.adserverTargeting.hb_added = 'x';
+      scope.mergeBack();
+      expect(data.adserverTargeting).to.deep.equal({ hb_adomain: 'labeled.example', hb_bidder: 'b', hb_added: 'x' });
     });
   });
 

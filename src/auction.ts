@@ -23,6 +23,7 @@ import { bidderSettings } from './bidderSettings.js';
 import * as events from './events.js';
 import adapterManager, { activityParams, type BidderRequest, type BidRequest } from './adapterManager.js';
 import { EVENTS, GRANULARITY_OPTIONS, JSON_MAPPING, REJECTION_REASON, S2S, TARGETING_KEYS } from './constants.js';
+import { labelDerived, termsOf } from './tdlDerived.js';
 import { defer, PbPromise } from './utils/promise.js';
 import { type Metrics, useMetrics } from './utils/perfMetrics.js';
 import { adjustCpm } from './utils/cpm.js';
@@ -869,6 +870,52 @@ export function getPreparedBidForAuction(bid: Partial<Bid>, { index = auctionMan
   return bid as Bid;
 }
 
+// The standard targeting keys made from a bid's own fields, and for each the
+// part of the bid that field is in, besides the bid itself.
+const TARGETING_SOURCES = {
+  [TARGETING_KEYS.BIDDER]: [],
+  [TARGETING_KEYS.AD_ID]: [],
+  [TARGETING_KEYS.PRICE_BUCKET]: [],
+  [TARGETING_KEYS.SIZE]: [],
+  [TARGETING_KEYS.DEAL]: [],
+  [TARGETING_KEYS.SOURCE]: [],
+  [TARGETING_KEYS.FORMAT]: [],
+  [TARGETING_KEYS.CRID]: [],
+  [TARGETING_KEYS.ADOMAIN]: ['meta'],
+  [TARGETING_KEYS.ACAT]: ['meta'],
+  [TARGETING_KEYS.DSP]: ['meta'],
+};
+
+// Every terms document named anywhere in `node`.
+function termsAnywhere(node, found: Set<string>, seen = new Set()) {
+  if (node == null || typeof node !== 'object' || seen.has(node)) return found;
+  seen.add(node);
+  termsOf(node).forEach((terms) => found.add(terms));
+  Object.keys(node).forEach((key) => termsAnywhere(node[key], found, seen));
+  return found;
+}
+
+/**
+ * Records the terms each targeting value carries, from the labeled parts of
+ * the bid it was made from. A standard key carries the bid's own terms and
+ * those of the part it reads, such as the meta for `hb_adomain`. Any other key
+ * comes from a publisher's function over the bid and its request, so it
+ * carries every terms document in either.
+ */
+function labelTargeting(bidObject: Bid, keys: string[]) {
+  keys.forEach((key) => {
+    const sources = TARGETING_SOURCES[key];
+    const terms = new Set<string>(termsOf(bidObject));
+    if (sources != null) {
+      sources.forEach((part) => termsOf(bidObject[part]).forEach((value) => terms.add(value)));
+    } else {
+      termsAnywhere(bidObject, terms);
+      termsAnywhere(auctionManager.index.getBidRequest(bidObject), terms);
+    }
+    labelDerived(bidObject.adserverTargeting, key, terms);
+  });
+}
+
 function setupBidTargeting(bidObject: Bid) {
   let keyValues;
   if (bidObject.bidderCode && (isCpmEligible(bidObject) || bidObject.dealId)) {
@@ -877,6 +924,7 @@ function setupBidTargeting(bidObject: Bid) {
 
   // use any targeting provided as defaults, otherwise just set from getKeyValueTargetingPairs
   bidObject.adserverTargeting = Object.assign(bidObject.adserverTargeting || {}, keyValues);
+  labelTargeting(bidObject, Object.keys(keyValues || {}));
 }
 
 export function getMediaTypeGranularity(mediaType, mediaTypes, mediaTypePriceGranularity) {

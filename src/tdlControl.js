@@ -1,5 +1,7 @@
 import adapterManager, { versionCallbacksWith } from './adapterManager.js';
+import { childAt, derivedTermsIn, labelDerived, realOf, termsOf } from './tdlDerived.js';
 import { versionNativeRequestsWith } from './native.js';
+import { versionAdServerTargetingWith } from './targeting.js';
 import { config } from './config.js';
 import { getRefererInfo } from './refererDetection.js';
 import { deepClone, isPlainObject, mergeDeep } from './utils.js';
@@ -19,6 +21,12 @@ function receiverCode(moduleType, moduleName) {
  * element, whatever the dictionary lists.
  */
 export const NO_RECEIVER = 'none';
+
+/**
+ * The ad server, as a receiver: the module type and name of the code
+ * `adserver:gam`, which GPT's targeting and the ad server's addresses go to.
+ */
+export const AD_SERVER = ['adserver', 'gam'];
 
 /**
  * Keeps data created under a terms document from any party that has not agreed
@@ -112,26 +120,13 @@ function hostOf(url) {
   }
 }
 
-/**
- * The terms documents an element names.
- *
- * @param {*} node a part of a bid request
- * @returns {string[]} the addresses in `tdl` and in `ext.tdl`
- */
-export function termsOf(node) {
-  if (!isPlainObject(node)) {
-    return [];
-  }
-  return [].concat(node.tdl, isPlainObject(node.ext) ? node.ext.tdl : [])
-    .filter((terms) => typeof terms === 'string' && terms !== '');
-}
-
 // Every terms document named anywhere in a part of a bid request.
 function termsIn(node, found = new Set()) {
   if (Array.isArray(node)) {
     node.forEach((item) => termsIn(item, found));
   } else if (isPlainObject(node)) {
     termsOf(node).forEach((terms) => found.add(terms));
+    derivedTermsIn(node).forEach((terms) => found.add(terms));
     Object.keys(node).forEach((key) => termsIn(node[key], found));
   }
   return found;
@@ -189,7 +184,7 @@ function holdsWithheld(node, allowed, seen = new Set()) {
   if (isWithheld(node, allowed)) {
     return true;
   }
-  return Object.getOwnPropertyNames(node).some((key) => holdsWithheld(read(node, key), allowed, seen));
+  return Object.getOwnPropertyNames(node).some((key) => holdsWithheld(childAt(node, key, read), allowed, seen));
 }
 
 // Whether an object is an element the receiver may not have. The terms are
@@ -271,7 +266,7 @@ export function view(data, allowed) {
     if (isList) {
       node.forEach((item) => found.push([null, item]));
     } else {
-      Object.getOwnPropertyNames(node).forEach((key) => found.push([key, read(node, key)]));
+      Object.getOwnPropertyNames(node).forEach((key) => found.push([key, childAt(node, key, read)]));
     }
     children.set(node, found);
     found.forEach(([, value]) => visit(value, node));
@@ -475,7 +470,7 @@ function analyze(data) {
     if (isList) {
       node.forEach((item) => found.push([null, item]));
     } else {
-      Object.getOwnPropertyNames(node).forEach((key) => found.push([key, readProperty(node, key)]));
+      Object.getOwnPropertyNames(node).forEach((key) => found.push([key, childAt(node, key, readProperty)]));
     }
     children.set(node, found);
     found.forEach(([, value]) => visit(value, node));
@@ -531,13 +526,13 @@ function matches(data, analysis) {
       return;
     }
     for (let i = 0; i < was.length; i++) {
-      if (keys[i] !== was[i][0] || readProperty(node, keys[i]) !== was[i][1]) {
+      if (keys[i] !== was[i][0] || childAt(node, keys[i], readProperty) !== was[i][1]) {
         current = false;
         return;
       }
     }
     for (let i = 0; i < keys.length; i++) {
-      visit(readProperty(node, keys[i]));
+      visit(childAt(node, keys[i], readProperty));
     }
   };
   visit(data);
@@ -586,7 +581,7 @@ function surveyLabels(data) {
       }
       labeled.push({ node, key });
     }
-    Object.getOwnPropertyNames(node).forEach((k) => visit(readProperty(node, k)));
+    Object.getOwnPropertyNames(node).forEach((k) => visit(childAt(node, k, readProperty)));
   };
   visit(data);
   return { labeled, termSets };
@@ -767,7 +762,7 @@ function buildVersionWithHoles(data, analysis, withheld, stable) {
       // A left out element is left out even where it was also copied, because it
       // holds a left out element of its own, so this check comes first.
       if (withheld.has(value)) {
-        keys[key] = value;
+        keys[key] = realOf(value);
         return;
       }
       const descriptor = Object.getOwnPropertyDescriptor(node, key);
@@ -1347,6 +1342,8 @@ adapterManager.makeBidRequests.after(installed.applyToImps);
  * shared versions with `tdlControl.versionFor`. Both go through this object, so a
  * test can put a rule with its own dictionary in their place.
  */
+export { labelDerived, termsOf };
+
 export const tdlControl = { viewFor: installed.viewFor, versionFor: installed.versionFor, writeScopeFor: installed.writeScopeFor };
 
 // A bidder's callbacks, such as onBidWon, are handed the bidder's own version.
@@ -1354,3 +1351,6 @@ versionCallbacksWith((bidder, param) => tdlControl.versionFor(MODULE_TYPE_BIDDER
 // A creative's native response is built from its bidder's version of the ad
 // unit's request.
 versionNativeRequestsWith((bidder, value) => tdlControl.versionFor(MODULE_TYPE_BIDDER, bidder, value));
+// The ad server is a receiver of its own, `adserver:gam`, for the targeting
+// core sets on the page's ad slots.
+versionAdServerTargetingWith((targetingSet) => tdlControl.versionFor(AD_SERVER[0], AD_SERVER[1], targetingSet) ?? {});

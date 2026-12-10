@@ -6,7 +6,7 @@ import * as events from './events.js';
 import { getGlobal } from './prebidGlobal.js';
 import { targeting } from './targeting.js';
 import { tdlControl } from './tdlControl.js';
-import { deepAccess, isPlainObject } from './utils.js';
+import { deepAccess, isPlainObject, transformAdServerTargetingObj } from './utils.js';
 
 /**
  * Scoped reads of the request data Prebid.js shares between modules, for a
@@ -103,7 +103,6 @@ const GLOBAL_READS = [
   'getHighestUnusedBidResponseForAdUnitCode',
   'getAdserverTargeting',
   'getAdserverTargetingForAdUnitCode',
-  'getAdserverTargetingForAdUnitCodeStr',
   'getBidResponseByAdId',
   'getConsentMetadata',
 ];
@@ -394,6 +393,11 @@ export function tdlScope(moduleType, moduleName) {
 
   // Calls of the global that the scope answers with its own read.
   Object.entries({
+    // Text made from the targeting, so it is made from the module's version
+    // of it, which leaves out a value made from a labeled element.
+    getAdserverTargetingForAdUnitCodeStr: (adUnitCode) => adUnitCode
+      ? transformAdServerTargetingObj(ownItems(getGlobal().getAdserverTargetingForAdUnitCode(adUnitCode)))
+      : getGlobal().getAdserverTargetingForAdUnitCodeStr(adUnitCode),
     getEvents: scopedEvents.getEvents,
     getConfig: globalConfigRead('getConfig'),
     readConfig: globalConfigRead('readConfig'),

@@ -39,10 +39,47 @@ import { lock } from "./targeting/lock.ts";
 import { isBidUsable } from './targeting/filters.ts';
 import { recordSlotTargeting, slotHasTargetedAdId, updateSlotTargetingFromMap } from "./utils/gptTargeting.ts";
 import { gptEventHandler } from "./utils/gptEvents.ts";
+import { derivedTermsOf, labelDerived } from './tdlDerived.js';
 
 var pbTargetingKeys = [];
 
 const MAX_DFP_KEYLENGTH = 20;
+
+// What the ad server is handed in place of `targetingSet`: its own version
+// under the TDL rule, which core sets at load.
+let adServerVersion = (targetingSet) => targetingSet;
+
+/**
+ * Sets how the ad server is handed the targeting core sets, see
+ * `src/tdlControl.js`.
+ */
+export function versionAdServerTargetingWith(version: (targetingSet: any) => any) {
+  adServerVersion = version;
+}
+
+/**
+ * Carries each targeting value's terms from the bids it was made from, so a
+ * value made from a labeled element is left out for a receiver that may not
+ * have it. A bid's key is matched to the output key that holds its value: the
+ * same key, or the key with the bid's code after it, as send-all-bids writes
+ * it.
+ */
+function labelFromBids(flatTargeting, bids) {
+  bids.forEach((bid) => {
+    const values = flatTargeting[bid.adUnitCode];
+    if (values == null || bid.adserverTargeting == null) return;
+    Object.keys(bid.adserverTargeting).forEach((key) => {
+      const terms = derivedTermsOf(bid.adserverTargeting, key);
+      if (terms.length === 0) return;
+      const value = String(bid.adserverTargeting[key]);
+      [key, `${key}_${bid.bidderCode}`.substring(0, MAX_DFP_KEYLENGTH)].forEach((out) => {
+        if (values[out] != null && String(values[out]).split(',').includes(value)) {
+          labelDerived(values, out, terms);
+        }
+      });
+    });
+  });
+}
 
 const CFG_ALLOW_TARGETING_KEYS = `targetingControls.allowTargetingKeys`;
 const CFG_ADD_TARGETING_KEYS = `targetingControls.addTargetingKeys`;
@@ -292,7 +329,8 @@ export function newTargeting(auctionManager) {
     },
 
     setTargetingForGPT: hook('sync', function (adUnit?: AdUnitCode | AdUnitCode[]) {
-      const { flatTargeting: targetingSet, targetedAdIdsByAdUnit } = computeAllTargeting(adUnit);
+      const { flatTargeting: computed, targetedAdIdsByAdUnit } = computeAllTargeting(adUnit);
+      const targetingSet = adServerVersion(computed);
       targeting.updateGPTTargeting(targetingSet, 'set', (targetingData) => lock.lock(targetingData), targetedAdIdsByAdUnit);
 
       Object.keys(targetingSet).forEach((adUnitCode) => {
@@ -608,6 +646,7 @@ export function newTargeting(auctionManager) {
         delete flatTargeting[code][TARGETING_KEYS.VERSION];
       }
     });
+    labelFromBids(flatTargeting, filteredBids);
 
     return { flatTargeting, targetedAdIdsByAdUnit };
   }

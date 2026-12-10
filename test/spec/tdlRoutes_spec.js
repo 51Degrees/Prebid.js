@@ -18,7 +18,7 @@ import { getCreativeDefaultRendererSource } from 'src/creativeRenderers.js';
 import { enrichFPD } from 'src/fpd/enrichment.js';
 import { normalizeFPD } from 'src/fpd/normalize.js';
 import { isMessageAllowed, receiveMessage } from 'src/secureCreatives.js';
-import { getHighestCpmBidsFromBidPool } from 'src/targeting.js';
+import { getHighestCpmBidsFromBidPool, targeting } from 'src/targeting.js';
 import { isRendererAllowed } from 'src/utils/renderers.js';
 import { videoBidRequiresRenderer } from 'src/video.js';
 import { buildActivityParams } from 'src/activities/params.js';
@@ -26,6 +26,7 @@ import 'modules/prebidServerBidAdapter/index.js';
 import 'modules/yieldoneAnalyticsAdapter.js';
 import { buildGamVideoUrl } from 'modules/gamAdServerVideo.js';
 import { getNativeRenderingData } from 'src/native.js';
+import { enable as enableGpt, disable as disableGpt, makeSlot } from 'test/spec/integration/faker/googletag.js';
 import { getPPID } from 'src/adserver.js';
 import { init as initUserIds, setSubmoduleRegistry } from 'modules/userId/index.js';
 import 'modules/videoModule/index.js';
@@ -38,6 +39,7 @@ import { onBidResponseEvent as mileOnBidResponse } from 'modules/mileRtdProvider
 import yandexAnalytics, { EVENTS_TO_TRACK } from 'modules/yandexAnalyticsAdapter.js';
 import { getUserSyncs as mgidUserSyncs } from 'libraries/mgidUtils/mgidUtils.js';
 import * as rtdModule from 'modules/rtdModule/index.js';
+import AnalyticsAdapter from 'libraries/analyticsAdapter/AnalyticsAdapter.js';
 import { bindHooks, bindReads } from 'src/tdlBinding.js';
 import { tdlControl } from 'src/tdlControl.js';
 import 'modules/genericAnalyticsAdapter.js';
@@ -839,27 +841,29 @@ describe('TDL routes between modules', function () {
       });
     });
 
-    // Stopped on this route. Where the analytics adapter isn't paired, the
-    // bid's meta is withheld, but core's default targeting has copied the
-    // advertiser domain into adserverTargeting.hb_adomain with no label
-    // (src/auction.ts 1062 and 879), and it arrives. These record that, four
-    // ways, until it is ruled on. See the item's status.md.
-    describe('after the filtering point, as it is today: the analytics adapter gets the labeled advertiser domain through hb_adomain', function () {
+    // An analytics adapter on the analytics library that writes down each
+    // event as the library hands it over. The generic adapter batches events
+    // and reads them later, after a module may have changed the objects they
+    // hold, which is a module keeping a reference and reading it later.
+    describe('after the filtering point: what an analytics adapter after the bid response hooks is handed', function () {
+      let tracked;
+      beforeEach(function () {
+        tracked = [];
+        const adapter = new AnalyticsAdapter({ url: 'https://analytics.example/endpoint', analyticsType: 'endpoint' });
+        adapter.track = (event) => tracked.push(JSON.stringify(event));
+        adapterManager.registerAnalyticsAdapter({ adapter, code: 'tdlRouteAnalytics' });
+        adapterManager.enableAnalytics({ provider: 'tdlRouteAnalytics' });
+      });
       afterEach(function () {
-        adapterManager.getAnalyticsAdapter('generic')?.adapter.disableAnalytics();
+        adapterManager.getAnalyticsAdapter('tdlRouteAnalytics')?.adapter.disableAnalytics();
+        delete adapterManager.analyticsRegistry.tdlRouteAnalytics;
       });
-      [...WITHHELD, BOTH].forEach((outcome) => {
-        it(`where ${outcome}`, async function () {
-          const terms = tdlVerify(sandbox, 'analytics:generic', outcome, ['tdlRouteA']);
-          const batches = [];
-          adapterManager.enableAnalytics({ provider: 'generic', options: { handler: (batch) => batches.push(...batch), batchSize: 1, batchDelay: 1 } });
-          await wholeAuction(terms, { withBid: true });
-          await new Promise((resolve) => setTimeout(resolve, 50));
-          const response = batches.find((event) => event.eventType === EVENTS.BID_RESPONSE);
-          expect(JSON.stringify(response.args.meta ?? {}).includes('labeled.example')).to.equal(outcome === BOTH);
-          expect(response.args.adserverTargeting.hb_adomain).to.equal('labeled.example');
-        });
-      });
+      route('analytics:tdlRouteAnalytics', async (terms) => {
+        await wholeAuction(terms, { withBid: true });
+        const response = tracked.find((event) => event.includes(`"eventType":"${EVENTS.BID_RESPONSE}"`));
+        expect(response).to.include('"hb_bidder":"tdlRouteA"');
+        return tracked.join().includes('labeled.example');
+      }, ['tdlRouteA']);
     });
   });
 
@@ -1064,49 +1068,53 @@ describe('TDL routes between modules', function () {
   });
 
   // Route 5. Targeting, end to end, after a whole auction whose bid carries a
-  // TDL in its meta. yieldone's analytics adapter reads the targeting at
-  // auction end and sends it, and gamAdServerVideo builds the ad server's
-  // address from it. Both as shipped.
-  //
-  // Stopped on this route. Where the module isn't paired, the labeled
-  // advertiser domain still reaches it as the hb_adomain value core copied
-  // into the bid's targeting (src/auction.ts 1062 and 879), and nowhere else.
-  // These record that, four ways, until it is ruled on. See the item's
-  // status.md.
-  describe('route 5, targeting end to end, as it is today', function () {
-    const withoutAdomain = (text) => text
-      .replace(/"hb_adomain":"labeled\.example"/g, '')
-      .replace(/hb_adomain=labeled\.example/g, '');
-
+  // TDL in its meta. A targeting value core made from that meta carries its
+  // terms. yieldone's analytics adapter reads the targeting at auction end and
+  // sends it, gamAdServerVideo builds the ad server's address from it, and core
+  // sets it on the page's ad slots for GPT. The ad server is the receiver
+  // `adserver:gam`.
+  describe('route 5, targeting end to end', function () {
     describe('yieldoneAnalyticsAdapter, what it sends', function () {
       afterEach(function () {
         adapterManager.getAnalyticsAdapter('yieldone')?.adapter.disableAnalytics();
       });
-      [...WITHHELD, BOTH].forEach((outcome) => {
-        it(`where ${outcome}`, async function () {
-          const terms = tdlVerify(sandbox, 'analytics:yieldone', outcome, ['tdlRouteA']);
-          const before = server.requests.length;
-          adapterManager.enableAnalytics({ provider: 'yieldone', options: { pubId: '1', url: 'https://yieldone.example/stat' } });
-          await wholeAuction(terms, { withBid: true });
-          await new Promise((resolve) => setTimeout(resolve, 50));
-          const sent = server.requests.slice(before).filter((request) => request.url.startsWith('https://yieldone.example/'))
-            .map((request) => String(request.requestBody)).join();
-          expect(sent).to.include('"hb_adomain":"labeled.example"');
-          expect(withoutAdomain(sent).includes('labeled.example')).to.equal(outcome === BOTH);
-        });
-      });
+      route('analytics:yieldone', async (terms) => {
+        const before = server.requests.length;
+        adapterManager.enableAnalytics({ provider: 'yieldone', options: { pubId: '1', url: 'https://yieldone.example/stat' } });
+        await wholeAuction(terms, { withBid: true });
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        const sent = server.requests.slice(before).filter((request) => request.url.startsWith('https://yieldone.example/'))
+          .map((request) => String(request.requestBody)).join();
+        expect(sent).to.include('"hb_bidder":"tdlRouteA"');
+        return sent.includes('labeled.example');
+      }, ['tdlRouteA']);
     });
 
     describe('gamAdServerVideo, the address it builds', function () {
-      [...WITHHELD, BOTH].forEach((outcome) => {
-        it(`where ${outcome}`, async function () {
-          const terms = tdlVerify(sandbox, 'prebid:gamAdServerVideo', outcome, ['tdlRouteA']);
-          await wholeAuction(terms, { withBid: true });
-          const url = decodeURIComponent(decodeURIComponent(buildGamVideoUrl({ adUnit: { code: 'slot', mediaTypes: { video: { playerSize: [640, 480] } } }, params: { iu: '/1/slot' } })));
-          expect(url).to.include('hb_adomain=labeled.example');
-          expect(withoutAdomain(url).includes('labeled.example')).to.equal(false);
-        });
+      route('adserver:gam', async (terms) => {
+        await wholeAuction(terms, { withBid: true });
+        const url = decodeURIComponent(decodeURIComponent(buildGamVideoUrl({ adUnit: { code: 'slot', mediaTypes: { video: { playerSize: [640, 480] } } }, params: { iu: '/1/slot' } })));
+        expect(url).to.include('hb_bidder=tdlRouteA');
+        return url.includes('labeled.example');
+      }, ['tdlRouteA']);
+    });
+
+    describe('core\'s targeting on the page\'s GPT ad slots', function () {
+      beforeEach(function () {
+        enableGpt();
       });
+      afterEach(function () {
+        disableGpt();
+      });
+      route('adserver:gam', async (terms) => {
+        const slot = makeSlot({ code: 'slot', divId: 'slot' });
+        await wholeAuction(terms, { withBid: true });
+        config.setConfig({ targetingControls: { addTargetingKeys: ['ADOMAIN'] } });
+        targeting.setTargetingForGPT('slot');
+        const set = JSON.stringify(slot.targeting);
+        expect(set).to.include('tdlRouteA');
+        return set.includes('labeled.example');
+      }, ['tdlRouteA']);
     });
   });
 
