@@ -1,5 +1,5 @@
 import adapterManager, { versionCallbacksWith } from './adapterManager.js';
-import { childAt, derivedTermsIn, labelDerived, realOf, termsOf } from './tdlDerived.js';
+import { childAt, derivedTermsIn, derivedTermsOf, labelDerived, realOf, termsOf, termsWithin } from './tdlDerived.js';
 import { versionNativeRequestsWith } from './native.js';
 import { versionAdServerTargetingWith } from './targeting.js';
 import { config } from './config.js';
@@ -7,6 +7,7 @@ import { getRefererInfo } from './refererDetection.js';
 import { deepClone, isPlainObject, mergeDeep } from './utils.js';
 import { MODULE_TYPE_BIDDER } from './activities/modules.js';
 import { TDL_DICTIONARY } from './tdlDictionary.js';
+import { versionCacheWith } from './videoCache.js';
 
 // The code a receiver is listed under in the dictionary. A bidder is listed under
 // its plain code, as the bidder handling and the dictionary use it, while every
@@ -27,6 +28,12 @@ export const NO_RECEIVER = 'none';
  * `adserver:gam`, which GPT's targeting and the ad server's addresses go to.
  * AST's is `adserver:ast`.
  */
+/**
+ * The module type of Prebid Cache as a receiver, `cache:<host>`, for the
+ * entries core stores there.
+ */
+export const CACHE = 'cache';
+
 export const AD_SERVER = ['adserver', 'gam'];
 
 /**
@@ -122,16 +129,7 @@ function hostOf(url) {
 }
 
 // Every terms document named anywhere in a part of a bid request.
-function termsIn(node, found = new Set()) {
-  if (Array.isArray(node)) {
-    node.forEach((item) => termsIn(item, found));
-  } else if (isPlainObject(node)) {
-    termsOf(node).forEach((terms) => found.add(terms));
-    derivedTermsIn(node).forEach((terms) => found.add(terms));
-    Object.keys(node).forEach((key) => termsIn(node[key], found));
-  }
-  return found;
-}
+const termsIn = termsWithin;
 
 /**
  * Removes from a part of a bid request every element that names terms the
@@ -1136,10 +1134,14 @@ export function tdlControlFactory({
   // The terms of the floors each ad unit's bids are priced with, from the
   // floors setting and the ad unit's own, noted as core makes the bid requests.
   let floorTerms = new Map();
+  // The ad units of the auction being made, by id, for what core copied from
+  // them into each bid request.
+  let adUnitsById = new Map();
 
   function applyToRequest(next, adUnits, auctionStart, auctionId, cbTimeout, labels, ortb2Fragments, ...rest) {
     const settingTerms = termsIn(config.getConfig('floors'));
     floorTerms = new Map((adUnits || []).map((adUnit) => [adUnit?.adUnitId ?? adUnit?.code, termsIn(adUnit?.floors, new Set(settingTerms))]));
+    adUnitsById = new Map((adUnits || []).map((adUnit) => [adUnit?.adUnitId ?? adUnit?.code, adUnit]));
     if (isPlainObject(ortb2Fragments)) {
       const own = ortb2Fragments.bidder || {};
       const bidders = biddersOf(adUnits).concat(Object.keys(own));
@@ -1178,10 +1180,23 @@ export function tdlControlFactory({
             bid.mediaTypes = seen ?? {};
           }
         }
+        // Values core copied from the ad unit that carry terms, such as a tid
+        // from a labeled ortb2Imp, reach the bidder only under them.
+        const adUnit = adUnitsById.get(bid.adUnitId) || adUnitsById.get(bid.adUnitCode);
+        ['transactionId', 'nativeOrtbRequest'].forEach((key) => {
+          const copied = derivedTermsOf(adUnit, key);
+          if (copied.length > 0 && Object.prototype.hasOwnProperty.call(bid, key)) {
+            if (!allowedForBidder(bid.bidder)(copied)) {
+              delete bid[key];
+            } else {
+              labelDerived(bid, key, copied);
+            }
+          }
+        });
         // A floor is computed from the floors it is priced with, so where they
         // name terms the bidder may not have, the bidder gets no floor, and
         // anyone handed the bid later gets its floor only under those terms.
-        const terms = Array.from(floorTerms.get(bid.adUnitId) || floorTerms.get(bid.adUnitCode) || []);
+        const terms = Array.from(new Set([...derivedTermsIn(bid.floorData), ...(floorTerms.get(bid.adUnitId) || floorTerms.get(bid.adUnitCode) || [])]));
         if (typeof bid.getFloor === 'function' && terms.length > 0) {
           if (!allowedForBidder(bid.bidder)(terms)) {
             delete bid.getFloor;
@@ -1384,3 +1399,4 @@ versionNativeRequestsWith((bidder, value) => tdlControl.versionFor(MODULE_TYPE_B
 // An ad server is a receiver of its own, `adserver:gam` for GPT and
 // `adserver:ast` for AST, for the targeting core sets on the page's ad slots.
 versionAdServerTargetingWith((server, targetingSet) => tdlControl.versionFor(AD_SERVER[0], server, targetingSet) ?? {});
+versionCacheWith((host, value) => tdlControl.versionFor(CACHE, host, value));

@@ -118,3 +118,22 @@ export function carryLabels(from, to, seen = new Set()) {
   });
   Object.keys(from).forEach((key) => carryLabels(from[key], to[key], seen));
 }
+
+/**
+ * Every terms document named anywhere in `node`, by an element's `ext.tdl` or
+ * by a value derived from one.
+ *
+ * @param {*} node what to look through
+ * @param {Set<string>} [found] where to add them
+ * @returns {Set<string>} the terms found
+ */
+export function termsWithin(node, found = new Set()) {
+  if (Array.isArray(node)) {
+    node.forEach((item) => termsWithin(item, found));
+  } else if (isPlainObject(node)) {
+    termsOf(node).forEach((terms) => found.add(terms));
+    derivedTermsIn(node).forEach((terms) => found.add(terms));
+    Object.keys(node).forEach((key) => termsWithin(node[key], found));
+  }
+  return found;
+}

@@ -9,7 +9,10 @@ import { getGlobal } from 'src/prebidGlobal.js';
 import { getStorageManager } from 'src/storageManager.js';
 import { startAuction } from 'src/prebid.js';
 import { processBidderRequests, registerBidder } from 'src/adapters/bidderFactory.js';
-import { callPrebidCache } from 'src/videoCache.js';
+import { callPrebidCache, store } from 'src/videoCache.js';
+import { labelDerived } from 'src/tdlDerived.js';
+import { tdlScope } from 'src/tdlScope.js';
+import { MODULE_TYPE_ANALYTICS } from 'src/activities/modules.js';
 import { server } from 'test/mocks/xhr.js';
 import { getHook } from 'src/hook.js';
 import { markWinningBid, getRenderingData, doRender } from 'src/adRendering.js';
@@ -45,7 +48,7 @@ import { tdlControl } from 'src/tdlControl.js';
 import 'modules/genericAnalyticsAdapter.js';
 import 'modules/appnexusBidAdapter.js';
 import 'modules/ixBidAdapter.js';
-import 'modules/currency.js';
+import { resetCurrency } from 'modules/currency.js';
 import 'modules/priceFloors.js';
 import 'modules/multibid/index.js';
 import 'modules/dchain.js';
@@ -111,19 +114,24 @@ const handed = { tdlRouteA: [], tdlRouteB: [] };
 const handedRaw = { tdlRouteA: [], tdlRouteB: [] };
 const deletion = { tdlRouteA: [], tdlRouteB: [] };
 let bidMeta = null;
+// The currency of the first bidder's bid, and whether its request body is
+// text it builds from the user data it was handed.
+let bidCurrency = 'USD';
+let bodyFromUser = false;
 ['tdlRouteA', 'tdlRouteB'].forEach((code) => registerBidder({
   code,
   isBidRequestValid: () => true,
   buildRequests: (bids, bidderRequest) => {
     handed[code].push(JSON.stringify({ ortb2: bidderRequest.ortb2, bids }));
     handedRaw[code].push({ bidderRequest, bids });
-    return code === 'tdlRouteA' && bidMeta != null ? [{ method: 'POST', url: 'https://bidder-a.example/bid', data: '{}', bids }] : [];
+    const data = bodyFromUser ? JSON.stringify(bidderRequest.ortb2?.user ?? {}) : '{}';
+    return code === 'tdlRouteA' && bidMeta != null ? [{ method: 'POST', url: 'https://bidder-a.example/bid', data, bids }] : [];
   },
   onDataDeletionRequest: (bidderRequests) => deletion[code].push(JSON.stringify(bidderRequests)),
   interpretResponse: (response, request) => request.bids.map((bid) => ({
     requestId: bid.bidId,
     cpm: 1,
-    currency: 'USD',
+    currency: bidCurrency,
     width: 300,
     height: 250,
     ad: '<div></div>',
@@ -807,12 +815,12 @@ describe('TDL routes between modules', function () {
     };
   }
 
-  async function wholeAuction(terms, { withBid = false, settings = {} } = {}) {
+  async function wholeAuction(terms, { withBid = false, settings = {}, base = MODULES_ON } = {}) {
     handed.tdlRouteA.length = 0;
     handed.tdlRouteB.length = 0;
     bidMeta = withBid ? labeled(terms, { advertiserDomains: ['labeled.example'], mediaType: 'banner' }) : null;
     server.respondWith('POST', 'https://bidder-a.example/bid', [200, { 'Content-Type': 'application/json' }, '{}']);
-    config.setConfig(MODULES_ON);
+    config.setConfig(base);
     config.setConfig(settings);
     const { adUnits, ortb2 } = labeledRequest(terms);
     const done = new Promise((resolve) => getGlobal().requestBids({ adUnits, ortb2, timeout: 1000, bidsBackHandler: resolve }));
@@ -824,6 +832,8 @@ describe('TDL routes between modules', function () {
     }
     await done;
     bidMeta = null;
+    bidCurrency = 'USD';
+    bodyFromUser = false;
   }
 
   // Route 1. Prebid.js's own modules hook core unwrapped, as Prebid.js. With
@@ -1466,5 +1476,190 @@ describe('TDL routes between modules', function () {
         return set.includes('labeled.example');
       }, ['tdlRouteA', 'adserver:gam']);
     });
+  });
+
+  // The second round of leaks. Files a Prebid.js module fetches, and the rest
+  // of the values core copies or computes from labeled data.
+  describe('files Prebid.js\'s own modules fetch, and the other values core derives', function () {
+    let tracked;
+    // The adapter is handed the events of earlier auctions too, as it is
+    // enabled, so a test reads those of its own auction.
+    const ownEvents = () => tracked.filter((event) => event.includes(auctionManager.getLastAuctionId()));
+    const trackedWith = (text) => ownEvents().filter((event) => event.includes(text));
+    beforeEach(function () {
+      const own = [];
+      tracked = own;
+      const adapter = new AnalyticsAdapter({ url: 'https://analytics.example/endpoint', analyticsType: 'endpoint' });
+      adapter.track = (event) => own.push(JSON.stringify(event));
+      adapterManager.registerAnalyticsAdapter({ adapter, code: 'tdlRouteAnalytics' });
+      adapterManager.enableAnalytics({ provider: 'tdlRouteAnalytics' });
+    });
+    afterEach(function () {
+      adapterManager.getAnalyticsAdapter('tdlRouteAnalytics')?.adapter.disableAnalytics();
+      delete adapterManager.analyticsRegistry.tdlRouteAnalytics;
+      config.setConfig({ shapingRules: { rules: { enabled: false, timestamp: '2', ruleSets: [] } } });
+    });
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 150));
+    const answer = (url, body) => server.respondWith('GET', url, [200, { 'Content-Type': 'application/json' }, JSON.stringify(body)]);
+
+    describe('the floor from a fetched floors file', function () {
+      route('tdlRouteA', async (terms) => {
+        handedRaw.tdlRouteA.length = 0;
+        handedRaw.tdlRouteB.length = 0;
+        const url = `https://floors.example/${count}.json`;
+        answer(url, { currency: 'USD', schema: { fields: ['mediaType'] }, values: { banner: 2.5 }, ext: { tdl: [terms] } });
+        await wholeAuction(terms, {
+          withBid: true,
+          settings: { floors: { auctionDelay: 500, enforcement: { enforceJS: false }, endpoint: { url } } },
+        });
+        const floorOf = (code) => (handedRaw[code][0]?.bids || []).map((bid) => (typeof bid.getFloor === 'function' ? bid.getFloor({ currency: 'USD', mediaType: 'banner', size: '*' })?.floor : null));
+        expect(floorOf('tdlRouteB').every((floor) => floor == null)).to.equal(true);
+        return floorOf('tdlRouteA').includes(2.5);
+      });
+    });
+
+    describe('a cpm converted with a fetched rates file, and its price buckets', function () {
+      route('analytics:tdlRouteAnalytics', async (terms) => {
+        const url = `https://rates.example/${count}.json`;
+        answer(url, { conversions: { USD: { EUR: 0.5 } }, ext: { tdl: [terms] } });
+        bidCurrency = 'EUR';
+        resetCurrency();
+        const { currency, ...others } = MODULES_ON;
+        await wholeAuction(terms, {
+          withBid: true,
+          base: others,
+          settings: { currency: { adServerCurrency: 'USD', conversionRateFile: url } },
+        });
+        await flush();
+        const response = trackedWith(`"eventType":"${EVENTS.BID_RESPONSE}"`)[0];
+        expect(response).to.include('"originalCpm":1');
+        return response.includes('"cpm":2') && response.includes('"pbMg":"2.00"');
+      }, ['tdlRouteA']);
+    });
+
+    describe('an analytics label from a fetched rules file', function () {
+      route('analytics:tdlRouteAnalytics', async (terms) => {
+        const url = `https://rules.example/${count}.json`;
+        answer(url, {
+          enabled: true,
+          timestamp: String(count),
+          ext: { tdl: [terms] },
+          ruleSets: [{ name: 'labeled', stage: 'processed-auction-request', version: '1', modelGroups: [{ weight: 100, selected: true, analyticsKey: 'k', version: '1', schema: [{ function: 'adUnitCode', args: [] }], rules: [{ conditions: ['slot'], results: [{ function: 'logAtag', analyticsKey: 'k', args: { analyticsValue: 'labeled-value' } }] }] }] }],
+        });
+        // The rules are fetched before the auction, as the module waits for a
+        // fetch only before its first.
+        config.setConfig({ shapingRules: { endpoint: { url, method: 'GET' } } });
+        server.respond();
+        await wholeAuction(terms, { withBid: true });
+        await flush();
+        expect(ownEvents().length).to.be.greaterThan(0);
+        return ownEvents().some((event) => event.includes('labeled-value'));
+      });
+    });
+
+    describe('a tid taken from a labeled ortb2Imp', function () {
+      route('analytics:tdlRouteAnalytics', async (terms) => {
+        const { adUnits, ortb2 } = labeledRequest(terms);
+        adUnits[0].ortb2Imp = { ext: { tid: `labeled-tid-${count}`, tdl: [terms] } };
+        config.setConfig(MODULES_ON);
+        await new Promise((resolve) => getGlobal().requestBids({ adUnits, ortb2, timeout: 1000, bidsBackHandler: resolve }));
+        await flush();
+        expect(trackedWith(`"eventType":"${EVENTS.BID_REQUESTED}"`).length).to.be.greaterThan(0);
+        return ownEvents().some((event) => event.includes(`labeled-tid-${count}`));
+      }, ['tdlRouteA', 'tdlRouteB']);
+    });
+
+    // The analytics library hands an adapter the first argument of an event,
+    // so the request reaches a module that listens to the event itself, which
+    // core hands its version of every argument.
+    describe('the text body a bidder built from its version, at BEFORE_BIDDER_HTTP', function () {
+      route('analytics:tdlRouteListener', async (terms) => {
+        const sent = [];
+        const scope = tdlScope(MODULE_TYPE_ANALYTICS, () => 'tdlRouteListener');
+        const listener = (bidderRequest, request) => sent.push(JSON.stringify(request));
+        scope.events.on(EVENTS.BEFORE_BIDDER_HTTP, listener);
+        bodyFromUser = true;
+        try {
+          await wholeAuction(terms, { withBid: true });
+        } finally {
+          scope.events.off(EVENTS.BEFORE_BIDDER_HTTP, listener);
+        }
+        expect(sent.length).to.equal(1);
+        expect(sent[0]).to.include('bidder-a.example');
+        return sent[0].includes('labeled.example');
+      }, ['tdlRouteA']);
+    });
+
+    describe('the native request core made from labeled native params', function () {
+      route('tdlRouteA', async (terms) => {
+        handedRaw.tdlRouteA.length = 0;
+        const { adUnits, ortb2 } = labeledRequest(terms);
+        adUnits[0].mediaTypes = { banner: { sizes: [[300, 250]] }, native: { title: { required: true, len: 80 }, ext: { tdl: [terms] } } };
+        config.setConfig(MODULES_ON);
+        await new Promise((resolve) => getGlobal().requestBids({ adUnits, ortb2, timeout: 1000, bidsBackHandler: resolve }));
+        return handedRaw.tdlRouteA[0].bids[0].nativeOrtbRequest != null;
+      });
+    });
+  });
+
+  describe('values core computes for a creative', function () {
+    describe('the price macro, from a cpm converted under labeled rates', function () {
+      route('tdlRouteA', async (terms) => {
+        const bid = { bidder: 'tdlRouteA', bidderCode: 'tdlRouteA', cpm: 2, ad: '<p>${AUCTION_PRICE}</p>' };
+        labelDerived(bid, 'cpm', [terms]);
+        return getRenderingData(bid).ad === '<p>2</p>';
+      });
+    });
+
+    describe('instl, from a labeled ortb2Imp', function () {
+      route('tdlRouteA', async (terms) => {
+        const bid = { bidder: 'tdlRouteA', bidderCode: 'tdlRouteA', cpm: 2, ad: '<p></p>', instl: true };
+        labelDerived(bid, 'instl', [terms]);
+        return getRenderingData(bid).instl === true;
+      });
+    });
+  });
+
+  describe('Prebid Cache, as the receiver cache:<host>', function () {
+    afterEach(function () {
+      config.resetConfig();
+    });
+    route('cache:cache.example', async (terms) => {
+      config.setConfig({ cache: { url: 'https://cache.example/cache' } });
+      let sent = null;
+      const getAjax = () => (url, callbacks, body) => {
+        sent = body;
+        callbacks.success(JSON.stringify({ responses: [{ uuid: 'stored' }] }));
+      };
+      const ids = await new Promise((resolve) => store([{ bidder: 'tdlRouteA', vastXml: '<VAST labeled="labeled.example"/>', ttl: 60, ext: { tdl: [terms] } }], (error, uuids) => resolve(error ? [] : uuids), getAjax));
+      if (sent == null) {
+        expect(ids).to.deep.equal([null]);
+        return false;
+      }
+      expect(ids).to.deep.equal([{ uuid: 'stored' }]);
+      return sent.includes('labeled.example');
+    });
+  });
+
+  describe('AST, as the receiver adserver:ast', function () {
+    let keywords;
+    beforeEach(function () {
+      keywords = [];
+      window.apntag = {
+        getTag: () => ({ keywords: {} }),
+        modifyTag: () => {},
+        setKeywords: (id, words) => keywords.push(JSON.stringify(words)),
+      };
+    });
+    afterEach(function () {
+      delete window.apntag;
+    });
+    route('adserver:ast', async (terms) => {
+      await wholeAuction(terms, { withBid: true });
+      config.setConfig({ targetingControls: { addTargetingKeys: ['ADOMAIN'] } });
+      targeting.setTargetingForAst('slot');
+      expect(keywords.some((words) => words.includes('HB_BIDDER'))).to.equal(true);
+      return keywords.some((words) => words.includes('labeled.example'));
+    }, ['tdlRouteA']);
   });
 });

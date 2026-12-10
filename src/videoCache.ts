@@ -20,6 +20,7 @@ import { hook } from './hook.js';
 import { OUTSTREAM } from './video.js';
 import type { AudioBidResponse, VideoBid, VideoBidResponse } from "./bidfactory.ts";
 import { MODULE_TYPE_PREBID } from "./activities/modules.ts";
+import { derivedTermsOf, labelDerived, termsOf } from './tdlDerived.js';
 
 /**
  * Might be useful to be configurable in the future
@@ -218,14 +219,50 @@ function shimStorageCallback(done: VideoCacheStoreCallback) {
  * the data has been stored in the cache.
  */
 export function store(bids: VideoBid[], done: VideoCacheStoreCallback = (_error, _uuids) => {}, getAjax = (timeout) => qualifiedAjaxBuilder(MODULE_TYPE_PREBID, 'cache', timeout)) {
+  // The cache is a receiver, `cache:<host>`, and a bid whose entry it may not
+  // have is not stored, so its id is null.
+  const host = cacheHost(config.getConfig('cache.url'));
+  const puts = bids.map(bid => {
+    const put = toStorageRequest(bid);
+    const terms = [...termsOf(bid), ...derivedTermsOf(bid, 'vastXml'), ...derivedTermsOf(bid, 'customCacheKey')];
+    Object.keys(put).forEach((key) => labelDerived(put, key, terms));
+    return cacheVersion(host, put) === put ? put : null;
+  });
   const requestData = {
-    puts: bids.map(bid => toStorageRequest(bid))
+    puts: puts.filter((put) => put != null)
   };
+  if (requestData.puts.length < puts.length) {
+    const stored = done;
+    done = (error, uuids) => {
+      let next = 0;
+      stored(error, error ? uuids : puts.map((put) => (put == null ? null : uuids[next++])));
+    };
+  }
+  if (puts.length > 0 && requestData.puts.length === 0) {
+    done(null, puts.map(() => null));
+    return;
+  }
   const ajax = getAjax(config.getConfig('cache.timeout'));
   ajax(config.getConfig('cache.url'), shimStorageCallback(done), JSON.stringify(requestData), {
     contentType: 'text/plain',
     withCredentials: true
   });
+}
+
+// What Prebid Cache is handed in place of `value`: its own version under the
+// TDL rule, which core sets at load.
+let cacheVersion = (host: string, value) => value;
+
+export function versionCacheWith(version: (host: string, value: any) => any) {
+  cacheVersion = version;
+}
+
+function cacheHost(cacheUrl) {
+  try {
+    return new URL(cacheUrl, document.baseURI).host;
+  } catch (e) {
+    return '';
+  }
 }
 
 export function getCacheUrl(cacheUrl, id) {

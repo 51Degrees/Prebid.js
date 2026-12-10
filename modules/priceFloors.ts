@@ -35,6 +35,7 @@ import type { Currency, Size, BidderCode } from "../src/types/common.d.ts";
 import type { BidRequest } from '../src/adapterManager.ts';
 import type { Bid } from "../src/bidfactory.ts";
 import { MODULE_TYPE_PREBID } from "../src/activities/modules.ts";
+import { labelDerived, termsWithin } from '../src/tdlDerived.js';
 
 export const FLOOR_SKIPPED_REASON = {
   NOT_FOUND: 'not_found',
@@ -448,6 +449,9 @@ function getNoFloorSignalBidersArray(floorData) {
  */
 export function updateAdUnitsForAuction(adUnits, floorData, auctionId) {
   const noFloorSignalBiddersArray = getNoFloorSignalBidersArray(floorData);
+  // The terms of the floors data, set or fetched, which what is made from it
+  // carries.
+  const terms = termsWithin(_floorsConfig.data);
 
   adUnits.forEach((adUnit) => {
     // adUnit.bids can be undefined
@@ -475,6 +479,7 @@ export function updateAdUnitsForAuction(adUnits, floorData, auctionId) {
         floorProvider: floorData.floorProvider,
         fetchStatus: _floorsConfig.fetchStatus
       };
+      Object.keys(bid.floorData).forEach((key) => labelDerived(bid.floorData, key, terms));
     });
   });
 }

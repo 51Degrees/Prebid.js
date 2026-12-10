@@ -31,6 +31,7 @@ import type { Size } from "./types/common.d.ts";
 import type { Ext } from "./types/ortb/common.d.ts";
 import type { BidResponse, NativeBidResponse } from "./bidfactory.ts";
 import type { AdUnit } from "./adUnits.ts";
+import { labelDerived, termsWithin } from './tdlDerived.js';
 
 type LegacyAssets = Omit<{ [K in keyof (typeof NATIVE_KEYS)]: unknown }, (typeof NATIVE_KEYS_THAT_ARE_NOT_ASSETS)[number]>;
 type LegacyImageAssets = { icon: unknown, image: unknown };
@@ -212,6 +213,9 @@ export function decorateAdUnitsWithNativeParams(adUnits: AdUnit[]) {
     }
     if (adUnit.nativeParams) {
       adUnit.nativeOrtbRequest = adUnit.nativeParams.ortb || toOrtbNativeRequest(adUnit.nativeParams);
+      if (!adUnit.nativeParams.ortb) {
+        labelDerived(adUnit, 'nativeOrtbRequest', termsWithin(nativeParams));
+      }
     }
   });
 }

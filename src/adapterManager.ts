@@ -1186,6 +1186,13 @@ export function versionCallbacksWith(version: (bidder: string, param: unknown) =
   callbackVersion = version;
 }
 
+/**
+ * The bidder's own version of `value`, as its callbacks are handed it.
+ */
+export function bidderVersionOf<T>(bidder: string, value: T): T {
+  return callbackVersion(bidder, value) as T;
+}
+
 function tryCallBidderMethod(bidder, method, param) {
   if (param?.source !== S2S.SRC) {
     const target = getBidderMethod(bidder, method);

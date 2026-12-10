@@ -828,6 +828,7 @@ export function getPreparedBidForAuction(bid: Partial<Bid>, { index = auctionMan
 
   const adUnit = index.getAdUnit(bid);
   bid.instl = adUnit?.ortb2Imp?.instl === 1;
+  labelDerived(bid, 'instl', termsOf(adUnit?.ortb2Imp));
   bid.element = adUnit?.element;
 
   // a publisher-defined renderer can be used to render bids
@@ -926,14 +927,14 @@ function labelTargeting(bidObject: Bid, keys: string[]) {
  * under.
  */
 function labelConversion(bidObject: Bid) {
-  const terms = termsAnywhere(config.getConfig('currency'), new Set<string>());
-  if (terms.size === 0) return;
-  if ((bidObject as any).originalCurrency != null && (bidObject as any).originalCurrency !== bidObject.currency) {
-    // The cpm and the price buckets made from it.
-    ['cpm', 'pbLg', 'pbMg', 'pbHg', 'pbAg', 'pbDg', 'pbCg'].forEach((key) => labelDerived(bidObject, key, terms));
-  }
+  const setting = termsAnywhere(config.getConfig('currency'), new Set<string>());
+  const converted = (bidObject as any).originalCurrency != null && (bidObject as any).originalCurrency !== bidObject.currency;
+  // The cpm and the price buckets made from it, with the terms of the rates
+  // the currency module converted it with.
+  const cpmTerms = new Set<string>([...(converted ? setting : []), ...derivedTermsOf(bidObject, 'cpm')]);
+  ['cpm', 'pbLg', 'pbMg', 'pbHg', 'pbAg', 'pbDg', 'pbCg'].forEach((key) => labelDerived(bidObject, key, cpmTerms));
   if (typeof (bidObject as any).getCpmInNewCurrency === 'function') {
-    labelDerived(bidObject, 'getCpmInNewCurrency', terms);
+    labelDerived(bidObject, 'getCpmInNewCurrency', setting);
   }
 }
 

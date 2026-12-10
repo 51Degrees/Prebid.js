@@ -945,12 +945,22 @@ export const startAuction = hook('async', function ({ bidsBackHandler, timeout: 
     logMessage('No adUnits configured. No bids requested.');
     auctionDone();
   } else {
+    // A tid taken from an ortb2Imp carries the terms it names.
+    const tidTerms = {};
+    adUnits.forEach(au => {
+      if (au.ortb2Imp?.ext?.tid && !tidTerms.hasOwnProperty(au.code)) {
+        tidTerms[au.code] = [...termsOf(au.ortb2Imp), ...termsOf(au.ortb2Imp.ext)];
+      }
+    });
     adUnits.forEach(au => {
       const tid = au.ortb2Imp?.ext?.tid || tids[au.code] || generateUUID();
       if (!tids.hasOwnProperty(au.code)) {
         tids[au.code] = tid;
       }
       au.transactionId = tid;
+      if (tid === au.ortb2Imp?.ext?.tid || tid === tids[au.code]) {
+        labelDerived(au, 'transactionId', tidTerms[au.code] || []);
+      }
     });
     const auction = auctionManager.createAuction({
       adUnits,

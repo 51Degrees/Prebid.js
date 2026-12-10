@@ -4,6 +4,7 @@ import { logError, logMessage } from '../../src/utils.js';
 import * as events from '../../src/events.js';
 import { config } from '../../src/config.js';
 import { tdlScope } from '../../src/tdlScope.js';
+import { carryLabels } from '../../src/tdlDerived.js';
 import { MODULE_TYPE_ANALYTICS } from '../../src/activities/modules.js';
 
 export const _internal = {
@@ -32,7 +33,13 @@ export function setLabels(internalLabels) {
   allLabels = combineLabels();
 };
 
-const combineLabels = () => Object.values(labels).reduce((acc, curr) => ({ ...acc, ...curr }), {});
+// A label made from labeled data carries its terms into the combined labels.
+const combineLabels = () => Object.values(labels).reduce((acc, curr) => {
+  const combined = { ...acc, ...curr };
+  carryLabels(acc, combined);
+  carryLabels(curr, combined);
+  return combined;
+}, {});
 
 export const DEFAULT_INCLUDE_EVENTS = Object.values(EVENTS)
   .filter(ev => ev !== EVENTS.AUCTION_DEBUG);
@@ -237,8 +244,8 @@ export default function AnalyticsAdapter<PROVIDER extends AnalyticsProvider>(opt
     }
   }
 
-  function _callEndpoint({ eventType, args, callback }) {
-    _internal.ajax(url, callback, JSON.stringify({ eventType, args, labels: allLabels }));
+  function _callEndpoint({ eventType, args, callback, labels = allLabels }) {
+    _internal.ajax(url, callback, JSON.stringify({ eventType, args, labels }));
   }
 
   // The code the adapter is a receiver under for the TDL control. It is the
@@ -276,13 +283,15 @@ export default function AnalyticsAdapter<PROVIDER extends AnalyticsProvider>(opt
       if (seen === undefined && args !== undefined) {
         return;
       }
-      if (Object.keys(allLabels || []).length > 0) {
+      // The labels too, as some are made from labeled data.
+      const ownLabels = readsOf(this).versionOf(allLabels) ?? {};
+      if (Object.keys(ownLabels).length > 0) {
         seen = {
-          [LABELS_KEY]: allLabels,
+          [LABELS_KEY]: ownLabels,
           ...seen,
         };
       }
-      this.track({ eventType, labels: allLabels, args: seen });
+      this.track({ eventType, labels: ownLabels, args: seen });
     });
     emptyQueue();
   }

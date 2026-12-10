@@ -1,10 +1,12 @@
 import Adapter from '../adapter.js';
 import adapterManager, {
+  bidderVersionOf,
   type BidderRequest,
   type BidRequest,
   type ClientBidderRequest
 } from '../adapterManager.js';
 import { config } from '../config.js';
+import { labelDerived, termsWithin } from '../tdlDerived.js';
 import { BannerBid, Bid, BidResponse, createBid } from '../bidfactory.js';
 import { type UserSync, userSync } from '../userSync.js';
 import { nativeBidIsValid } from '../native.js';
@@ -360,7 +362,18 @@ export function newBidder<B extends BidderCode>(spec: BidderSpec<B>) {
       });
 
       processBidderRequests(spec, validBidRequests as any, bidderRequest, ajax, configEnabledCallback, {
-        onRequest: requestObject => events.emit(EVENTS.BEFORE_BIDDER_HTTP, bidderRequest, requestObject),
+        onRequest: requestObject => {
+          // The bidder built the request from its version, so a body it wrote
+          // as text, or a query in its address, carries every term it was handed.
+          const terms = termsWithin(bidderVersionOf(spec.code, [validBidRequests, bidderRequest]));
+          if (typeof requestObject?.data === 'string') {
+            labelDerived(requestObject, 'data', terms);
+          }
+          if (typeof requestObject?.url === 'string' && requestObject.url.includes('?')) {
+            labelDerived(requestObject, 'url', terms);
+          }
+          events.emit(EVENTS.BEFORE_BIDDER_HTTP, bidderRequest, requestObject);
+        },
         onResponse: (resp) => {
           onTimelyResponse(spec.code);
           responses.push(resp);

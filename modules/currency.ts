@@ -12,6 +12,11 @@ import { enrichFPD } from '../src/fpd/enrichment.js';
 import { timeoutQueue } from '../libraries/timeoutQueue/timeoutQueue.js';
 import type { Currency, BidderCode } from "../src/types/common.d.ts";
 import { addApiMethod } from "../src/prebid.ts";
+import { labelDerived, termsWithin } from '../src/tdlDerived.js';
+
+// The terms of the rates in use, set or fetched, which a value converted with
+// them carries.
+const ratesTerms = () => termsWithin(currencyRates);
 
 const DEFAULT_CURRENCY_RATE_URL = 'https://cdn.jsdelivr.net/gh/prebid/currency-file@1/latest.json?date=$$TODAY$$';
 const CURRENCY_RATE_PRECISION = 4;
@@ -95,7 +100,8 @@ export function setConfig(config: CurrencyConfig) {
   ratesURL = DEFAULT_CURRENCY_RATE_URL;
 
   if (config.rates !== null && typeof config.rates === 'object') {
-    currencyRates.conversions = config.rates;
+    // Set rates replace a fetched file, terms and all.
+    currencyRates = { conversions: config.rates };
     shouldUseDefaults = false;
     currencyRatesLoaded = true;
     needToCallForCurrencyFile = false; // don't call if rates are already specified
@@ -314,6 +320,7 @@ export const addBidResponseHook = timedBidResponseHook('currency', function addB
   bid.getCpmInNewCurrency = function(toCurrency) {
     return (parseFloat(this.cpm) * getCurrencyConversion(this.currency, toCurrency)).toFixed(3);
   };
+  labelDerived(bid, 'getCpmInNewCurrency', ratesTerms());
 
   // execute immediately if the bid is already in the desired currency
   if (bid.currency === adServerCurrency) {
@@ -357,6 +364,8 @@ function processBidResponseQueue() {
           bid.cpm = roundCpm(parseFloat(bid.cpm) * conversion);
           bid.currency = adServerCurrency;
           convertDealMeta(bid.meta?.deal, conversion);
+          labelDerived(bid, 'cpm', ratesTerms());
+          ['cpm', 'priorityAdjustedCpm'].forEach((key) => labelDerived(bid.meta?.deal, key, ratesTerms()));
         }
       } catch (e) {
         logWarn('getCurrencyConversion threw error: ', e);

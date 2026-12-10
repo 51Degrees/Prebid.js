@@ -18,7 +18,7 @@ import { auctionManager } from './auctionManager.js';
 import { getCreativeRenderer } from './creativeRenderers.js';
 import { hook } from './hook.js';
 import { fireNativeTrackers } from './native.js';
-import adapterManager from './adapterManager.js';
+import adapterManager, { bidderVersionOf } from './adapterManager.js';
 import { useMetrics } from './utils/perfMetrics.js';
 import { bidFilters } from './targeting/filters.ts';
 import { EVENT_TYPE_WIN, parseEventTrackers, TRACKER_METHOD_IMG } from './eventTrackers.js';
@@ -394,7 +394,11 @@ export const getRenderingData = hook('sync', function (bidResponse: Bid, options
 });
 
 function prepareBidForRendering(bidResponse: Bid, options?: RenderOptions): Bid {
-  const { ad, adUrl, cpm, originalCpm, safeRenderer } = bidResponse;
+  const { ad, adUrl, safeRenderer } = bidResponse;
+  // The price and other values core computed reach the creative only where its
+  // bidder may have what they were computed from.
+  const own = bidderVersionOf(bidResponse.bidderCode ?? bidResponse.bidder, bidResponse) ?? ({} as Bid);
+  const { cpm, originalCpm } = own;
   const repl = {
     AUCTION_PRICE: originalCpm || cpm,
     CLICKTHROUGH: options?.clickUrl || ''
@@ -402,6 +406,7 @@ function prepareBidForRendering(bidResponse: Bid, options?: RenderOptions): Bid 
 
   const result = {
     ...bidResponse,
+    instl: own.instl,
     ad: replaceMacros(ad, repl),
     adUrl: replaceMacros(adUrl, repl)
   };
