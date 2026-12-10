@@ -173,6 +173,26 @@ function eventsView(pick) {
   return view;
 }
 
+// One view of each of core's auctions, whose calls are each made as the
+// receiver of the call. A module that keys on the auction it reads, as in a
+// WeakMap, finds the same view again whoever reads it.
+function auctionViews(pick) {
+  const views = new WeakMap();
+  return (auction) => {
+    if (auction == null || typeof auction !== 'object') {
+      return auction;
+    }
+    if (!views.has(auction)) {
+      const view = Object.create(null);
+      Object.keys(pick().auctionOf(auction)).forEach((method) => {
+        view[method] = (...args) => pick().auctionOf(auction)[method](...args);
+      });
+      views.set(auction, view);
+    }
+    return views.get(auction);
+  };
+}
+
 /**
  * The views of the shared objects for a module or library.
  *
@@ -186,16 +206,27 @@ export function bindReads(receivers) {
   const receiver = receiverOf(receivers);
   const pick = () => scopeOf(receiver());
   const pbjsViews = new WeakMap();
+  const auctionView = auctionViews(pick);
   return {
     config: passThrough(config, readsOf(pick, ['config'], CONFIG_READS)),
     events: eventsView(pick),
     targeting: passThrough(targeting, readsOf(pick, ['targeting'], TARGETING_READS)),
     auctionManager: passThrough(auctionManager, Object.assign(
-      readsOf(pick, ['auctionManager'], AUCTION_MANAGER_READS),
-      { index: () => passThrough(auctionManager.index, readsOf(pick, ['auctionManager', 'index'], INDEX_READS)) },
+      readsOf(pick, ['auctionManager'], AUCTION_MANAGER_READS.filter((name) => !['getAuctions', 'onExpiry'].includes(name))),
+      {
+        getAuctions: () => () => auctionManager.getAuctions().map(auctionView),
+        onExpiry: () => (handler) => auctionManager.onExpiry((auction) => handler(auctionView(auction))),
+        index: () => passThrough(auctionManager.index, Object.assign(
+          readsOf(pick, ['auctionManager', 'index'], INDEX_READS.filter((name) => name !== 'getAuction')),
+          { getAuction: () => (query) => auctionView(auctionManager.index.getAuction(query)) },
+        )),
+      },
     )),
     getGlobal: () => {
       const global = getGlobal();
+      if (global == null || typeof global !== 'object') {
+        return global;
+      }
       if (!pbjsViews.has(global)) {
         pbjsViews.set(global, passThrough(global, readsOf(pick, ['pbjs'], GLOBAL_READS)));
       }

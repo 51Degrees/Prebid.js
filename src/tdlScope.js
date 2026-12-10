@@ -174,11 +174,20 @@ export function tdlScope(moduleType, moduleName) {
   const ownValues = (data) => versionOfValues(moduleType, name(), data);
 
   // A scoped auction has no prototype, so core's auction is not reached
-  // through it, and only the calls listed here.
+  // through it, and only the calls listed here. There is one for each auction,
+  // so a module that keys on the auction it reads, as in a WeakMap, finds it
+  // again.
+  const scopedAuctions = new WeakMap();
   const scopedAuction = (auction) => {
-    if (auction == null) {
+    if (auction == null || typeof auction !== 'object') {
       return auction;
     }
+    if (!scopedAuctions.has(auction)) {
+      scopedAuctions.set(auction, makeScopedAuction(auction));
+    }
+    return scopedAuctions.get(auction);
+  };
+  const makeScopedAuction = (auction) => {
     const scoped = Object.create(null);
     AUCTION_READS.forEach((method) => {
       if (typeof auction[method] === 'function') {
@@ -433,6 +442,8 @@ export function tdlScope(moduleType, moduleName) {
     // The module's version of data core hands it, for a hand-off that
     // gives each receiver its own version.
     versionOf: own,
+    // The module's scoped version of one of core's auctions.
+    auctionOf: scopedAuction,
     targeting: scopedTargeting,
     pbjs,
   };
