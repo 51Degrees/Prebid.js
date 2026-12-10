@@ -277,7 +277,10 @@ function asReceiver(receiver, fn) {
       scope.mergeBack();
       return next.apply(this, Array.from({ length: given.length }, (_, index) => real[index]));
     };
-    onward.bail = (result) => next.bail(result);
+    onward.bail = (result) => {
+      scope.mergeBack();
+      return next.bail(result);
+    };
     return fn.call(this, onward, ...Array.from({ length: args.length }, (_, index) => version[index]));
   };
 }

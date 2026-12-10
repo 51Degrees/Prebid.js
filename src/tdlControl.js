@@ -677,10 +677,35 @@ function buildVersion(data, analysis, withheld) {
  * @param {*} data the data handed off
  * @param {{children: Map, holders: Map}} analysis the hand-off pass
  * @param {Set} withheld the lists and objects the module may not have
+ * @param {{copies: WeakMap, open: WeakSet}} [stable] the copies one receiver
+ *        was given before, by the real container, and those a scope not yet
+ *        merged back still holds. A real container copied again is given the
+ *        same copy, emptied and filled again, so a module that keeps a
+ *        container it was handed, to know it again in a later hand-off, finds
+ *        it. A copy an open scope holds is never reused.
  * @returns {Object} the version and what the merge back needs
  */
-function buildVersionWithHoles(data, analysis, withheld) {
-  const empty = (node) => Array.isArray(node) ? [] : Object.create(Object.getPrototypeOf(node));
+function buildVersionWithHoles(data, analysis, withheld, stable) {
+  const fresh = (node) => Array.isArray(node) ? [] : Object.create(Object.getPrototypeOf(node));
+  const empty = (node) => {
+    if (stable == null) {
+      return fresh(node);
+    }
+    const kept = stable.copies.get(node);
+    if (kept != null && !stable.open.has(kept) && Array.isArray(kept) === Array.isArray(node) && Object.getPrototypeOf(kept) === Object.getPrototypeOf(node)) {
+      if (Array.isArray(kept)) {
+        kept.length = 0;
+      } else {
+        Reflect.ownKeys(kept).forEach((key) => Reflect.deleteProperty(kept, key));
+      }
+      if (Reflect.ownKeys(kept).length === (Array.isArray(kept) ? 1 : 0)) {
+        return kept;
+      }
+    }
+    const copy = fresh(node);
+    stable.copies.set(node, copy);
+    return copy;
+  };
   if (withheld.size === 0) {
     return { version: data, holes: null, built: null, copyToReal: null, copiedReals: null, rootHidden: false };
   }
@@ -688,7 +713,7 @@ function buildVersionWithHoles(data, analysis, withheld) {
     // The whole of the data is an element the module may not have. It gets an
     // empty version to write into, and the real data is left as it is on merge
     // back, so none of it reaches the module and none of it is lost.
-    return { version: empty(data), holes: new Map(), built: new Map(), copyToReal: new Map(), copiedReals: new Set(), rootHidden: true };
+    return { version: fresh(data), holes: new Map(), built: new Map(), copyToReal: new Map(), copiedReals: new Set(), rootHidden: true };
   }
   const { children, holders } = analysis;
 
@@ -772,9 +797,12 @@ function buildVersionWithHoles(data, analysis, withheld) {
  * applies only what the module changed from the version it was given, measured
  * against the build snapshot, so one module's writes never undo another's and the
  * left out elements, which are only in the real data, are never touched. Where the
- * module replaced or took out a copied container, the left out elements deeper
- * inside it are salvaged, so nothing hidden is lost. A left out element wins over
- * a key the module wrote with its name.
+ * module took out something it could see, everything inside it goes, left out
+ * elements included, because a removal moves data to no one. Where it put a new
+ * value in the place of a copied container, the left out elements inside the old
+ * one are kept in the new value where it has a container of the same kind at the
+ * same place, and are dropped where it hasn't. A left out element wins over a key
+ * the module wrote with its name.
  *
  * @param {*} data the real data, changed in place
  * @param {Object} scope the result of `buildVersionWithHoles`
@@ -786,7 +814,9 @@ function mergeVersionBack(data, scope) {
   }
   const reconciled = new Set();
   const salvaged = new Set();
-  const hasContent = (container) => Array.isArray(container) ? container.length > 0 : Object.keys(container).length > 0;
+  // The real containers the version stands for. A left out element is kept only
+  // in a new value the module made, never in one of these, so it moves nowhere.
+  const reals = new Set(copyToReal.values());
 
   // The real containers whose copy the module still holds somewhere in the version
   // it left. One moved to another place is reconciled where it now is and keeps its
@@ -825,8 +855,8 @@ function mergeVersionBack(data, scope) {
   };
 
   // Puts the left out elements deeper inside a real container the module replaced
-  // or took out into a stand in for it, so nothing hidden is lost. Guarded against
-  // data that refers back to itself.
+  // into the value it put in its place, where that value has a container of the
+  // same kind at the same place. Guarded against data that refers back to itself.
   function salvage(real, target) {
     if (salvaged.has(real)) {
       return;
@@ -837,16 +867,6 @@ function mergeVersionBack(data, scope) {
       if (hole && hole.items && Array.isArray(target)) {
         hole.items.forEach((item) => appendOnce(target, item));
       }
-      (built.get(real) || []).forEach((item) => {
-        if (copyToReal.has(item) && Array.isArray(target)) {
-          const childReal = copyToReal.get(item);
-          const skeleton = Array.isArray(childReal) ? [] : {};
-          salvage(childReal, skeleton);
-          if (hasContent(skeleton)) {
-            target.push(skeleton);
-          }
-        }
-      });
       return;
     }
     if (!isPlainObject(real)) {
@@ -863,19 +883,19 @@ function mergeVersionBack(data, scope) {
     (built.get(real) || new Map()).forEach((value, key) => {
       if (value != null && typeof value === 'object' && copyToReal.has(value) && isPlainObject(target)) {
         const childReal = copyToReal.get(value);
-        let into = readProperty(target, key);
-        if (into == null || typeof into !== 'object') {
-          into = Array.isArray(childReal) ? [] : {};
-          setKey(target, key, into);
+        const into = readProperty(target, key);
+        if (sameKind(childReal, into) && !reals.has(into)) {
+          salvage(childReal, into);
         }
-        salvage(childReal, into);
       }
     });
   }
 
   // What the module left in a copy, taken into the real data. A nested copy is
   // reconciled into the real container it stands for and that real container is
-  // used, so the real data holds no copy afterwards.
+  // used, also inside a new container the module made, such as a spread copy, so
+  // the real data holds no copy afterwards.
+  const resolving = new Set();
   const resolve = (value) => {
     if (value == null || typeof value !== 'object') {
       return value;
@@ -885,9 +905,41 @@ function mergeVersionBack(data, scope) {
       reconcile(real, value);
       return real;
     }
+    if (!resolving.has(value) && (Array.isArray(value) || isPlainObject(value))) {
+      resolving.add(value);
+      if (Array.isArray(value)) {
+        value.forEach((item, index) => {
+          const resolved = resolve(item);
+          if (resolved !== item) {
+            value[index] = resolved;
+          }
+        });
+      } else {
+        Object.keys(value).forEach((key) => {
+          const item = readProperty(value, key);
+          const resolved = resolve(item);
+          if (resolved !== item) {
+            setKey(value, key, resolved);
+          }
+        });
+      }
+    }
     return value;
   };
 
+  // The left out elements of a copied container the module put a new value in
+  // place of, kept in the new value where it has the same shape, measured against
+  // the build snapshot.
+  const sameKind = (a, b) => (Array.isArray(a) && Array.isArray(b)) || (isPlainObject(a) && isPlainObject(b));
+  const keepDropped = (before, into) => {
+    if (before != null && typeof before === 'object' && copyToReal.has(before)) {
+      const oldReal = copyToReal.get(before);
+      if (!survivors.has(oldReal) && sameKind(oldReal, into) && !reals.has(into)) {
+        salvage(oldReal, into);
+      }
+    }
+    return into;
+  };
   function reconcile(real, copy) {
     if (reconciled.has(copy)) {
       return;
@@ -905,21 +957,21 @@ function mergeVersionBack(data, scope) {
           reconcile(copyToReal.get(item), item);
         }
       });
-      // An item the module took out is removed. A copied one it took out and did
-      // not move elsewhere has its left out elements salvaged in its place.
-      snapshot.forEach((item) => {
+      // An item the module took out is removed, with everything inside it. Where
+      // the list is as long as it was and a new item stands at the old one's place,
+      // the new item replaces it there, and keeps the left out elements inside the
+      // old one where it has the same shape.
+      const replacedAt = copy.length === snapshot.length ? (index) => copy[index] : () => undefined;
+      const placed = new Set();
+      snapshot.forEach((item, index) => {
         if (!now.has(item)) {
           const realItem = copyToReal.has(item) ? copyToReal.get(item) : item;
           const at = real.indexOf(realItem);
           if (at !== -1) {
-            if (copyToReal.has(item) && !survivors.has(realItem)) {
-              const skeleton = Array.isArray(realItem) ? [] : {};
-              salvage(realItem, skeleton);
-              if (hasContent(skeleton)) {
-                real[at] = skeleton;
-              } else {
-                real.splice(at, 1);
-              }
+            const replacement = replacedAt(index);
+            if (replacement !== undefined && !atBuild.has(replacement) && !placed.has(replacement)) {
+              placed.add(replacement);
+              real[at] = keepDropped(item, resolve(replacement));
             } else {
               real.splice(at, 1);
             }
@@ -928,7 +980,7 @@ function mergeVersionBack(data, scope) {
       });
       // An item the module added is put at the end of the real data.
       copy.forEach((item) => {
-        if (!atBuild.has(item)) {
+        if (!atBuild.has(item) && !placed.has(item)) {
           real.push(resolve(item));
         }
       });
@@ -938,43 +990,13 @@ function mergeVersionBack(data, scope) {
       const snapshot = built.get(real) || new Map();
       const hiddenKeys = (holes.get(real) && holes.get(real).keys) || {};
       const now = new Set(Object.keys(copy));
-      // A key the module took out is removed, unless it is a left out one. A copied
-      // container it took out and did not move elsewhere has its left out elements
-      // salvaged in place.
+      // A key the module took out is removed, with everything inside it, unless it
+      // is a left out one.
       snapshot.forEach((value, key) => {
-        if (!now.has(key)) {
-          if (value != null && typeof value === 'object' && copyToReal.has(value) && !survivors.has(copyToReal.get(value))) {
-            const childReal = copyToReal.get(value);
-            const skeleton = Array.isArray(childReal) ? [] : {};
-            salvage(childReal, skeleton);
-            if (hasContent(skeleton)) {
-              setKey(real, key, skeleton);
-            } else if (!Object.prototype.hasOwnProperty.call(hiddenKeys, key)) {
-              delete real[key];
-            }
-          } else if (!Object.prototype.hasOwnProperty.call(hiddenKeys, key)) {
-            delete real[key];
-          }
+        if (!now.has(key) && !Object.prototype.hasOwnProperty.call(hiddenKeys, key)) {
+          delete real[key];
         }
       });
-      // The left out elements of a copied container the module put in place of
-      // another, dropping it, measured against the build snapshot.
-      const keepDropped = (before, into) => {
-        if (before != null && typeof before === 'object' && copyToReal.has(before)) {
-          const oldReal = copyToReal.get(before);
-          if (survivors.has(oldReal)) {
-            return into;
-          }
-          if (into != null && typeof into === 'object') {
-            salvage(oldReal, into);
-            return into;
-          }
-          const skeleton = Array.isArray(oldReal) ? [] : {};
-          salvage(oldReal, skeleton);
-          return hasContent(skeleton) ? skeleton : into;
-        }
-        return into;
-      };
       // Only the keys the module added or changed are taken over, so another
       // module's writes to the same container are not undone, and a nested copy is
       // reconciled into the real data.
@@ -1253,6 +1275,19 @@ export function tdlControlFactory({
    * @param {*} data the data core is about to hand the module to change
    * @returns {{version: *, mergeBack: function(): void}}
    */
+  // The copies each receiver was given in a write scope, so a module that keeps a
+  // container it was handed, in a hook or in getBidRequestData, knows it again in
+  // a later hand-off, as transfon knows the ortb2Fragments it blocks and encypher
+  // the ad units it took over.
+  const stableCopies = new Map();
+  function stableFor(moduleType, moduleName) {
+    const key = `${moduleType}\u0000${moduleName}`;
+    if (!stableCopies.has(key)) {
+      stableCopies.set(key, { copies: new WeakMap(), open: new WeakSet() });
+    }
+    return stableCopies.get(key);
+  }
+
   function writeScopeFor(moduleType, moduleName, data) {
     if (data == null || typeof data !== 'object') {
       return { version: data, mergeBack() {} };
@@ -1265,10 +1300,14 @@ export function tdlControlFactory({
         withheld.add(node);
       }
     });
-    const scope = buildVersionWithHoles(data, analysis, withheld);
+    const stable = stableFor(moduleType, moduleName);
+    const scope = buildVersionWithHoles(data, analysis, withheld, stable);
+    const held = scope.copyToReal == null ? [] : Array.from(scope.copyToReal.keys());
+    held.forEach((copy) => stable.open.add(copy));
     return {
       version: scope.version,
       mergeBack() {
+        held.forEach((copy) => stable.open.delete(copy));
         mergeVersionBack(data, scope);
       },
     };

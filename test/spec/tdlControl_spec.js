@@ -582,16 +582,25 @@ describe('tdlControl', function() {
       expect(adUnits.some((adUnit) => adUnit.ortb2Imp && adUnit.ortb2Imp.ext && adUnit.ortb2Imp.ext.enriched === 1)).to.equal(true);
     });
 
-    it('keeps a hidden element deeper inside a copied container the module deletes', function() {
+    it('removes a copied container the module deletes, with the hidden element inside it', function() {
       const hidden = { x: 1, ext: { tdl: [TERMS] } };
       const data = { a: { inner: { data: hidden, other: 2 } }, keep: 1 };
       const scope = rule().writeScopeFor('rtd', 'unpaired', data);
-      // the module deletes the whole container it was handed
+      // the module deletes the whole container it could see, so all of it goes
       delete scope.version.a;
       scope.mergeBack();
-      // the hidden element survives, and the unrelated key is untouched
-      expect(data.a.inner.data).to.equal(hidden);
+      expect(data).to.not.have.property('a');
+      expect(occurrences(data, hidden)).to.equal(0);
       expect(data.keep).to.equal(1);
+    });
+
+    it('keeps a hidden element the module was not given where it writes the container that held it', function() {
+      const hidden = { x: 1, ext: { tdl: [TERMS] } };
+      const data = { a: { data: hidden, other: 2 } };
+      const scope = rule().writeScopeFor('rtd', 'unpaired', data);
+      scope.version.a.other = 3;
+      scope.mergeBack();
+      expect(data.a).to.deep.equal({ data: hidden, other: 3 });
     });
 
     it('does not undo another module writing the same copied container', function() {
@@ -649,14 +658,30 @@ describe('tdlControl', function() {
       expect(data.user2.eids.indexOf(closed)).to.be.greaterThan(-1);
     });
 
-    it('keeps a hidden element when the module overwrites a copied slot with another copied one', function() {
+    it('moves no hidden element where the module overwrites a copied slot with another copied one', function() {
       const w = { seg: 'secret', ext: { tdl: [TERMS] } };
       const p = { v: 1, ext: { tdl: [TERMS] } };
       const data = { user: { id: 'u', holder: { data: w } }, site: { id: 's', holder: { priv: p } } };
       const scope = rule().writeScopeFor('rtd', 'unpaired', data);
       scope.version.user = scope.version.site;
       expect(() => scope.mergeBack()).to.not.throw();
-      expect(occurrences(data, w)).to.be.greaterThan(0);
+      // site's container now stands in both places, and user's hidden element,
+      // replaced by an existing container rather than a new value, goes
+      expect(data.user).to.equal(data.site);
+      expect(occurrences(data, w)).to.equal(0);
+      expect(data.site.holder.priv).to.equal(p);
+    });
+
+    it('gives a receiver the same copy of a container each time, and another receiver its own', function() {
+      const r = rule();
+      const data = { user: { eids: [entry('open'), entry('closed', [TERMS])] } };
+      const first = r.writeScopeFor('rtd', 'unpaired', data);
+      const kept = first.version.user;
+      first.mergeBack();
+      const second = r.writeScopeFor('rtd', 'unpaired', data);
+      expect(second.version.user).to.equal(kept);
+      expect(second.version.user.eids.map((eid) => eid.uids[0].id)).to.deep.equal(['open']);
+      expect(r.writeScopeFor('rtd', 'another', data).version.user).to.not.equal(kept);
     });
   });
 
