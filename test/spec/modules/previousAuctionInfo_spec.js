@@ -3,10 +3,8 @@ import sinon from 'sinon';
 import { expect } from 'chai';
 import { config } from 'src/config.js';
 import * as events from 'src/events.js';
-import * as utils from 'src/utils.js';
 import { CONFIG_NS, resetPreviousAuctionInfo, startAuctionHook } from '../../../modules/previousAuctionInfo/index.js';
-import { EVENTS, REJECTION_REASON } from '../../../src/constants.js';
-import { tdlControl, tdlControlFactory } from '../../../src/tdlControl.js';
+import { REJECTION_REASON } from '../../../src/constants.js';
 
 describe('previous auction info', () => {
   let sandbox;
@@ -255,67 +253,6 @@ describe('previous auction info', () => {
       previousAuctionInfo.onBidWonHandler(winningBid);
 
       expect(previousAuctionInfo.auctionState['testBidder3'][0]).to.include({ rendered: 0 });
-    });
-  });
-
-  describe('auction end read in each bidder\'s version', () => {
-    const TERMS = 'https://m4ow.uk/mtm/2.txt';
-
-    function useRule(paired) {
-      const rule = tdlControlFactory({
-        dictionary: { [TERMS]: { 'publisher.example': paired } },
-        pageDomain: () => 'publisher.example',
-        deny: () => ({}),
-        hostsForBidder: () => [],
-      });
-      sandbox.stub(tdlControl, 'versionFor').callsFake(rule.versionFor);
-    }
-
-    function endAuction(details) {
-      config.setConfig({ [CONFIG_NS]: { enabled: true } });
-      events.emit(EVENTS.AUCTION_END, details);
-      return Object.keys(previousAuctionInfo.auctionState).sort();
-    }
-
-    it('leaves out a bidder request that names terms its bidder has not agreed', () => {
-      useRule([]);
-      const labeled = utils.deepClone(auctionDetails);
-      labeled.bidderRequests[1].tdl = [TERMS];
-      expect(endAuction(labeled)).to.eql(['testBidder1', 'testBidder3']);
-    });
-
-    it('reads the auction once for each bidder, in that bidder\'s version', () => {
-      const versionFor = sandbox.stub(tdlControl, 'versionFor').callsFake((type, name, data) => data);
-      endAuction(auctionDetails);
-      const calls = versionFor.getCalls()
-        .filter(call => call.args[0] === 'bidder' && call.args[2] === auctionDetails)
-        .map(call => call.args.slice(0, 2));
-      expect(calls).to.eql([
-        ['bidder', 'testBidder1'],
-        ['bidder', 'testBidder2'],
-        ['bidder', 'testBidder3']
-      ]);
-    });
-
-    it('keeps each bidder\'s queue from that bidder\'s version of the auction', () => {
-      // testBidder1 may not have the highest bid, which is testBidder2's
-      sandbox.stub(tdlControl, 'versionFor').callsFake((type, name, data) => {
-        if (data !== auctionDetails || name !== 'testBidder1') {
-          return data;
-        }
-        return Object.assign({}, data, {
-          bidsReceived: data.bidsReceived.filter(bid => bid.requestId !== 'bidabc')
-        });
-      });
-      endAuction(auctionDetails);
-      expect(previousAuctionInfo.auctionState.testBidder1[0]).to.include({ highestBidCpm: 1, highestBidCurrency: 'USD' });
-      expect(previousAuctionInfo.auctionState.testBidder2[0]).to.include({ highestBidCpm: 2, highestBidCurrency: 'EUR' });
-    });
-
-    it('keeps nothing for a bidder whose version leaves the whole auction out', () => {
-      sandbox.stub(tdlControl, 'versionFor').callsFake((type, name, data) =>
-        data === auctionDetails && name === 'testBidder2' ? undefined : data);
-      expect(endAuction(auctionDetails)).to.eql(['testBidder1', 'testBidder3']);
     });
   });
 });

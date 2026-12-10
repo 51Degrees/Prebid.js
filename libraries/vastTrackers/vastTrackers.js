@@ -5,7 +5,7 @@ import { isArray, isPlainObject, isStr } from '../../src/utils/objects.js';
 import { isActivityAllowed } from '../../src/activities/rules.js';
 import { ACTIVITY_REPORT_ANALYTICS } from '../../src/activities/activities.js';
 import { activityParams } from '../../src/activities/activityParams.js';
-import { tdlScope } from '../../src/tdlScope.js';
+import { auctionManager } from '../../src/auctionManager.js';
 
 /**
  * VAST Trackers Structure:
@@ -40,10 +40,10 @@ export function disable() {
   }
 }
 
-export function updateVastHook() {
+export function updateVastHook({ index = auctionManager.index } = {}) {
   return function addTrackersToResponse(next, bidResponse) {
     if (FEATURES.VIDEO && bidResponse.mediaType === VIDEO) {
-      const vastTrackers = getVastTrackers(bidResponse);
+      const vastTrackers = getVastTrackers(bidResponse, { index });
       if (vastTrackers) {
         bidResponse.vastXml = insertVastTrackers(vastTrackers, bidResponse.vastXml);
         bidResponse.vastTrackers = vastTrackers;
@@ -58,16 +58,7 @@ enable();
 
 export function registerVastTrackers(moduleType, moduleName, trackerFn) {
   if (typeof trackerFn === 'function') {
-    // Each tracker gets the bid, and reads the auction and the bid request, in
-    // the version of the module that registered it, because the URLs it gives
-    // back go into the VAST that the video player loads.
-    const reads = tdlScope(moduleType, moduleName);
-    const readBid = (bid) => reads.versionOf(bid);
-    const readRequest = (bid) => ({
-      auction: reads.auctionManager.index.getAuction(bid).getProperties(),
-      bidRequest: reads.auctionManager.index.getBidRequest(bid),
-    });
-    vastTrackers.push({ 'moduleType': moduleType, 'moduleName': moduleName, 'trackerFn': trackerFn, readBid, readRequest });
+    vastTrackers.push({ 'moduleType': moduleType, 'moduleName': moduleName, 'trackerFn': trackerFn });
   }
 }
 
@@ -168,7 +159,7 @@ function appendTrackingElements(doc, trackingEvents, trackers) {
   });
 }
 
-export function getVastTrackers(bid) {
+export function getVastTrackers(bid, { index = auctionManager.index }) {
   const mergedTrackers = {
     impression: [],
     error: [],
@@ -181,13 +172,11 @@ export function getVastTrackers(bid) {
       moduleName,
       trackerFn
     }) => isActivityAllowed(ACTIVITY_REPORT_ANALYTICS, activityParams(moduleType, moduleName))
-  ).forEach(({ trackerFn, readBid, readRequest }) => {
-    // A tracker is not called for a bid that is itself an element its module
-    // may not have.
-    const version = readBid(bid);
-    if (version !== undefined) {
-      mergeTrackersInto(mergedTrackers, trackerFn(version, readRequest(bid)));
-    }
+  ).forEach(({ trackerFn }) => {
+    const auction = index.getAuction(bid).getProperties();
+    const bidRequest = index.getBidRequest(bid);
+    const trackersToAdd = trackerFn(bid, { auction, bidRequest });
+    mergeTrackersInto(mergedTrackers, trackersToAdd);
   });
 
   // Include trackers from bidResponse (vastTrackers and vastImpUrl)

@@ -1,9 +1,8 @@
 import { getSignals as getSignalsFn, getSegments as getSegmentsFn, taxonomies } from '../libraries/gptUtils/gptUtils.js';
+import { auctionManager } from '../src/auctionManager.js';
 import { config } from '../src/config.js';
 import { TARGETING_KEYS } from '../src/constants.js';
 import { getHook } from '../src/hook.js';
-import { tdlScope } from '../src/tdlScope.js';
-import { MODULE_TYPE_PREBID } from '../src/activities/modules.js';
 import {
   deepAccess,
   deepSetValue,
@@ -19,8 +18,6 @@ import type { AdUnit } from '../src/adUnits.ts';
 const MODULE_NAME = 'GPT Pre-Auction';
 export let _currentConfig: any = {};
 let hooksAdded = false;
-// The signals it hands to GPT are made from its own version of the auctions.
-const reads = tdlScope(MODULE_TYPE_PREBID, 'gptPreAuction');
 
 export function getSegments(fpd, sections, segtax) {
   return getSegmentsFn(fpd, sections, segtax);
@@ -30,7 +27,7 @@ export function getSignals(fpd) {
   return getSignalsFn(fpd);
 }
 
-export function getSignalsArrayByAuctionsIds(auctionIds, index = reads.auctionManager.index) {
+export function getSignalsArrayByAuctionsIds(auctionIds, index = auctionManager.index) {
   const signals = auctionIds
     .map(auctionId => index.getAuction({ auctionId })?.getFPD()?.global)
     .map(getSignals)
@@ -56,7 +53,7 @@ export function getSignalsIntersection(signals) {
   return result;
 }
 
-export function getAuctionsIdsFromTargeting(targeting, am = reads.auctionManager) {
+export function getAuctionsIdsFromTargeting(targeting, am = auctionManager) {
   return Object.values(targeting)
     .flatMap(x => Object.entries(x))
     .filter((entry) => entry[0] === TARGETING_KEYS.AD_ID || entry[0].startsWith(TARGETING_KEYS.AD_ID + '_'))
@@ -158,9 +155,8 @@ export const makeBidRequestsHook = (fn, adUnits, ...args) => {
 };
 
 const setPpsConfigFromTargetingSet = (next, targetingSet) => {
-  // The signals go to GPT, so the targeting is read in this module's version
-  // and each auction is found through its scoped reads.
-  const auctionsIds = getAuctionsIdsFromTargeting(reads.versionOf(targetingSet) || {});
+  // set gpt config
+  const auctionsIds = getAuctionsIdsFromTargeting(targetingSet);
   const signals = getSignalsIntersection(getSignalsArrayByAuctionsIds(auctionsIds));
   window.googletag.setConfig && window.googletag.setConfig({ pps: { taxonomies: signals } });
   next(targetingSet);
