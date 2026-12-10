@@ -1,4 +1,5 @@
 import adapterManager, { versionCallbacksWith } from './adapterManager.js';
+import { versionNativeRequestsWith } from './native.js';
 import { config } from './config.js';
 import { getRefererInfo } from './refererDetection.js';
 import { deepClone, isPlainObject, mergeDeep } from './utils.js';
@@ -1350,3 +1351,6 @@ export const tdlControl = { viewFor: installed.viewFor, versionFor: installed.ve
 
 // A bidder's callbacks, such as onBidWon, are handed the bidder's own version.
 versionCallbacksWith((bidder, param) => tdlControl.versionFor(MODULE_TYPE_BIDDER, bidder, param));
+// A creative's native response is built from its bidder's version of the ad
+// unit's request.
+versionNativeRequestsWith((bidder, value) => tdlControl.versionFor(MODULE_TYPE_BIDDER, bidder, value));

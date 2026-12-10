@@ -423,8 +423,23 @@ export function filterEventTrackers(nativeResponse, bid) {
   return eventtrackers.filter(tracker => requestEventTrackers.some(requestTracker => requestTracker.event === tracker.event && requestTracker.methods.includes(tracker.method)));
 }
 
+// The rendered bidder's version of what the ad unit asks for, under the TDL
+// rule, which core sets at load.
+let requestVersion: (bidder: string, value: any) => any = (bidder, value) => value;
+
+/**
+ * Sets how a bid's native response is handed the ad unit's request, see
+ * `src/tdlControl.js`.
+ */
+export function versionNativeRequestsWith(version: (bidder: string, value: any) => any) {
+  requestVersion = version;
+}
+
+const bidderOf = (bid) => bid?.bidderCode ?? bid?.bidder;
+
 export function setNativeResponseProperties(bid, adUnit) {
-  const nativeOrtbRequest = adUnit?.nativeOrtbRequest;
+  const nativeOrtbRequest = requestVersion(bidderOf(bid), adUnit?.nativeOrtbRequest);
+  const nativeParams = requestVersion(bidderOf(bid), adUnit?.nativeParams);
   const nativeOrtbResponse = bid.native?.ortb;
 
   if (nativeOrtbRequest && nativeOrtbResponse) {
@@ -433,7 +448,7 @@ export function setNativeResponseProperties(bid, adUnit) {
   }
 
   ['rendererUrl', 'adTemplate'].forEach(prop => {
-    const val = adUnit?.nativeParams?.[prop];
+    const val = nativeParams?.[prop];
     if (val) {
       bid.native[prop] = getAssetValue(val);
     }
@@ -463,7 +478,7 @@ export function getNativeRenderingData(bid, adUnit, keys) {
   if (bid.native.ortb) {
     data.ortb = bid.native.ortb;
   } else if (adUnit.mediaTypes?.native?.ortb) {
-    data.ortb = toOrtbNativeResponse(bid.native, adUnit.nativeOrtbRequest);
+    data.ortb = toOrtbNativeResponse(bid.native, requestVersion(bidderOf(bid), adUnit.nativeOrtbRequest));
   }
   return data;
 }

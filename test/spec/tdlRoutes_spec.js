@@ -1144,10 +1144,10 @@ describe('TDL routes between modules', function () {
           { bidderCode: 'tdlRouteA', native: { title: 'A title' } },
           { code: 'slot', mediaTypes: { native: { ortb: request } }, nativeOrtbRequest: request },
         );
-        // Measured as it is today: core copies the request's asset, labeled
-        // element and all, into the native response for the creative, in
-        // every case.
-        expect(JSON.stringify(data)).to.include('labeled.example');
+        // The creative's response is built from its bidder's version of the
+        // request, so the labeled extension arrives only where it is paired.
+        expect(JSON.stringify(data.ortb.assets)).to.include('"title"');
+        expect(JSON.stringify(data).includes('labeled.example')).to.equal(outcome === BOTH);
       });
     });
   });
