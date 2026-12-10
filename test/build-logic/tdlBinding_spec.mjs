@@ -179,6 +179,36 @@ describe('tdlBinding', () => {
     });
   });
 
+  describe("a module's own spec", () => {
+    it("binds the spec's getGlobal as its module and nothing else", () => {
+      const out = transform('test/spec/modules/geoedgeRtdProvider_spec.js', [
+        `import { getGlobal } from 'src/prebidGlobal.js';`,
+        `import { config } from 'src/config.js';`,
+      ].join('\n'));
+      expect(receiversIn(out)).to.eql({ components: [['rtd', 'geoedge']] });
+      expect(out).to.include('const getGlobal = __tdlReads0.getGlobal;');
+      expect(out).to.not.include('const config =');
+    });
+
+    it('takes the relative import of the global as well as the bare one', () => {
+      const out = transform('test/spec/modules/adagioRtdProvider_spec.js', `import { getGlobal } from '../../../src/prebidGlobal.js';`);
+      expect(receiversIn(out)).to.eql({ components: [['rtd', 'adagio']] });
+    });
+
+    it('leaves the spec of a module that only reads through the global as it is', () => {
+      expect(transform('test/spec/modules/eplanningBidAdapter_spec.js', `import { getGlobal } from 'src/prebidGlobal.js';`)).to.not.include('bindReads');
+    });
+
+    it('leaves the spec of a module that hands data on itself as it is', () => {
+      expect(transform('test/spec/modules/userId_spec.js', `import { getGlobal } from 'src/prebidGlobal.js';`)).to.not.include('bindReads');
+    });
+
+    it('leaves a spec that is not a module\'s own as it is', () => {
+      expect(transform('test/spec/tdlRoutes_spec.js', `import { getGlobal } from 'src/prebidGlobal.js';`)).to.not.include('bindReads');
+      expect(transform('test/spec/modules/noSuchModule_spec.js', `import { getGlobal } from 'src/prebidGlobal.js';`)).to.not.include('bindReads');
+    });
+  });
+
   describe('imports it cannot bind', () => {
     it('warns for a namespace import of an object other than the events', () => {
       const out = transform('modules/ixBidAdapter.js', `import * as cfg from '../src/config.js';`);

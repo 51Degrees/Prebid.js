@@ -1,6 +1,7 @@
 const { relPath, isInDirectory, TEST_DIR, getFreeName, getModuleName, getMetadata, PREBID_ROOT } = require('./utils.js');
 const t = require('@babel/core').types;
 const osPath = require('path');
+const fs = require('fs');
 
 /**
  * Binds a module's reads of shared request data to the module, at build time,
@@ -80,6 +81,75 @@ function receiversOfComponents(components) {
   return { components: oneParty ? receivers.slice(0, 1) : receivers };
 }
 
+// A module's own spec, test/spec/modules/<name>_spec.js, binds its getGlobal
+// as the module does where the module hands the global object itself to code
+// outside it, so that the global the spec reads is the same object the module
+// hands on. Nothing else in a spec is bound, and a spec is bound only where
+// its module file is bound itself.
+const SPEC_MODULES_DIR = osPath.join(TEST_DIR, 'spec', 'modules');
+const SPEC_SHARED = { 'src/prebidGlobal.js': { getGlobal: 'getGlobal' } };
+
+function moduleFileOf(filename) {
+  const rel = osPath.relative(SPEC_MODULES_DIR, filename);
+  const match = /^([^/\\]+)_spec\.(js|ts|mjs)$/.exec(rel);
+  if (match == null) return null;
+  const name = match[1];
+  return [`${name}.js`, `${name}.ts`, `${name}/index.js`, `${name}/index.ts`]
+    .map((candidate) => osPath.join(MODULES_DIR, candidate))
+    .find((candidate) => fs.existsSync(candidate)) ?? null;
+}
+
+function importsSelfScoped(filename) {
+  const text = fs.readFileSync(filename, 'utf8');
+  return SELF_SCOPED.some((file) => text.includes(file.replace(/\.js$/, '')));
+}
+
+// Whether a module hands the global object itself on, as a value: a bare
+// getGlobal() call that is an object property's value, the right side of an
+// assignment to a member, a call argument, a return value or an array item.
+const handsGlobalOn = (() => {
+  const cache = {};
+  return function (filename) {
+    if (!cache.hasOwnProperty(filename)) {
+      const { parse } = require('@babel/parser');
+      const traverse = require('@babel/traverse').default;
+      const ast = parse(fs.readFileSync(filename, 'utf8'), { sourceType: 'module', plugins: ['typescript', 'jsx'] });
+      const locals = new Set();
+      ast.program.body.forEach((node) => {
+        if (node.type === 'ImportDeclaration' && /prebidGlobal(\.js|\.ts)?$/.test(node.source.value)) {
+          node.specifiers.forEach((s) => { if (s.imported?.name === 'getGlobal') locals.add(s.local.name); });
+        }
+      });
+      let handed = false;
+      traverse(ast, {
+        CallExpression(path) {
+          if (handed || path.node.callee.type !== 'Identifier' || !locals.has(path.node.callee.name)) return;
+          let at = path;
+          while (['TSAsExpression', 'ParenthesizedExpression', 'TSNonNullExpression'].includes(at.parent.type)) at = at.parentPath;
+          const parent = at.parent;
+          handed = (parent.type === 'ObjectProperty' && parent.value === at.node) ||
+            (parent.type === 'AssignmentExpression' && parent.right === at.node && parent.left.type === 'MemberExpression') ||
+            ((parent.type === 'CallExpression' || parent.type === 'NewExpression') && parent.arguments.includes(at.node)) ||
+            parent.type === 'ReturnStatement' || parent.type === 'ArrayExpression';
+        }
+      });
+      cache[filename] = handed;
+    }
+    return cache[filename];
+  };
+})();
+
+/**
+ * The receivers a module's own spec binds its getGlobal to, or null where the
+ * file is not a module's own spec, its module is not bound, or its module
+ * does not hand the global object itself on.
+ */
+function specReceiversOf(filename) {
+  const moduleFile = moduleFileOf(filename);
+  if (moduleFile == null || importsSelfScoped(moduleFile) || !handsGlobalOn(moduleFile)) return null;
+  return receiversOf(moduleFile);
+}
+
 module.exports = function (api) {
   return {
     visitor: {
@@ -87,32 +157,35 @@ module.exports = function (api) {
       // built `.js` file.
       Program: { exit(program, state) {
         const filename = state.filename;
-        const receivers = receiversOf(filename);
+        const moduleReceivers = receiversOf(filename);
+        const receivers = moduleReceivers ?? specReceiversOf(filename);
         if (receivers == null) return;
+        const shared = moduleReceivers != null ? SHARED : SPEC_SHARED;
         const relFilename = osPath.relative(PREBID_ROOT, filename);
         const imports = program.get('body').filter((path) => path.isImportDeclaration());
         if (imports.some((path) => path.node.source.value.endsWith('.ts'))) {
           throw new Error('tdlBinding must run after pbjsGlobals');
         }
+        // A spec imports core by its bare path, as in 'src/prebidGlobal.js'.
         const sourceOf = (path) => Object.keys(SHARED).concat(SELF_SCOPED)
-          .find((file) => path.node.source.value === relPath(filename, file));
+          .find((file) => path.node.source.value === relPath(filename, file) || path.node.source.value === file);
         if (imports.some((path) => SELF_SCOPED.includes(sourceOf(path)))) return;
 
         const replaced = [];
         imports.forEach((path) => {
           const file = sourceOf(path);
-          if (file == null || !SHARED[file] || path.node.importKind === 'type') return;
+          if (file == null || !shared[file] || path.node.importKind === 'type') return;
           path.node.specifiers.forEach((specifier) => {
             if (specifier.importKind === 'type') return;
             let view;
             if (t.isImportNamespaceSpecifier(specifier)) {
-              view = SHARED[file]['*'];
+              view = shared[file]['*'];
               if (view == null) {
                 console.warn(`WARNING: '${relFilename}' imports * from '${file}', so its reads of it are not bound to the module and get no version under the TDL rule.`);
                 return;
               }
             } else if (t.isImportSpecifier(specifier)) {
-              view = SHARED[file][specifier.imported.name ?? specifier.imported.value];
+              view = shared[file][specifier.imported.name ?? specifier.imported.value];
             } else {
               console.warn(`WARNING: '${relFilename}' imports the default export of '${file}', so its reads of it are not bound to the module and get no version under the TDL rule.`);
               return;
@@ -140,3 +213,4 @@ module.exports = function (api) {
 
 module.exports.receiversOf = receiversOf;
 module.exports.receiversOfComponents = receiversOfComponents;
+module.exports.specReceiversOf = specReceiversOf;

@@ -202,10 +202,20 @@ function auctionViews(pick) {
  * @returns {Object} the views `plugins/tdlBinding.js` puts in place of the
  *          module's imports
  */
+// One view of the page's global for each set of receivers, so every file
+// bound to the same receivers, such as a module and its own spec, holds the
+// same object. It reads live through the receiver's version and passes every
+// write and call to the global.
+const globalViews = new Map();
+
 export function bindReads(receivers) {
   const receiver = receiverOf(receivers);
   const pick = () => scopeOf(receiver());
-  const pbjsViews = new WeakMap();
+  const receiversKey = JSON.stringify(receivers);
+  if (!globalViews.has(receiversKey)) {
+    globalViews.set(receiversKey, new WeakMap());
+  }
+  const pbjsViews = globalViews.get(receiversKey);
   const auctionView = auctionViews(pick);
   return {
     config: passThrough(config, readsOf(pick, ['config'], CONFIG_READS)),
