@@ -617,7 +617,7 @@ describe('Prebid Video', function () {
       const requestBids = { before: (callback) => { beforeBidRequest = callback; } };
       const getConfig = (key, callback) => (callback ? undefined : { providers: [] });
       PbVideo(videoCoreMock, getConfig, pbGlobal, requestBids, pbEventsMock, videoEventsMock,
-        gamSubmoduleFactoryMock, videoImpressionVerifierFactoryMock, adQueueCoordinatorMock,
+        gamSubmoduleFactoryMock, videoImpressionVerifierFactoryMock, adQueueCoordinatorMock, bidTrackerMock,
         tdlScope(MODULE_TYPE_PREBID, 'videoModule').events).init();
       beforeBidRequest(() => {}, {});
       events.emit(EVENTS.AUCTION_END, {
