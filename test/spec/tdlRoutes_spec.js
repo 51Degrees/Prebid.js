@@ -122,6 +122,17 @@ let bidMeta = null;
   })),
 }));
 
+// A bidder whose callbacks record what core hands them.
+const called = {};
+registerBidder({
+  code: 'tdlRouteCallbacks',
+  isBidRequestValid: () => true,
+  buildRequests: () => [],
+  interpretResponse: () => [],
+  ...Object.fromEntries(['onBidWon', 'onTimeout', 'onSetTargeting', 'onBidderError', 'onBidBillable', 'onBidViewable', 'onAdRenderSucceeded', 'onIntervention']
+    .map((method) => [method, (handed) => { called[method] = JSON.stringify(handed); }])),
+});
+
 // The global as a module keeps it from load, as the build binds it (the
 // plugin puts exactly this call in place of the module's getGlobal import).
 const keeper = bindReads({ components: [['bidder', 'keeper']] });
@@ -954,6 +965,42 @@ describe('TDL routes between modules', function () {
             // Measured as it is today: read in every case.
             expect(typeof handed?.then).to.equal('function');
             expect(JSON.stringify(await handed)).to.include('labeled.example');
+          });
+        });
+      });
+    });
+  });
+
+  // Route 3. The bid adapter callbacks, called by core through adapterManager.
+  // Each is handed data with a labeled element in it: the won bid's meta and
+  // its ad unit's params, a timed out request's first party data, and the
+  // bidder request of an error.
+  describe('route 3, the bid adapter callbacks through adapterManager', function () {
+    const RECEIVER = 'tdlRouteCallbacks';
+    const adUnitsFor = (terms) => [{ code: 'slot', bids: [{ bidder: RECEIVER, params: labeled(terms, { id: 'labeled.example' }) }] }];
+    const bidFor = (terms) => ({ bidder: RECEIVER, bidderCode: RECEIVER, adUnitCode: 'slot', adId: `ad${count}`, meta: labeled(terms, { advertiserDomains: ['labeled.example'] }) });
+    const CALLS = {
+      onBidWon: (terms) => adapterManager.callBidWonBidder(RECEIVER, bidFor(terms), adUnitsFor(terms)),
+      onTimeout: (terms) => adapterManager.callTimedOutBidders(adUnitsFor(terms), [{ bidder: RECEIVER, adUnitCode: 'slot', ortb2: { user: { ext: { eids: [eidOf(terms, 'labeled.example')] } } } }], 1000),
+      onSetTargeting: (terms) => adapterManager.callSetTargetingBidder(RECEIVER, bidFor(terms)),
+      onBidderError: (terms) => adapterManager.callBidderError(RECEIVER, { status: 500 }, { bidderCode: RECEIVER, ortb2: { user: { ext: { eids: [eidOf(terms, 'labeled.example')] } } } }),
+      onBidBillable: (terms) => adapterManager.triggerBilling(bidFor(terms)),
+      onBidViewable: (terms) => adapterManager.callBidViewableBidder(RECEIVER, bidFor(terms)),
+      onAdRenderSucceeded: (terms) => adapterManager.callAdRenderSucceededBidder(RECEIVER, bidFor(terms)),
+      onIntervention: (terms) => adapterManager.callOnInterventionBidder(RECEIVER, bidFor(terms), { reason: 'test' }),
+    };
+    // Stopped on this route. Core calls each method with the parameter as it
+    // is (src/adapterManager.ts tryCallBidderMethod), so the labeled element
+    // arrives in every case. These record that until it is ruled on. See the
+    // item's status.md.
+    Object.entries(CALLS).forEach(([method, call]) => {
+      describe(`${method}, as it is today: the bidder gets the labeled element in every case`, function () {
+        [...WITHHELD, BOTH].forEach((outcome) => {
+          it(`where ${outcome}`, function () {
+            const terms = tdlVerify(sandbox, RECEIVER, outcome);
+            delete called[method];
+            call(terms);
+            expect(called[method]).to.include('labeled.example');
           });
         });
       });
