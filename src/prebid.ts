@@ -37,6 +37,7 @@ import { storageCallbacks } from './storageManager.js';
 import adapterManager, { type AliasBidderOptions, type BidRequest, getS2SBidderSet } from './adapterManager.js';
 // Puts the terms document rule in force at load, so it covers every build.
 import './tdlControl.js';
+import { labelDerived, termsOf } from './tdlDerived.js';
 import { BID_STATUS, EVENTS, NATIVE_KEYS } from './constants.js';
 import type { Event, EventHandler, EventIDs } from "./events.js";
 import * as events from './events.js';
@@ -116,6 +117,12 @@ pbjsInstance.adUnits = pbjsInstance.adUnits || [];
 pbjsInstance.pageViewIdPerBidder = pbjsInstance.pageViewIdPerBidder || new Map<string | null, string>();
 
 // synchronize fields between mediaTypes[mediaType] and ortb2Imp[mediaType]
+// The terms an ad unit's ortb2Imp names for `mediaType`, which a field core
+// copies from it into the ad unit's mediaTypes carries.
+function ortbTerms(adUnit, mediaType: string) {
+  return [...termsOf(adUnit?.ortb2Imp), ...termsOf(adUnit?.ortb2Imp?.[mediaType])];
+}
+
 export function syncOrtb2(adUnit, mediaType) {
   const ortb2Imp = deepAccess(adUnit, `ortb2Imp.${mediaType}`);
   const mediaTypes = deepAccess(adUnit, `mediaTypes.${mediaType}`);
@@ -142,11 +149,13 @@ export function syncOrtb2(adUnit, mediaType) {
       // omitting the params if it's not defined on either of sides
     } else if (mediaTypesFieldValue === undefined) {
       deepSetValue(adUnit, `mediaTypes.${mediaType}.${key}`, ortbFieldValue);
+      labelDerived(adUnit.mediaTypes[mediaType], key, ortbTerms(adUnit, mediaType));
     } else if (ortbFieldValue === undefined) {
       deepSetValue(adUnit, `ortb2Imp.${mediaType}.${key}`, mediaTypesFieldValue);
     } else if (!deepEqual(mediaTypesFieldValue, ortbFieldValue)) {
       logWarn(`adUnit ${adUnit.code}: specifies conflicting ortb2Imp.${mediaType}.${key} and mediaTypes.${mediaType}.${key}, the latter will be ignored`, adUnit);
       deepSetValue(adUnit, `mediaTypes.${mediaType}.${key}`, ortbFieldValue);
+      labelDerived(adUnit.mediaTypes[mediaType], key, ortbTerms(adUnit, mediaType));
     }
   });
 }
@@ -179,14 +188,26 @@ function validateBannerMediaType(adUnit: AdUnit) {
   }
   const sizes = formatSizes ?? bannerSizes ?? [];
   const expdir = adUnit.ortb2Imp?.banner?.expdir ?? banner.expdir;
+  // A value taken from ortb2Imp.banner carries the terms it names.
+  const terms = ortbTerms(adUnit, 'banner');
+  if (adUnit.ortb2Imp?.banner?.format != null) {
+    labelDerived(banner, 'format', terms);
+  }
   if (expdir != null) {
     banner.expdir = expdir;
     deepSetValue(validatedAdUnit, 'ortb2Imp.banner.expdir', expdir);
+    if (adUnit.ortb2Imp?.banner?.expdir != null) {
+      labelDerived(banner, 'expdir', terms);
+    }
   }
   if (sizes.length > 0) {
     banner.sizes = sizes;
     // Deprecation Warning: This property will be deprecated in next release in favor of adUnit.mediaTypes.banner.sizes
     validatedAdUnit.sizes = sizes;
+    if (formatSizes != null && adUnit.ortb2Imp?.banner?.format != null) {
+      labelDerived(banner, 'sizes', terms);
+      labelDerived(validatedAdUnit, 'sizes', terms);
+    }
   } else {
     logError('Detected a mediaTypes.banner object without a proper sizes field.  Please ensure the sizes are listed like: [[300, 250], ...].  Removing invalid mediaTypes.banner object from request.');
     delete validatedAdUnit.mediaTypes.banner;

@@ -1,10 +1,12 @@
-import { isPlainObject } from './utils.js';
+// As utils' isPlainObject, kept here so this file imports nothing of core's
+// and core's own utilities can import it.
+const isPlainObject = (value) => Object.prototype.toString.call(value) === '[object Object]';
 
 /**
  * The record of values core or one of Prebid.js's own modules copied or
  * computed from a labeled element, and the reading of an element's terms. It
- * imports nothing of core's but utilities, so any core file can use it without
- * a cycle through the ones the rule hooks into.
+ * imports nothing of core's, so any core file, utilities included, can use it
+ * without a cycle.
  */
 
 /**
@@ -26,6 +28,9 @@ export function termsOf(node) {
 // carry that element's terms. Each is kept by the object that holds it and its
 // key, with the terms it carries.
 const derived = new WeakMap();
+// How many objects hold a derived value, so a deep copy skips looking where
+// the page has none.
+let holding = 0;
 
 // What every pass reads in place of a derived value: an element that names its
 // terms, one for each value, so the rule leaves it out as it leaves out any
@@ -51,6 +56,7 @@ export function labelDerived(container, key, terms) {
   }
   if (!derived.has(container)) {
     derived.set(container, new Map());
+    holding += 1;
   }
   const byKey = derived.get(container);
   const carried = new Set(byKey.get(key) || []);
@@ -90,4 +96,25 @@ export function derivedTermsIn(node) {
 // The terms the value at `key` of `container` carries, if it was derived.
 export function derivedTermsOf(container, key) {
   return Array.from(derived.get(container)?.get(key) || []);
+}
+
+/**
+ * Gives a deep copy the record of its source: a derived value in `from` is
+ * derived in `to`, at the same place, so a copy carries the terms as a copy of
+ * a labeled element carries its `ext.tdl`.
+ *
+ * @param {*} from the source
+ * @param {*} to its deep copy
+ */
+export function carryLabels(from, to, seen = new Set()) {
+  if (holding === 0 || from == null || typeof from !== 'object' || to == null || typeof to !== 'object' || seen.has(from)) {
+    return;
+  }
+  seen.add(from);
+  (derived.get(from) || new Map()).forEach((terms, key) => {
+    if (Object.prototype.hasOwnProperty.call(to, key)) {
+      labelDerived(to, key, terms);
+    }
+  });
+  Object.keys(from).forEach((key) => carryLabels(from[key], to[key], seen));
 }

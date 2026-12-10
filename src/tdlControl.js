@@ -23,8 +23,9 @@ function receiverCode(moduleType, moduleName) {
 export const NO_RECEIVER = 'none';
 
 /**
- * The ad server, as a receiver: the module type and name of the code
+ * Google's ad server, as a receiver: the module type and name of the code
  * `adserver:gam`, which GPT's targeting and the ad server's addresses go to.
+ * AST's is `adserver:ast`.
  */
 export const AD_SERVER = ['adserver', 'gam'];
 
@@ -1165,6 +1166,18 @@ export function tdlControlFactory({
         if (bid.ortb2Imp) {
           bid.ortb2Imp = pruned(bid.ortb2Imp, allowedForBidder(bid.bidder));
         }
+        // The media types hold fields core copied from the ad unit's ortb2Imp,
+        // which carry its terms, so each bidder gets its own view of them, and
+        // no sizes core took from a format it may not have.
+        if (isPlainObject(bid.mediaTypes)) {
+          const seen = view(bid.mediaTypes, allowedForBidder(bid.bidder));
+          if (seen !== bid.mediaTypes) {
+            if (bid.mediaTypes.banner?.sizes != null && seen?.banner?.sizes == null) {
+              delete bid.sizes;
+            }
+            bid.mediaTypes = seen ?? {};
+          }
+        }
         // A floor is computed from the floors it is priced with, so where they
         // name terms the bidder may not have, the bidder gets no floor, and
         // anyone handed the bid later gets its floor only under those terms.
@@ -1368,6 +1381,6 @@ versionCallbacksWith((bidder, param) => tdlControl.versionFor(MODULE_TYPE_BIDDER
 // A creative's native response is built from its bidder's version of the ad
 // unit's request.
 versionNativeRequestsWith((bidder, value) => tdlControl.versionFor(MODULE_TYPE_BIDDER, bidder, value));
-// The ad server is a receiver of its own, `adserver:gam`, for the targeting
-// core sets on the page's ad slots.
-versionAdServerTargetingWith((targetingSet) => tdlControl.versionFor(AD_SERVER[0], AD_SERVER[1], targetingSet) ?? {});
+// An ad server is a receiver of its own, `adserver:gam` for GPT and
+// `adserver:ast` for AST, for the targeting core sets on the page's ad slots.
+versionAdServerTargetingWith((server, targetingSet) => tdlControl.versionFor(AD_SERVER[0], server, targetingSet) ?? {});

@@ -1420,4 +1420,51 @@ describe('TDL routes between modules', function () {
       });
     });
   });
+
+  // Fields core copies from an ad unit's ortb2Imp into its mediaTypes, and the
+  // targeting core sets for GPT as the SET_TARGETING event hands it on.
+  describe('values core copies from labeled data into what it hands on', function () {
+    describe('a field copied from a labeled ortb2Imp.banner into mediaTypes', function () {
+      route('tdlRouteA', async (terms) => {
+        handedRaw.tdlRouteA.length = 0;
+        handedRaw.tdlRouteB.length = 0;
+        const { adUnits, ortb2 } = labeledRequest(terms);
+        adUnits[0].mediaTypes = { banner: { sizes: [[300, 250]] } };
+        adUnits[0].ortb2Imp = { banner: { pos: 7, ext: { tdl: [terms] } } };
+        config.setConfig(MODULES_ON);
+        await new Promise((resolve) => getGlobal().requestBids({ adUnits, ortb2, timeout: 1000, bidsBackHandler: resolve }));
+        const posOf = (code) => handedRaw[code][0].bids[0].mediaTypes?.banner?.pos;
+        expect(handedRaw.tdlRouteB[0].bids[0].mediaTypes.banner.sizes).to.deep.equal([[300, 250]]);
+        expect(posOf('tdlRouteB')).to.equal(undefined);
+        return posOf('tdlRouteA') === 7;
+      });
+    });
+
+    describe('the targeting set for GPT, as the SET_TARGETING event hands it to analytics', function () {
+      let tracked;
+      beforeEach(function () {
+        enableGpt();
+        tracked = [];
+        const adapter = new AnalyticsAdapter({ url: 'https://analytics.example/endpoint', analyticsType: 'endpoint' });
+        adapter.track = (event) => tracked.push(JSON.stringify(event));
+        adapterManager.registerAnalyticsAdapter({ adapter, code: 'tdlRouteAnalytics' });
+        adapterManager.enableAnalytics({ provider: 'tdlRouteAnalytics' });
+      });
+      afterEach(function () {
+        adapterManager.getAnalyticsAdapter('tdlRouteAnalytics')?.adapter.disableAnalytics();
+        delete adapterManager.analyticsRegistry.tdlRouteAnalytics;
+        disableGpt();
+      });
+      route('analytics:tdlRouteAnalytics', async (terms) => {
+        makeSlot({ code: 'slot', divId: 'slot' });
+        await wholeAuction(terms, { withBid: true });
+        config.setConfig({ targetingControls: { addTargetingKeys: ['ADOMAIN'] } });
+        tracked.length = 0;
+        targeting.setTargetingForGPT('slot');
+        const set = tracked.find((event) => event.includes(`"eventType":"${EVENTS.SET_TARGETING}"`));
+        expect(set).to.include('"hb_bidder":"tdlRouteA"');
+        return set.includes('labeled.example');
+      }, ['tdlRouteA', 'adserver:gam']);
+    });
+  });
 });

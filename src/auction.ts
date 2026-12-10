@@ -929,7 +929,8 @@ function labelConversion(bidObject: Bid) {
   const terms = termsAnywhere(config.getConfig('currency'), new Set<string>());
   if (terms.size === 0) return;
   if ((bidObject as any).originalCurrency != null && (bidObject as any).originalCurrency !== bidObject.currency) {
-    labelDerived(bidObject, 'cpm', terms);
+    // The cpm and the price buckets made from it.
+    ['cpm', 'pbLg', 'pbMg', 'pbHg', 'pbAg', 'pbDg', 'pbCg'].forEach((key) => labelDerived(bidObject, key, terms));
   }
   if (typeof (bidObject as any).getCpmInNewCurrency === 'function') {
     labelDerived(bidObject, 'getCpmInNewCurrency', terms);

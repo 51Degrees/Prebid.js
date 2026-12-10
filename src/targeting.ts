@@ -45,15 +45,15 @@ var pbTargetingKeys = [];
 
 const MAX_DFP_KEYLENGTH = 20;
 
-// What the ad server is handed in place of `targetingSet`: its own version
-// under the TDL rule, which core sets at load.
-let adServerVersion = (targetingSet) => targetingSet;
+// What an ad server, named `gam` or `ast`, is handed in place of
+// `targetingSet`: its own version under the TDL rule, which core sets at load.
+let adServerVersion = (server: string, targetingSet) => targetingSet;
 
 /**
  * Sets how the ad server is handed the targeting core sets, see
  * `src/tdlControl.js`.
  */
-export function versionAdServerTargetingWith(version: (targetingSet: any) => any) {
+export function versionAdServerTargetingWith(version: (server: string, targetingSet: any) => any) {
   adServerVersion = version;
 }
 
@@ -330,7 +330,7 @@ export function newTargeting(auctionManager) {
 
     setTargetingForGPT: hook('sync', function (adUnit?: AdUnitCode | AdUnitCode[]) {
       const { flatTargeting: computed, targetedAdIdsByAdUnit } = computeAllTargeting(adUnit);
-      const targetingSet = adServerVersion(computed);
+      const targetingSet = adServerVersion('gam', computed);
       targeting.updateGPTTargeting(targetingSet, 'set', (targetingData) => lock.lock(targetingData), targetedAdIdsByAdUnit);
 
       Object.keys(targetingSet).forEach((adUnitCode) => {
@@ -341,10 +341,12 @@ export function newTargeting(auctionManager) {
         });
       });
 
-      targeting.targetingDone(targetingSet);
+      // A hook and an event are handed what core computed, with each value's
+      // terms, so each receiver gets its own version of it.
+      targeting.targetingDone(computed);
 
       // emit event
-      events.emit(EVENTS.SET_TARGETING, targetingSet);
+      events.emit(EVENTS.SET_TARGETING, computed);
     }, 'setTargetingForGPT'),
 
     targetingDone: hook('sync', function (targetingSet: ByAdUnit<GPTTargetingValues>) {
@@ -379,7 +381,7 @@ export function newTargeting(auctionManager) {
      * Sets targeting for AST
      */
     setTargetingForAst(adUnitCodes?: AdUnitCode | AdUnitCode[]) {
-      const astTargeting = targeting.getAllTargeting(adUnitCodes);
+      const astTargeting = adServerVersion('ast', targeting.getAllTargeting(adUnitCodes));
 
       try {
         targeting.resetPresetTargetingAST(adUnitCodes);

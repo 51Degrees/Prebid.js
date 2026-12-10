@@ -1,10 +1,13 @@
 import { klona } from "klona/json";
+import { carryLabels } from '../tdlDerived.js';
 import type { AnyFunction } from "../types/functions.d.ts";
 import type { Repeat } from "../types/tuples.d.ts";
 import type { Size } from "../types/common.d.ts";
 
 export function deepClone<T>(obj: T): T {
-  return (klona(obj) || {}) as T;
+  const copy = (klona(obj) || {}) as T;
+  carryLabels(obj, copy);
+  return copy;
 }
 
 /**
