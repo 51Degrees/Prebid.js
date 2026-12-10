@@ -8,8 +8,9 @@ import { auctionManager } from 'src/auctionManager.js';
 import { getGlobal } from 'src/prebidGlobal.js';
 import { getStorageManager } from 'src/storageManager.js';
 import { startAuction } from 'src/prebid.js';
-import { processBidderRequests } from 'src/adapters/bidderFactory.js';
+import { processBidderRequests, registerBidder } from 'src/adapters/bidderFactory.js';
 import { callPrebidCache } from 'src/videoCache.js';
+import { server } from 'test/mocks/xhr.js';
 import { filterBidData } from 'modules/dataControllerModule/index.js';
 import adapterManager from 'src/adapterManager.js';
 import { spec as livewrapped } from 'modules/livewrappedBidAdapter.js';
@@ -24,6 +25,18 @@ import { tdlControl } from 'src/tdlControl.js';
 import 'modules/genericAnalyticsAdapter.js';
 import 'modules/appnexusBidAdapter.js';
 import 'modules/ixBidAdapter.js';
+import 'modules/currency.js';
+import 'modules/priceFloors.js';
+import 'modules/multibid/index.js';
+import 'modules/dchain.js';
+import 'modules/schain.js';
+import 'modules/dsaControl.js';
+import 'modules/bidResponseFilter/index.js';
+import 'modules/fpdModule/index.js';
+import 'modules/previousAuctionInfo/index.js';
+import 'modules/sizeMappingV2.js';
+import 'modules/consentManagementTcf.js';
+import 'modules/consentManagementUsp.js';
 
 // Data that carries a TDL reaches a receiver only where both the publisher
 // and the receiver advertise support for that TDL through TDL-Verify. The
@@ -69,6 +82,33 @@ function tdlVerify(sandbox, receiver, outcome, others = []) {
   }));
   return terms;
 }
+
+// Two bidders for whole auctions, registered as core registers any bidder.
+// Each records what it is handed. The first answers with a bid whose meta
+// carries the TDL of the test, set in `bidMeta`.
+const handed = { tdlRouteA: [], tdlRouteB: [] };
+let bidMeta = null;
+['tdlRouteA', 'tdlRouteB'].forEach((code) => registerBidder({
+  code,
+  isBidRequestValid: () => true,
+  buildRequests: (bids, bidderRequest) => {
+    handed[code].push(JSON.stringify({ ortb2: bidderRequest.ortb2, bids }));
+    return code === 'tdlRouteA' && bidMeta != null ? [{ method: 'POST', url: 'https://bidder-a.example/bid', data: '{}', bids }] : [];
+  },
+  interpretResponse: (response, request) => request.bids.map((bid) => ({
+    requestId: bid.bidId,
+    cpm: 1,
+    currency: 'USD',
+    width: 300,
+    height: 250,
+    ad: '<div></div>',
+    ttl: 60,
+    creativeId: 'creative',
+    netRevenue: true,
+    mediaType: 'banner',
+    meta: bidMeta,
+  })),
+}));
 
 // The global as a module keeps it from load, as the build binds it (the
 // plugin puts exactly this call in place of the module's getGlobal import).
@@ -694,6 +734,98 @@ describe('TDL routes between modules', function () {
       } finally {
         writer.removeDataFromLocalStorage(key);
       }
+    });
+  });
+
+  // Route 1. Prebid.js's own modules hook core unwrapped, as Prebid.js. With
+  // each class of them on, in a whole auction, a receiver after them gets the
+  // labeled data only where it is paired, and the never paired bidder never
+  // does, so none of them puts labeled data back after core's filtering point
+  // (the makeBidRequests hooks core installs at load). Their settings are kept
+  // to what needs no network call and no consent platform on the page.
+  describe('route 1, the unwrapped hooks of Prebid.js\'s own modules, in a whole auction', function () {
+    const MODULES_ON = {
+      currency: { adServerCurrency: 'USD', rates: { USD: { USD: 1 } } },
+      floors: { enforcement: { enforceJS: false }, data: { currency: 'USD', schema: { fields: ['mediaType'] }, values: { '*': 0.01 } } },
+      multibid: [{ bidder: 'tdlRouteA', maxBids: 2 }],
+      dchain: { validation: 'off' },
+      schain: { validation: 'off', config: { ver: '1.0', complete: 1, nodes: [{ asi: 'publisher.example', sid: '1', hp: 1 }] } },
+      firstPartyData: { skipValidations: true },
+      previousAuctionInfo: { enabled: true, bidders: ['tdlRouteA', 'tdlRouteB'] },
+      bidResponseFilter: { cat: { blockUnknown: false }, adv: { blockUnknown: false } },
+      consentManagement: {
+        gdpr: { cmpApi: 'static', timeout: 0, consentData: { getTCData: { tcString: 'CO', gdprApplies: false } } },
+        usp: { cmpApi: 'static', timeout: 0, consentData: { getUSPData: { uspString: '1---' } } },
+      },
+    };
+
+    function labeledRequest(terms) {
+      return {
+        adUnits: [{
+          code: 'slot',
+          mediaTypes: { banner: { sizeConfig: [{ minViewPort: [0, 0], sizes: [[300, 250]] }] } },
+          ortb2Imp: { ext: { data: labeled(terms, { id: 'labeled.example' }) } },
+          bids: [{ bidder: 'tdlRouteA', params: {} }, { bidder: 'tdlRouteB', params: {} }],
+        }],
+        ortb2: {
+          regs: { ext: { dsa: { dsarequired: 1 } } },
+          user: {
+            data: [labeled(terms, { name: 'labeled.example', segment: [{ id: '1' }] })],
+            ext: { eids: [eidOf(terms, 'labeled.example'), { source: 'plain.example', uids: [{ id: 'p' }] }] },
+          },
+        },
+      };
+    }
+
+    async function wholeAuction(terms, { withBid = false } = {}) {
+      handed.tdlRouteA.length = 0;
+      handed.tdlRouteB.length = 0;
+      bidMeta = withBid ? labeled(terms, { advertiserDomains: ['labeled.example'], mediaType: 'banner' }) : null;
+      server.respondWith('POST', 'https://bidder-a.example/bid', [200, { 'Content-Type': 'application/json' }, '{}']);
+      config.setConfig(MODULES_ON);
+      const { adUnits, ortb2 } = labeledRequest(terms);
+      const done = new Promise((resolve) => getGlobal().requestBids({ adUnits, ortb2, timeout: 1000, bidsBackHandler: resolve }));
+      if (withBid) {
+        for (let i = 0; i < 20; i++) {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          server.respond();
+        }
+      }
+      await done;
+      bidMeta = null;
+    }
+
+    describe('before the filtering point: what a bidder after the modules is handed', function () {
+      route('tdlRouteA', async (terms) => {
+        await wholeAuction(terms);
+        expect(handed.tdlRouteB.length).to.equal(1);
+        expect(handed.tdlRouteB[0]).to.not.include('labeled.example');
+        expect(handed.tdlRouteA.length).to.equal(1);
+        return handed.tdlRouteA[0].includes('labeled.example');
+      });
+    });
+
+    // Stopped on this route. Where the analytics adapter isn't paired, the
+    // bid's meta is withheld, but core's default targeting has copied the
+    // advertiser domain into adserverTargeting.hb_adomain with no label
+    // (src/auction.ts 1062 and 879), and it arrives. These record that, four
+    // ways, until it is ruled on. See the item's status.md.
+    describe('after the filtering point, as it is today: the analytics adapter gets the labeled advertiser domain through hb_adomain', function () {
+      afterEach(function () {
+        adapterManager.getAnalyticsAdapter('generic')?.adapter.disableAnalytics();
+      });
+      [...WITHHELD, BOTH].forEach((outcome) => {
+        it(`where ${outcome}`, async function () {
+          const terms = tdlVerify(sandbox, 'analytics:generic', outcome, ['tdlRouteA']);
+          const batches = [];
+          adapterManager.enableAnalytics({ provider: 'generic', options: { handler: (batch) => batches.push(...batch), batchSize: 1, batchDelay: 1 } });
+          await wholeAuction(terms, { withBid: true });
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          const response = batches.find((event) => event.eventType === EVENTS.BID_RESPONSE);
+          expect(JSON.stringify(response.args.meta ?? {}).includes('labeled.example')).to.equal(outcome === BOTH);
+          expect(response.args.adserverTargeting.hb_adomain).to.equal('labeled.example');
+        });
+      });
     });
   });
 });
