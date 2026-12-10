@@ -1,8 +1,7 @@
 import { _map, deepAccess, flatten, isArray, parseSizesInput } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
-import { tdlScope } from '../src/tdlScope.js';
-import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
+import { config } from '../src/config.js';
 import { Renderer } from '../src/Renderer.js';
 import { chunk } from '../libraries/chunk/chunk.js';
 import {
@@ -35,7 +34,6 @@ const getUri = function (bidderCode) {
 };
 const OUTSTREAM_SRC = 'https://player.adtelligent.com/outstream-unit/2.01/outstream.min.js';
 const BIDDER_CODE = 'adtelligent';
-const reads = tdlScope(MODULE_TYPE_BIDDER, BIDDER_CODE);
 const OUTSTREAM = 'outstream';
 const DISPLAY = 'display';
 const syncsCache = {};
@@ -57,7 +55,7 @@ export const spec = {
    * @param adapterRequest
    */
   buildRequests: function (bidRequests, adapterRequest) {
-    const adapterSettings = reads.config.getConfig(adapterRequest.bidderCode);
+    const adapterSettings = config.getConfig(adapterRequest.bidderCode);
     const chunkSize = deepAccess(adapterSettings, 'chunkSize', 10);
     const { tag, bids } = bidToTag(bidRequests, adapterRequest);
     const bidChunks = chunk(bids, chunkSize);

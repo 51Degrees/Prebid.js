@@ -1510,7 +1510,7 @@ describe('Vidazoo Bidder Utils Tests', function () {
 
     it('should use bidId from result in singleRequest mode for vidazoo', function () {
       const sandbox = sinon.createSandbox();
-      sandbox.stub(config, 'getConfig').withArgs('vidazoo').returns({ singleRequest: true });
+      sandbox.stub(config, 'getConfig').withArgs('vidazoo.singleRequest').returns(true);
       const interpretResponse = utilities.createInterpretResponseFn('vidazoo', true);
       const serverResponse = {
         body: {
@@ -1654,7 +1654,7 @@ describe('Vidazoo Bidder Utils Tests', function () {
 
     it('should send banner bids as single batched request in singleRequest mode for vidazoo', function () {
       sandbox.stub(config, 'getConfig').callsFake((key) => {
-        if (key === 'vidazoo') return { singleRequest: true };
+        if (key === 'vidazoo.singleRequest') return true;
         return undefined;
       });
       const buildRequests = utilities.createBuildRequestsFn(createDomain, null, storageMock, 'vidazoo', '1.0.0', true);
@@ -1671,7 +1671,7 @@ describe('Vidazoo Bidder Utils Tests', function () {
 
     it('should send video bids individually even in singleRequest mode', function () {
       sandbox.stub(config, 'getConfig').callsFake((key) => {
-        if (key === 'vidazoo') return { singleRequest: true };
+        if (key === 'vidazoo.singleRequest') return true;
         return undefined;
       });
       const buildRequests = utilities.createBuildRequestsFn(createDomain, null, storageMock, 'vidazoo', '1.0.0', true);
@@ -1690,7 +1690,7 @@ describe('Vidazoo Bidder Utils Tests', function () {
 
     it('should not use singleRequest mode for non-allowed bidders', function () {
       sandbox.stub(config, 'getConfig').callsFake((key) => {
-        if (key === 'tagoras') return { singleRequest: true };
+        if (key === 'tagoras.singleRequest') return true;
         return undefined;
       });
       const buildRequests = utilities.createBuildRequestsFn(createDomain, null, storageMock, 'tagoras', '1.0.0', true);
@@ -1702,7 +1702,7 @@ describe('Vidazoo Bidder Utils Tests', function () {
 
     it('should not use singleRequest mode when allowSingleRequest is false', function () {
       sandbox.stub(config, 'getConfig').callsFake((key) => {
-        if (key === 'vidazoo') return { singleRequest: true };
+        if (key === 'vidazoo.singleRequest') return true;
         return undefined;
       });
       const buildRequests = utilities.createBuildRequestsFn(createDomain, null, storageMock, 'vidazoo', '1.0.0', false);
@@ -1714,7 +1714,8 @@ describe('Vidazoo Bidder Utils Tests', function () {
 
     it('should chunk banner bids according to chunkSize config', function () {
       sandbox.stub(config, 'getConfig').callsFake((key) => {
-        if (key === 'vidazoo') return { singleRequest: true, chunkSize: 2 };
+        if (key === 'vidazoo.singleRequest') return true;
+        if (key === 'vidazoo.chunkSize') return 2;
         return undefined;
       });
       const buildRequests = utilities.createBuildRequestsFn(createDomain, null, storageMock, 'vidazoo', '1.0.0', true);
@@ -1734,7 +1735,8 @@ describe('Vidazoo Bidder Utils Tests', function () {
 
     it('should cap chunkSize at 20', function () {
       sandbox.stub(config, 'getConfig').callsFake((key) => {
-        if (key === 'vidazoo') return { singleRequest: true, chunkSize: 50 };
+        if (key === 'vidazoo.singleRequest') return true;
+        if (key === 'vidazoo.chunkSize') return 50;
         return undefined;
       });
       const buildRequests = utilities.createBuildRequestsFn(createDomain, null, storageMock, 'vidazoo', '1.0.0', true);
@@ -1788,7 +1790,7 @@ describe('Vidazoo Bidder Utils Tests', function () {
         return `https://${subDomain || 'exchange'}.example.com`;
       };
       sandbox.stub(config, 'getConfig').callsFake((key) => {
-        if (key === 'vidazoo') return { singleRequest: true };
+        if (key === 'vidazoo.singleRequest') return true;
         return undefined;
       });
       const buildRequests = utilities.createBuildRequestsFn(createDomainWithHost, null, storageMock, 'vidazoo', '1.0.0', true);

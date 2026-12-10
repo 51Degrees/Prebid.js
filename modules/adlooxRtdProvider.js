@@ -11,9 +11,11 @@
 
 /* eslint prebid/validate-imports: "off" */
 
+import { auctionManager } from '../src/auctionManager.js';
 import { command as analyticsCommand, COMMAND } from './adlooxAnalyticsAdapter.js';
 import { submodule } from '../src/hook.js';
 import { ajax } from '../src/ajax.js';
+import { getGlobal } from '../src/prebidGlobal.js';
 import { getRefererInfo } from '../src/refererDetection.js';
 import {
   _each,
@@ -36,12 +38,8 @@ import {
 import { getGptSlotInfoForAdUnitCode } from '../libraries/gptUtils/gptUtils.js';
 import { percentInView } from '../libraries/percentInView/percentInView.js';
 import { getAdUnitElement } from '../src/utils/adUnits.js';
-import { tdlScope } from '../src/tdlScope.js';
-import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
 
 const MODULE_NAME = 'adloox';
-// Reads of the shared request data, in this submodule's own version.
-const reads = tdlScope(MODULE_TYPE_RTD, MODULE_NAME);
 const MODULE = `${MODULE_NAME}RtdProvider`;
 
 const API_ORIGIN = 'https://p.adlooxtracking.com';
@@ -103,7 +101,7 @@ function init(config, userConsent) {
 }
 
 function getBidRequestData(reqBidsConfigObj, callback, config, userConsent) {
-  const adUnits0 = reqBidsConfigObj.adUnits || reads.pbjs.adUnits;
+  const adUnits0 = reqBidsConfigObj.adUnits || getGlobal().adUnits;
   // adUnits must be ordered according to adUnitCodes for stable 's' param usage and handling the response below
   const adUnits = reqBidsConfigObj.adUnitCodes.map(code => adUnits0.find(unit => unit.code === code));
 
@@ -174,7 +172,7 @@ function getTargetingData(adUnitArray, config, userConsent, auction) {
     return v;
   }
 
-  const { site: ortb2site, user: ortb2user } = reads.auctionManager.index.getAuction(auction).getFPD().global;
+  const { site: ortb2site, user: ortb2user } = auctionManager.index.getAuction(auction).getFPD().global;
 
   const ortb2base = {};
   _each(deepAccess(mergeDeep(ortb2site, ortb2user), `ext.data.${MODULE_NAME}_rtd`), function(v0, k) {

@@ -3,7 +3,6 @@ import yandexAnalytics, { EVENTS_TO_TRACK, PBJS_INIT_EVENT_NAME } from 'modules/
 import * as log from '../../../src/utils.js';
 import * as events from '../../../src/events.js';
 import * as globalUtils from '../../../src/prebidGlobal.js';
-import { labeled, withUnpairedRule } from '../../helpers/tdlReads.js';
 
 describe('Yandex analytics adapter testing', () => {
   const sandbox = sinon.createSandbox();
@@ -161,32 +160,5 @@ describe('Yandex analytics adapter testing', () => {
         data: {},
       }
     ]);
-  });
-
-  it('does not see events that name terms it has not agreed', () => {
-    withUnpairedRule(sandbox);
-    window[counterWindowKey] = {
-      pbjs: sandbox.stub(),
-    };
-    getEvents.returns([
-      {
-        eventType: EVENTS_TO_TRACK[0],
-        args: labeled({}),
-      },
-    ]);
-
-    yandexAnalytics.enableAnalytics({
-      options: {
-        counters: [
-          counterId,
-        ],
-      },
-    });
-    const [, callback] = onEvent.getCall(0).args;
-    callback(labeled({}));
-    clock.tick(1501);
-
-    const [sentEvents] = window[counterWindowKey].pbjs.getCall(0).args;
-    chai.expect(sentEvents).to.deep.equal([prebidInitEvent]);
   });
 });

@@ -26,12 +26,10 @@ import {
   BID_IMPRESSION,
   BID_ERROR
 } from '../libraries/video/constants/events.js';
-import { tdlScope } from '../src/tdlScope.js';
 
 /** Prebid Event Handlers */
 
 const ADAPTER_CODE = 'automatadAnalytics';
-const reads = tdlScope(MODULE_TYPE_ANALYTICS, ADAPTER_CODE);
 export const storage = getStorageManager({ moduleType: MODULE_TYPE_ANALYTICS, moduleName: ADAPTER_CODE });
 const trialCountMilsMapping = [1500, 3000, 5000, 10000];
 
@@ -352,7 +350,7 @@ const shouldTrackQuartiles = (includeEvents, excludeEvents = []) => {
 };
 
 const removeVideoHandlers = () => {
-  registeredVideoHandlers.forEach(([eventType, handler]) => reads.events.off(eventType, handler));
+  registeredVideoHandlers.forEach(([eventType, handler]) => events.off(eventType, handler));
   registeredVideoHandlers = [];
   resetQuartileState();
 };
@@ -367,7 +365,7 @@ const addVideoHandlers = (configuration = {}) => {
   const videoEventSet = new Set(trackedVideoEvents);
 
   // Replay video events that fired before these listeners were attached.
-  reads.events.getEvents().forEach((event) => {
+  events.getEvents().forEach((event) => {
     if (event && videoEventSet.has(event.eventType)) {
       atmtdAdapter.track({ eventType: event.eventType, args: event.args });
     }
@@ -376,7 +374,7 @@ const addVideoHandlers = (configuration = {}) => {
   trackedVideoEvents.forEach((eventType) => {
     if (events.has(eventType)) {
       const handler = (args) => atmtdAdapter.track({ eventType, args });
-      reads.events.on(eventType, handler);
+      events.on(eventType, handler);
       registeredVideoHandlers.push([eventType, handler]);
     } else {
       self.prettyLog('warn', `Video event ${eventType} is not registered, skipping listener. Is the video module included?`);
@@ -392,7 +390,7 @@ const addVideoHandlers = (configuration = {}) => {
           atmtdAdapter.track({ eventType: AD_QUARTILE_EVENT, args: quartileArgs });
         }
       };
-      reads.events.on(AD_TIME_EVENT, adTimeHandler);
+      events.on(AD_TIME_EVENT, adTimeHandler);
       registeredVideoHandlers.push([AD_TIME_EVENT, adTimeHandler]);
     } else {
       self.prettyLog('warn', `Video event ${AD_TIME_EVENT} is not registered, skipping quartile sampling. Is the video module included?`);

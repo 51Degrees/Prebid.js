@@ -37,7 +37,6 @@ import { KeysMap } from '../libraries/medianetUtils/logKeys.js';
 import {
   LOGGING_DELAY,
   BID_FLOOR_REJECTED,
-  ANALYTICS_CODE,
   BID_NOBID,
   BID_SUCCESS,
   BID_TIMEOUT,
@@ -67,11 +66,9 @@ import {
 } from '../libraries/medianetUtils/constants.js';
 import { getGlobal } from '../src/prebidGlobal.js';
 import { getSlotTargeting, getSlotTargetingKeys } from '../src/utils/gptTargeting.js';
-import { tdlScope } from '../src/tdlScope.js';
 
 // General Constants
-const ADAPTER_CODE = ANALYTICS_CODE;
-const reads = tdlScope(MODULE_TYPE_ANALYTICS, ADAPTER_CODE);
+const ADAPTER_CODE = 'medianetAnalytics';
 
 const LoggingEvents = {
   SETUP_LISTENERS: 'setupListeners',
@@ -370,14 +367,14 @@ function markWinningBidsAndImpressionStatus(auctionObj) {
   };
 
   Object.keys(auctionObj.adSlots).forEach((adUnitCode) => {
-    const winner = reads.pbjs.getHighestCpmBids(adUnitCode)[0];
+    const winner = getGlobal().getHighestCpmBids(adUnitCode)[0];
     const winningBid = findBidObj(auctionObj.bidsReceived, 'adId', winner?.adId);
     if (winningBid && winningBid.status === BID_SUCCESS) {
       winningBid.iwb = 1;
     }
     checkWinnersForIwb(winner, winningBid);
 
-    const targetingForAdUnitCode = reads.pbjs.getAdserverTargetingForAdUnitCode(adUnitCode);
+    const targetingForAdUnitCode = getGlobal().getAdserverTargetingForAdUnitCode(adUnitCode);
     auctionObj.adSlots[adUnitCode].targeting = targetingForAdUnitCode;
     const winnersAdIds = [];
     Object.keys(targetingForAdUnitCode).forEach((key) => {
@@ -630,7 +627,7 @@ function auctionInitHandler(eventType, auction) {
   // addUidData
   let userIds;
   if (typeof getGlobal().getUserIds === 'function') {
-    userIds = reads.pbjs.getUserIds();
+    userIds = getGlobal().getUserIds();
   }
   if (isPlainObject(userIds)) {
     const enabledUids = mnetGlobals.configuration.enabledUids || [];

@@ -1,6 +1,4 @@
 import { submodule } from '../src/hook.js';
-import { tdlScope } from '../src/tdlScope.js';
-import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
 import { logError, mergeDeep, isPlainObject, isEmpty } from '../src/utils.js';
 
 import { PluginManager } from '../libraries/pubmaticUtils/plugins/pluginManager.js';
@@ -95,7 +93,6 @@ export function ConfigJsonManager() {
 // Create core components
 export const pluginManager = PluginManager();
 export const configJsonManager = ConfigJsonManager();
-const reads = tdlScope(MODULE_TYPE_RTD, CONSTANTS.SUBMODULE_NAME);
 
 // Register plugins
 pluginManager.register('dynamicFloors', FloorProvider);
@@ -125,7 +122,7 @@ const init = (config, _userConsent) => {
       if (!success) {
         return Promise.reject(new Error('Failed to fetch configuration'));
       }
-      return pluginManager.initialize(configJsonManager, reads);
+      return pluginManager.initialize(configJsonManager);
     });
   return true;
 };

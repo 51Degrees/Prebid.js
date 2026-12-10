@@ -16,7 +16,6 @@ import { stubAuctionIndex } from '../../helpers/indexStub.js';
 import { AuctionIndex } from '../../../src/auctionIndex.js';
 import { server } from '../../mocks/xhr.js';
 import { uspDataHandler, gppDataHandler } from '../../../src/consentHandler.js';
-import { tdlControl, tdlControlFactory } from '../../../src/tdlControl.js';
 
 /**
  * Responds to the two requests getVastXml makes for a locally cached bid: first to the ad server for
@@ -498,41 +497,6 @@ describe('The DFP video support module', function () {
           };
           expect(getSignals()).to.eql({
             IAB_CONTENT_2_2: ['6-1', '6-2', '6-3']
-          });
-        });
-
-        describe('read through its TDL scope', () => {
-          const TERMS = 'https://m4ow.uk/mtm/2.txt';
-
-          function useRule(paired) {
-            const rule = tdlControlFactory({
-              dictionary: { [TERMS]: { 'publisher.example': paired } },
-              pageDomain: () => 'publisher.example',
-              deny: () => ({}),
-              hostsForBidder: () => [],
-            });
-            sandbox.stub(tdlControl, 'versionFor').callsFake(rule.versionFor);
-          }
-
-          beforeEach(() => {
-            ortb2 = {
-              user: {
-                data: [
-                  SEGMENTS[0],
-                  { ext: { segtax: 4, tdl: [TERMS] }, segment: [{ id: '4-9' }] }
-                ]
-              }
-            };
-          });
-
-          it('leaves out segments that name terms it has not agreed', () => {
-            useRule([]);
-            expect(getSignals()).to.eql({ IAB_AUDIENCE_1_1: ['4-1', '4-2'] });
-          });
-
-          it('sends segments that name terms it has agreed', () => {
-            useRule(['prebid:gamAdServerVideo']);
-            expect(getSignals()).to.eql({ IAB_AUDIENCE_1_1: ['4-1', '4-2', '4-9'] });
           });
         });
       });
@@ -1324,43 +1288,6 @@ describe('The DFP video support module', function () {
         const usPrivacyFromUrl = obtainUsPrivacyInGamVideoUrl();
         expect(usPrivacyFromUrl).to.equal('1YNY');
       });
-    });
-  });
-
-  describe('a bid handed in, read through its TDL scope', () => {
-    const TERMS = 'https://m4ow.uk/mtm/2.txt';
-
-    function useRule(paired) {
-      const rule = tdlControlFactory({
-        dictionary: { [TERMS]: { 'publisher.example': paired } },
-        pageDomain: () => 'publisher.example',
-        deny: () => ({}),
-        hostsForBidder: () => [],
-      });
-      sandbox.stub(tdlControl, 'versionFor').callsFake(rule.versionFor);
-    }
-
-    // The custom parameters for a bid that names terms, handed in as the video
-    // module would hand it, paired with the video module only.
-    function custParamsForHandedBid() {
-      const heldBid = {
-        adId: 'ad-1',
-        tdl: [TERMS],
-        videoCacheKey: 'abc',
-        adserverTargeting: { hb_adid: 'ad-1', hb_pb: '5.00' },
-      };
-      sandbox.stub(auctionManager, 'findBidByAdId').withArgs('ad-1').returns(heldBid);
-      return getCustomParams({ bid: heldBid });
-    }
-
-    it('leaves out a handed in bid that names terms it has not agreed', () => {
-      useRule(['prebid:videoModule']);
-      expect(custParamsForHandedBid()).to.not.have.property('hb_pb');
-    });
-
-    it('uses a handed in bid that names terms it has agreed', () => {
-      useRule(['prebid:videoModule', 'prebid:gamAdServerVideo']);
-      expect(custParamsForHandedBid()).to.include({ hb_pb: '5.00' });
     });
   });
 });

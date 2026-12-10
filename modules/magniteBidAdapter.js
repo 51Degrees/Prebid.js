@@ -1,3 +1,4 @@
+import { config } from '../src/config.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
@@ -12,10 +13,6 @@ import {
   outstreamRenderer,
   bidShouldUsePlayerWidthAndHeight
 } from '../libraries/magniteUtils/outstream.js';
-import { tdlScope } from '../src/tdlScope.js';
-import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
-
-const reads = tdlScope(MODULE_TYPE_BIDDER, 'magnite');
 
 const GVL_ID = 52;
 export const REQUEST_URL = 'https://fastlane.rubiconproject.com/a/api/prebid-exchange.json';
@@ -27,10 +24,10 @@ let mgniConf = {};
 // For transition period we need to listen to both rubicon and magnite configs
 ['magnite', 'rubicon'].forEach(confName => {
   // get anything set as of now
-  mergeDeep(mgniConf, reads.config.getConfig(confName) || {});
+  mergeDeep(mgniConf, config.getConfig(confName) || {});
 
   // listen for future things
-  reads.config.getConfig(confName, config => {
+  config.getConfig(confName, config => {
     mergeDeep(mgniConf, config[confName]);
   });
 });
@@ -105,7 +102,7 @@ function getPpuid(req) {
     return user.id;
   }
 
-  const userConfigId = reads.config.getConfig('user.id');
+  const userConfigId = config.getConfig('user.id');
   if (userConfigId) {
     return userConfigId;
   }

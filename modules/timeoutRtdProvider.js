@@ -1,17 +1,15 @@
 import { submodule } from '../src/hook.js';
 import { qualifiedAjaxBuilder } from '../src/ajax.js';
 import { logInfo, deepAccess, logError } from '../src/utils.js';
+import { getGlobal } from '../src/prebidGlobal.js';
 import { bidderTimeoutFunctions } from '../libraries/bidderTimeoutUtils/bidderTimeoutUtils.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
-import { tdlScope } from '../src/tdlScope.js';
 
 /**
  * @typedef {import('../modules/rtdModule/index.js').RtdSubmodule} RtdSubmodule
  */
 
 const SUBMODULE_NAME = 'timeout';
-// Reads of the shared request data, in this submodule's own version.
-const reads = tdlScope(MODULE_TYPE_RTD, SUBMODULE_NAME);
 
 // this allows the stubbing of functions during testing
 export const timeoutRtdFunctions = {
@@ -60,9 +58,9 @@ function getBidRequestData(reqBidsConfigObj, callback, config, userConsent) {
  * @param {Object} rules
  */
 function handleTimeoutIncrement(reqBidsConfigObj, rules) {
-  const adUnits = reqBidsConfigObj.adUnits || reads.pbjs.adUnits;
+  const adUnits = reqBidsConfigObj.adUnits || getGlobal().adUnits;
   const timeoutModifier = bidderTimeoutFunctions.calculateTimeoutModifier(adUnits, rules);
-  const bidderTimeout = reqBidsConfigObj.timeout || reads.pbjs.getConfig('bidderTimeout');
+  const bidderTimeout = reqBidsConfigObj.timeout || getGlobal().getConfig('bidderTimeout');
   reqBidsConfigObj.timeout = bidderTimeout + timeoutModifier;
 }
 

@@ -4,8 +4,7 @@ import adapter from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import adapterManager from '../src/adapterManager.js';
 import { EVENTS } from '../src/constants.js';
 import { ajax } from '../src/ajax.js';
-import { tdlScope } from '../src/tdlScope.js';
-import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
+import { config } from '../src/config.js';
 
 const baseUrl = 'https://pbdata.oolo.io/';
 const ENDPOINTS = {
@@ -22,7 +21,6 @@ const pbModuleVersion = '1.0.0';
 const prebidVersion = '$prebid.version$';
 const analyticsType = 'endpoint';
 const ADAPTER_CODE = 'oolo';
-const reads = tdlScope(MODULE_TYPE_ANALYTICS, ADAPTER_CODE);
 const AUCTION_END_SEND_TIMEOUT = 1500;
 // TODO: consider using the Prebid-generated page view ID instead of generating a custom one
 export const PAGEVIEW_ID = +generatePageViewId();
@@ -434,7 +432,7 @@ function sendPage() {
 
 function sendHbConfigData() {
   const conf = {};
-  const pbjsConfig = reads.config.getConfig();
+  const pbjsConfig = config.getConfig();
   // Check if pbjsConfig.userSync exists and has userIds property
   if (pbjsConfig.userSync && pbjsConfig.userSync.userIds) {
     // Delete the userIds property

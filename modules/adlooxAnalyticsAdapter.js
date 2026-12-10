@@ -7,6 +7,7 @@
 import adapterManager from '../src/adapterManager.js';
 import adapter from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import { loadExternalScript, preloadExternalScript } from '../src/adloader.js';
+import { auctionManager } from '../src/auctionManager.js';
 import { AUCTION_COMPLETED } from '../src/auction.js';
 import { EVENTS } from '../src/constants.js';
 import { getRefererInfo } from '../src/refererDetection.js';
@@ -26,11 +27,9 @@ import {
 } from '../src/utils.js';
 import { getGptSlotInfoForAdUnitCode } from '../libraries/gptUtils/gptUtils.js';
 import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
-import { tdlScope } from '../src/tdlScope.js';
 
 const MODULE = 'adlooxAnalyticsAdapter';
 const MODULE_CODE = 'adloox';
-const reads = tdlScope(MODULE_TYPE_ANALYTICS, MODULE_CODE);
 
 const URL_JS = 'https://j.adlooxtracking.com/ads/js/tfav_adl_%%clientid%%.js';
 
@@ -65,7 +64,7 @@ MACRO['pageurl'] = function(b, c) {
   return (refererInfo.page || '').substr(0, 300).split(/[?#]/)[0];
 };
 MACRO['gpid'] = function(b, c) {
-  const adUnit = ((reads.auctionManager.getAdUnits()) || []).find(a => b.adUnitCode === a.code);
+  const adUnit = ((auctionManager.getAdUnits()) || []).find(a => b.adUnitCode === a.code);
   return deepAccess(adUnit, 'ortb2Imp.ext.gpid') || getGptSlotInfoForAdUnitCode(b.adUnitCode).gptSlot || b.adUnitCode;
 };
 MACRO['pbAdSlot'] = MACRO['pbadslot'] = MACRO['gpid']; // legacy

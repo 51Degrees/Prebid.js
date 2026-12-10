@@ -6,13 +6,10 @@ import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { tryAppendQueryString } from '../libraries/urlUtils/urlUtils.js';
 import { config } from '../src/config.js';
-import { tdlScope } from '../src/tdlScope.js';
-import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 export const TL_ENDPOINT = 'https://tlx.3lift.com/header/auction?';
 export const SYNC_ENDPOINT = 'https://eb2.3lift.com/sync?';
 const BIDDER_CODE = 'triplelift';
-const reads = tdlScope(MODULE_TYPE_BIDDER, BIDDER_CODE);
 const BANNER_TIME_TO_LIVE = 300;
 const VIDEO_TIME_TO_LIVE = 3600;
 const CURRENCY = 'USD';
@@ -333,7 +330,7 @@ function getOpeCloud() {
 
 function getGzipSetting() {
   try {
-    const gzipSetting = deepAccess(reads.config.getBidderConfig(), 'triplelift.gzipEnabled');
+    const gzipSetting = deepAccess(config.getBidderConfig(), 'triplelift.gzipEnabled');
 
     if (gzipSetting !== undefined) {
       const gzipValue = String(gzipSetting).toLowerCase().trim();

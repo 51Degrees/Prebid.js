@@ -1,15 +1,13 @@
 import { isEmpty, parseSizesInput, isGptPubadsDefined, getWinDimensions } from '../src/utils.js';
+import { getGlobal } from '../src/prebidGlobal.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import { isSlotMatchingAdUnitCode } from '../libraries/gptUtils/gptUtils.js';
 import { serializeSupplyChain } from '../libraries/schainSerializer/schainSerializer.js';
 import { getBoundingClientRect } from '../libraries/boundingClientRect/boundingClientRect.js';
-import { tdlScope } from '../src/tdlScope.js';
-import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 const BIDDER_CODE = 'eplanning';
-const reads = tdlScope(MODULE_TYPE_BIDDER, BIDDER_CODE);
 export const storage = getStorageManager({ bidderCode: BIDDER_CODE });
 const rnd = Math.random();
 const DEFAULT_SV = 'pbjs.e-planning.net';
@@ -95,8 +93,8 @@ export const spec = {
         params.ccpa = bidderRequest.uspConsent;
       }
 
-      if (reads.pbjs.getUserIds && typeof reads.pbjs.getUserIds === 'function') {
-        const userIds = reads.pbjs.getUserIds();
+      if ((getGlobal()).getUserIds && typeof (getGlobal()).getUserIds === 'function') {
+        const userIds = (getGlobal()).getUserIds();
         for (var id in userIds) {
           params['e_' + id] = (typeof userIds[id] === 'object') ? encodeURIComponent(JSON.stringify(userIds[id])) : encodeURIComponent(userIds[id]);
         }

@@ -1,5 +1,6 @@
 // plugins/unifiedPricingRule.js
 import { logError, logInfo } from '../../../src/utils.js';
+import { getGlobal } from '../../../src/prebidGlobal.js';
 import { REJECTION_REASON } from '../../../src/constants.js';
 
 const CONSTANTS = Object.freeze({
@@ -26,22 +27,14 @@ let _configJsonManager = null;
 export const getConfigJsonManager = () => _configJsonManager;
 export const setConfigJsonManager = (configJsonManager) => { _configJsonManager = configJsonManager; };
 
-// The calling RTD submodule's scoped reads, from `tdlScope`, so the bids are
-// read in the submodule's own version.
-let _reads = null;
-export const getScopedReads = () => _reads;
-export const setScopedReads = (reads) => { _reads = reads; };
-
 /**
  * Initialize the floor provider
  * @param {Object} pluginName - Plugin name
  * @param {Object} configJsonManager - Configuration JSON manager object
- * @param {Object} reads - The calling submodule's scoped reads
  * @returns {Promise<boolean>} - Promise resolving to initialization status
  */
-export async function init(pluginName, configJsonManager, reads) {
+export async function init(pluginName, configJsonManager) {
   setConfigJsonManager(configJsonManager);
-  setScopedReads(reads);
   return true;
 }
 
@@ -163,7 +156,7 @@ function findRejectedFloorBid(rejectedBids) {
 // Find the winning or highest bid for an ad unit
 function findWinningBid(adUnitCode) {
   try {
-    const pbjs = getScopedReads()?.pbjs;
+    const pbjs = getGlobal();
     if (!pbjs?.getHighestCpmBids) return null;
 
     const highestCpmBids = pbjs.getHighestCpmBids(adUnitCode);

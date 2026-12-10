@@ -45,17 +45,15 @@ const unregister = (name) => {
 /**
  * Initialize all registered plugins with their specific config
  * @param {Object} configJsonManager - Configuration JSON manager object
- * @param {Object} reads - The calling submodule's scoped reads, handed to each
- *   plugin so it reads shared request data in the submodule's own version
  * @returns {Promise} - Promise resolving when all plugins are initialized
  */
-const initialize = async (configJsonManager, reads) => {
+const initialize = async (configJsonManager) => {
   const initPromises = [];
 
   // Initialize each plugin with its specific config
   for (const [name, plugin] of plugins.entries()) {
     if (plugin.init) {
-      const initialized = await plugin.init(name, configJsonManager, reads);
+      const initialized = await plugin.init(name, configJsonManager);
       if (!initialized) {
         unregister(name);
       }

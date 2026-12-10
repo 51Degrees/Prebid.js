@@ -3,7 +3,6 @@ import { BANNER } from '../../../src/mediaTypes.js';
 import { raveltechSubmodule } from 'modules/raveltechRtdProvider';
 import adapterManager from '../../../src/adapterManager.js';
 import { registerBidder } from 'src/adapters/bidderFactory.js';
-import { UNPAIRED_TERMS, withRule } from '../../helpers/tdlReads.js';
 
 describe('raveltechRtdProvider', () => {
   const fakeBuildRequests = sinon.spy((valibBidRequests) => {
@@ -105,48 +104,5 @@ describe('raveltechRtdProvider', () => {
     expect(fakeAjax.getCall(1).args[2]).to.contain('"id":"tes"');
     expect(fakeAjax.getCall(0).args[2]).not.to.contain('"pbjsAdapter":"test"');
     expect(fakeAjax.getCall(1).args[2]).to.contain('"pbjsAdapter":"test"');
-  });
-
-  describe('TDL rule', () => {
-    let sandbox;
-    beforeEach(() => {
-      sandbox = sinon.createSandbox();
-      window.ZKAD = { anonymizeID: fakeZkad, ready: true };
-    });
-    afterEach(() => {
-      sandbox.restore();
-    });
-
-    function callWithLabeledId() {
-      adapterManager.getBidAdapter('alias1').callBids({
-        auctionId: '123',
-        bidderCode: 'test',
-        bidderRequestId: 'abc',
-        bids: [{
-          ...fakeBidReq,
-          bidder: 'test',
-          userIdAsEids: [
-            ...fakeBidReq.userIdAsEids,
-            { source: 'closed.example', uids: [{ id: 'closedid', atype: 1 }], ext: { tdl: [UNPAIRED_TERMS] } }
-          ]
-        }]
-      }, sinon.stub(), sinon.stub(), fakeAjax, sinon.stub(), sinon.stub());
-      return [fakeAjax.getCall(0).args[2], fakeAjax.getCall(1).args[2]];
-    }
-
-    it('leaves out of the request to its endpoint a user ID it has not agreed', () => {
-      withRule(sandbox, []);
-      const [own, ravel] = callWithLabeledId();
-      expect(own).to.contain('"id":"closedid"');
-      expect(ravel).to.contain('"id":"tes"');
-      expect(ravel).not.to.contain('closed.example');
-      expect(ravel).not.to.contain('"id":"clo"');
-    });
-
-    it('sends its endpoint a user ID it has agreed', () => {
-      withRule(sandbox, ['rtd:raveltech']);
-      const [, ravel] = callWithLabeledId();
-      expect(ravel).to.contain('"id":"clo"');
-    });
   });
 });

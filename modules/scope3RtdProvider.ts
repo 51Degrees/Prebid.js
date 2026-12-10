@@ -5,6 +5,7 @@
  * real-time contextual signals for programmatic advertising optimization.
  */
 
+import { auctionManager } from '../src/auctionManager.js';
 import { submodule } from '../src/hook.js';
 import { logMessage, logError, logWarn, deepClone, isEmpty, getBidderCodes, mergeDeep } from '../src/utils.js';
 import { ajaxBuilder } from '../src/ajax.js';
@@ -13,10 +14,6 @@ import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
 import type { RtdProviderSpec } from './rtdModule/spec.ts';
 import type { StartAuctionOptions } from '../src/prebid.ts';
 import type { ORTBFragments } from '../src/types/common.d.ts';
-import { tdlScope } from '../src/tdlScope.js';
-
-// Reads of the shared request data, in this submodule's own version.
-const reads = tdlScope(MODULE_TYPE_RTD, 'scope3');
 
 declare module './rtdModule/spec' {
   interface ProviderConfig {
@@ -438,7 +435,7 @@ export const scope3SubModule: RtdProviderSpec<'scope3'> = {
   getTargetingData(adUnits, config, consent, auction) {
     const targetingData = {};
 
-    const ortb: ORTBFragments = reads.auctionManager.index
+    const ortb: ORTBFragments = auctionManager.index
       .getAuction(auction)
       .getFPD().global;
     const cacheKey = generateCacheKey(ortb);

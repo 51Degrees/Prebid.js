@@ -7,6 +7,8 @@ import {
 import * as utils from 'src/utils.js';
 import { loadExternalScriptStub } from 'test/mocks/adloaderStub.js';
 import { expect } from 'chai';
+import { getGlobalVarName } from '../../../src/buildOptions.js';
+import { getGlobal } from '../../../src/prebidGlobal.js';
 
 describe('Adagio Rtd Provider', function () {
   const SUBMODULE_NAME = 'adagio';
@@ -718,9 +720,8 @@ describe('Adagio Rtd Provider', function () {
         bidderRequestsCount,
         organizationId: config.params.organizationId,
         site: config.params.site,
-        // the submodule's scoped global, with the page's command queue, and
-        // no name by which the script could reach the global itself
-        localPbjsRef: sinon.match((ref) => Object.getPrototypeOf(ref) === null && typeof ref.cmd.push === 'function', 'scoped global')
+        localPbjs: getGlobalVarName(),
+        localPbjsRef: getGlobal()
       };
 
       expect(spy.withArgs({

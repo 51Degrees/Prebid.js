@@ -767,16 +767,6 @@ describe('Adkernel adapter', function () {
       expect(dsa.transparency[0].dsaparams).to.be.eql([1, 2]);
     });
   });
-
-  describe('configuration that names terms', function () {
-    it('leaves out the app configuration the bidder has not agreed', function () {
-      const TERMS = 'https://terms.example/unagreed/1.txt';
-      config.setConfig({ app: { bundle: 'com.example.app', ext: { tdl: [TERMS] } } });
-      const [, bidRequests] = buildRequest([UNIT_BANNER]);
-      expect(bidRequests[0]).to.not.have.property('app');
-      expect(bidRequests[0]).to.have.property('site');
-    });
-  });
 });
 
 function merge(obj, ext = {}) {

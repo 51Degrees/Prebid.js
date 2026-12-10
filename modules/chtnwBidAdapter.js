@@ -3,8 +3,7 @@ import {
   _each,
   getWinDimensions,
 } from '../src/utils.js';
-import { tdlScope } from '../src/tdlScope.js';
-import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
+import { config } from '../src/config.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { convertOrtbRequestToProprietaryNative } from '../src/native.js';
 import { getStorageManager } from '../src/storageManager.js';
@@ -13,9 +12,10 @@ import { BANNER, VIDEO, NATIVE } from '../src/mediaTypes.js';
 import { getDNT } from '../libraries/dnt/index.js';
 const ENDPOINT_URL = 'https://prebid.cht.hinet.net/api/v1';
 const BIDDER_CODE = 'chtnw';
-const reads = tdlScope(MODULE_TYPE_BIDDER, BIDDER_CODE);
 const COOKIE_NAME = '__htid';
 const storage = getStorageManager({ bidderCode: BIDDER_CODE });
+
+const { getConfig } = config;
 
 function _isMobile() {
   return (/(ios|ipod|ipad|iphone|android)/i).test(navigator.userAgent);
@@ -33,7 +33,7 @@ export const spec = {
     if (storage.cookiesAreEnabled()) {
       storage.setCookie(COOKIE_NAME, chtnwId);
     }
-    const device = reads.config.getConfig('device') || {};
+    const device = getConfig('device') || {};
     const { innerWidth, innerHeight } = getWinDimensions();
     device.w = device.w || innerWidth;
     device.h = device.h || innerHeight;

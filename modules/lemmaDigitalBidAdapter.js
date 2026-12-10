@@ -1,9 +1,8 @@
 import * as utils from '../src/utils.js';
+import { config } from '../src/config.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import { getDNT } from '../libraries/dnt/index.js';
-import { tdlScope } from '../src/tdlScope.js';
-import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -15,7 +14,6 @@ import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
  */
 
 var BIDDER_CODE = 'lemmadigital';
-const reads = tdlScope(MODULE_TYPE_BIDDER, BIDDER_CODE);
 var LOG_WARN_PREFIX = 'LEMMADIGITAL: ';
 var ENDPOINT = 'https://pbidj.lemmamedia.com/lemma/servad';
 var USER_SYNC = 'https://sync.lemmadigital.com/js/usersync.html?';
@@ -187,16 +185,16 @@ export var spec = {
       if (site) {
         oRTBObject.site = site;
         // add the content object from config in request
-        if (typeof reads.config.getConfig('content') === 'object') {
-          oRTBObject.site.content = reads.config.getConfig('content');
+        if (typeof config.getConfig('content') === 'object') {
+          oRTBObject.site.content = config.getConfig('content');
         }
       }
       var app = spec._getAppObject(bid);
       if (app) {
         oRTBObject.app = app;
-        if (typeof oRTBObject.app.content !== 'object' && typeof reads.config.getConfig('content') === 'object') {
+        if (typeof oRTBObject.app.content !== 'object' && typeof config.getConfig('content') === 'object') {
           oRTBObject.app.content =
-            reads.config.getConfig('content') || undefined;
+            config.getConfig('content') || undefined;
         }
       }
       var device = spec._getDeviceObject(bid);

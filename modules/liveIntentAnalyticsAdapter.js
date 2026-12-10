@@ -5,16 +5,14 @@ import { EVENTS } from '../src/constants.js';
 import adapterManager from '../src/adapterManager.js';
 import { getRefererInfo } from '../src/refererDetection.js';
 import { config as prebidConfig } from '../src/config.js';
+import { auctionManager } from '../src/auctionManager.js';
 
 import { getGlobalVarName } from '../src/buildOptions.js';
-import { tdlScope } from '../src/tdlScope.js';
-import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 
 const ANALYTICS_TYPE = 'endpoint';
 const URL = 'https://wba.liadm.com/analytic-events';
 const GVL_ID = 148;
 const ADAPTER_CODE = 'liveintent';
-const reads = tdlScope(MODULE_TYPE_ANALYTICS, ADAPTER_CODE);
 const { AUCTION_INIT, BID_WON } = EVENTS;
 const INTEGRATION_ID = getGlobalVarName();
 
@@ -68,7 +66,7 @@ function handleAuctionInitEvent(auctionInitEvent) {
 }
 
 function handleBidWonEvent(bidWonEvent) {
-  const auction = reads.auctionManager.index.getAuction({ auctionId: bidWonEvent.auctionId });
+  const auction = auctionManager.index.getAuction({ auctionId: bidWonEvent.auctionId });
   const liveIntentIdsPresent = checkLiveIntentIdsPresent(auction?.getBidRequests());
 
   // This is for old integration that enable or disable the user id module

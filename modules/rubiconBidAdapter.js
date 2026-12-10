@@ -23,10 +23,6 @@ import {
 import { getAllOrtbKeywords } from '../libraries/keywords/keywords.js';
 import { getUserSyncParams } from '../libraries/userSyncUtils/userSyncUtils.js';
 import { outstreamRenderer } from '../libraries/magniteUtils/outstream.js';
-import { tdlScope } from '../src/tdlScope.js';
-import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
-
-const reads = tdlScope(MODULE_TYPE_BIDDER, 'rubicon');
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -540,7 +536,7 @@ export const spec = {
     data['p_pos'] = (params.position === 'atf' || params.position === 'btf') ? params.position : pos;
 
     // pass publisher provided userId if configured
-    const configUserId = reads.config.getConfig('user.id');
+    const configUserId = config.getConfig('user.id');
     if (configUserId) {
       data['ppuid'] = configUserId;
     }
@@ -1264,7 +1260,7 @@ function addOrtbFirstPartyData(data, nonBannerRequests, ortb2) {
 
     // add user.id from config.
     // NOTE: This is DEPRECATED. user.id should come from setConfig({ortb2}).
-    const configUserId = reads.config.getConfig('user.id');
+    const configUserId = config.getConfig('user.id');
     fpd.user.id = fpd.user.id || configUserId;
   });
 

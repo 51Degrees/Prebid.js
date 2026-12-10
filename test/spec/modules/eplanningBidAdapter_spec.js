@@ -1512,17 +1512,5 @@ describe('E-Planning Adapter', function () {
       expect('c29cb2ae-769d-42f6-891a-f53cadee823d').to.equal(dataRequest.e_pubcid);
       expect(expected_id5id).to.equal(dataRequest.e_id5id);
     });
-
-    it('leaves out the user IDs the bidder has not agreed', function() {
-      const TERMS = 'https://terms.example/unagreed/1.txt';
-      getGlobal().getUserIds.callsFake(() => ({
-        pubcid: 'c29cb2ae-769d-42f6-891a-f53cadee823d',
-        id5id: { uid: 'ID5-closed', ext: { tdl: [TERMS] } }
-      }));
-      const dataRequest = spec.buildRequests([validBidView], bidderRequest).data;
-
-      expect(dataRequest.e_pubcid).to.equal('c29cb2ae-769d-42f6-891a-f53cadee823d');
-      expect(dataRequest.e_id5id).to.be.undefined;
-    });
   });
 });

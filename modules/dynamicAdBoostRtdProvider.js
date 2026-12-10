@@ -6,17 +6,15 @@
 
 import { submodule } from '../src/hook.js';
 import { loadExternalScript } from '../src/adloader.js';
+import { getGlobal } from '../src/prebidGlobal.js';
 import { deepAccess, deepSetValue } from '../src/utils.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
-import { tdlScope } from '../src/tdlScope.js';
 
 /**
  * @typedef {import('../modules/rtdModule/index.js').RtdSubmodule} RtdSubmodule
  */
 
 const MODULE_NAME = 'dynamicAdBoost';
-// Reads of the shared request data, in this submodule's own version.
-const reads = tdlScope(MODULE_TYPE_RTD, MODULE_NAME);
 const SCRIPT_URL = 'https://adxbid.info';
 const CLIENT_SUPPORTS_IO = window.IntersectionObserver && window.IntersectionObserverEntry && window.IntersectionObserverEntry.prototype &&
     'intersectionRatio' in window.IntersectionObserverEntry.prototype;
@@ -63,7 +61,7 @@ function loadLmScript(keyId) {
 }
 
 function getBidRequestData(reqBidsConfigObj, callback) {
-  const reqAdUnits = reqBidsConfigObj.adUnits || reads.pbjs.adUnits;
+  const reqAdUnits = reqBidsConfigObj.adUnits || getGlobal().adUnits;
 
   if (Array.isArray(reqAdUnits)) {
     reqAdUnits.forEach(adunit => {

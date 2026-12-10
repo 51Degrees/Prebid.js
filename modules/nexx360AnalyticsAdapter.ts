@@ -3,14 +3,12 @@ import adapter from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import { type AnalyticsConfig } from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import { EVENTS } from '../src/constants.js';
 import adapterManager from '../src/adapterManager.js';
+import { auctionManager } from '../src/auctionManager.js';
 import { logInfo, logError } from '../src/utils.js';
 import { Nexx360ImpressionAuction, Nexx360ServerAuction } from '../libraries/nexx360Utils/types.js';
-import { tdlScope } from '../src/tdlScope.js';
-import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 
 const analyticsType = 'endpoint';
 const ANALYTICS_CODE = 'nexx360';
-const reads = tdlScope(MODULE_TYPE_ANALYTICS, ANALYTICS_CODE);
 const NEXX360_BIDDER_CODE = 'nexx360';
 const GVLID = 965;
 const DEFAULT_ENDPOINT = 'https://monitoring.nexx360.io';
@@ -439,7 +437,7 @@ function extractFloorData(floorData?: BidFloorData): FloorDataPayload | undefine
 
 /** Bids carry no ortb2Imp: read the gpid from the bid's request, else from its ad unit. */
 function getBidGpid(requestId?: string, adUnitId?: string): string | undefined {
-  const { index } = reads.auctionManager;
+  const { index } = auctionManager;
   return index.getBidRequest({ requestId })?.ortb2Imp?.ext?.gpid ??
     index.getAdUnit({ adUnitId })?.ortb2Imp?.ext?.gpid;
 }

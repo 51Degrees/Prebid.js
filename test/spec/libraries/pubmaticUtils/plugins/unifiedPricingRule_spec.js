@@ -4,9 +4,6 @@ import { expect } from 'chai';
 import * as unifiedPricingRule from '../../../../../libraries/pubmaticUtils/plugins/unifiedPricingRule.js';
 import * as prebidGlobal from '../../../../../src/prebidGlobal.js';
 import * as utils from '../../../../../src/utils.js';
-import { tdlScope } from '../../../../../src/tdlScope.js';
-import { tdlControl, tdlControlFactory } from '../../../../../src/tdlControl.js';
-import { MODULE_TYPE_RTD } from '../../../../../src/activities/modules.js';
 
 // Helper profile configuration with multipliers defined at config.json level
 const profileConfigs = {
@@ -26,7 +23,6 @@ const profileConfigs = {
 describe('UnifiedPricingRule - getTargeting scenarios', () => {
   let sandbox;
   let pbjsStub;
-  let reads;
 
   beforeEach(() => {
     sandbox = sinon.createSandbox();
@@ -40,12 +36,11 @@ describe('UnifiedPricingRule - getTargeting scenarios', () => {
       getHighestCpmBids: sandbox.stub()
     };
     sandbox.stub(prebidGlobal, 'getGlobal').returns(pbjsStub);
-    reads = tdlScope(MODULE_TYPE_RTD, 'pubmatic');
 
     // Initialise plugin with mock config manager
     unifiedPricingRule.init('dynamicFloors', {
       getYMConfig: () => profileConfigs
-    }, reads);
+    });
   });
 
   afterEach(() => {
@@ -65,34 +60,6 @@ describe('UnifiedPricingRule - getTargeting scenarios', () => {
       bidderRequests
     };
   }
-
-  it('reads the highest bids in the version of the submodule that set it up', () => {
-    const TERMS = 'https://terms.example/pricing/1.txt';
-    const rule = tdlControlFactory({
-      dictionary: { [TERMS]: { 'publisher.example': ['rtd:paired'] } },
-      pageDomain: () => 'www.publisher.example',
-      deny: () => ({}),
-      hostsForBidder: () => [],
-    });
-    sandbox.stub(tdlControl, 'versionFor').callsFake(rule.versionFor);
-    const winningBid = {
-      adUnitCode: AD_UNIT_CODE,
-      cpm: 2.5,
-      floorData: { floorProvider: 'PM', skipped: false, floorValue: 1.0 },
-      ext: { tdl: [TERMS] }
-    };
-    pbjsStub.getHighestCpmBids.withArgs(AD_UNIT_CODE).returns([winningBid]);
-    const config = { getYMConfig: () => profileConfigs };
-    const auction = buildAuction({ adUnits: [{ bids: [winningBid] }], bidsReceived: [winningBid] });
-
-    unifiedPricingRule.init('dynamicFloors', config, tdlScope(MODULE_TYPE_RTD, 'paired'));
-    const paired = unifiedPricingRule.getTargeting([AD_UNIT_CODE], {}, {}, auction);
-    unifiedPricingRule.init('dynamicFloors', config, tdlScope(MODULE_TYPE_RTD, 'unpaired'));
-    const unpaired = unifiedPricingRule.getTargeting([AD_UNIT_CODE], {}, {}, auction);
-
-    expect(paired[AD_UNIT_CODE].pm_ym_bid_s).to.equal(1);
-    expect(unpaired[AD_UNIT_CODE].pm_ym_bid_s).to.not.equal(1);
-  });
 
   it('Winning bid', () => {
     const winningBid = {
@@ -323,7 +290,7 @@ describe('UnifiedPricingRule - getTargeting scenarios', () => {
           }
         }
       })
-    }, reads);
+    });
 
     const winningBid = { adUnitCode: AD_UNIT_CODE, cpm: 2.0, floorData: { floorProvider: 'PM', skipped: false, floorValue: 1 } };
     pbjsStub.getHighestCpmBids.withArgs(AD_UNIT_CODE).returns([winningBid]);
@@ -344,7 +311,7 @@ describe('UnifiedPricingRule - getTargeting scenarios', () => {
           }
         }
       })
-    }, reads);
+    });
 
     const winningBid = { adUnitCode: AD_UNIT_CODE, cpm: 2.0, floorData: { floorProvider: 'PM', skipped: false, floorValue: 1 } };
     pbjsStub.getHighestCpmBids.withArgs(AD_UNIT_CODE).returns([winningBid]);
@@ -384,7 +351,7 @@ describe('UnifiedPricingRule - getTargeting scenarios', () => {
           }
         }
       })
-    }, reads);
+    });
 
     const targeting = unifiedPricingRule.getTargeting([AD_UNIT_CODE], {}, {}, {});
     expect(targeting).to.deep.equal({});

@@ -1,11 +1,10 @@
 import { deepAccess, getWindowTop, isSafariBrowser, isFirefoxBrowser, isChromeIOSBrowser, mergeDeep, isFn, isPlainObject, getWinDimensions } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
+import { config } from '../src/config.js';
 import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { getCurrencyFromBidderRequest } from '../libraries/ortb2Utils/currency.js';
 import { coppaDataHandler } from '../src/consentHandler.js';
-import { tdlScope } from '../src/tdlScope.js';
-import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -13,7 +12,6 @@ import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
  */
 
 const BIDDER_CODE = 'livewrapped';
-const reads = tdlScope(MODULE_TYPE_BIDDER, BIDDER_CODE);
 export const storage = getStorageManager({ bidderCode: BIDDER_CODE });
 export const URL = 'https://lwadm.com/ad';
 const VERSION = '1.4';
@@ -107,7 +105,7 @@ export const spec = {
       flrCur: adRequestsContainFloors ? currency : undefined
     };
 
-    if (reads.config.getConfig().debug) {
+    if (config.getConfig().debug) {
       payload.dbg = true;
     }
 
@@ -316,30 +314,30 @@ function getTopWindowLocation(bidderRequest) {
 }
 
 function getAppBundle() {
-  if (typeof reads.config.getConfig('app') === 'object') {
-    return reads.config.getConfig('app').bundle;
+  if (typeof config.getConfig('app') === 'object') {
+    return config.getConfig('app').bundle;
   }
 }
 
 function getAppDomain() {
-  if (typeof reads.config.getConfig('app') === 'object') {
-    return reads.config.getConfig('app').domain;
+  if (typeof config.getConfig('app') === 'object') {
+    return config.getConfig('app').domain;
   }
 }
 
 function getDeviceIfa() {
-  if (typeof reads.config.getConfig('device') === 'object') {
-    return reads.config.getConfig('device').ifa;
+  if (typeof config.getConfig('device') === 'object') {
+    return config.getConfig('device').ifa;
   }
 }
 
 function getDeviceWidth() {
-  const device = reads.config.getConfig('device') || {};
+  const device = config.getConfig('device') || {};
   return device.w || getWinDimensions().innerWidth;
 }
 
 function getDeviceHeight() {
-  const device = reads.config.getConfig('device') || {};
+  const device = config.getConfig('device') || {};
   return device.h || getWinDimensions().innerHeight;
 }
 

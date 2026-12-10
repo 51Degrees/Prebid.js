@@ -1,8 +1,7 @@
 import { _map, deepAccess, flatten, isArray, logError, parseSizesInput } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
-import { tdlScope } from '../src/tdlScope.js';
-import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
+import { config } from '../src/config.js';
 import { chunk } from '../libraries/chunk/chunk.js';
 import {
   createTag, getUserSyncsFn,
@@ -12,7 +11,6 @@ import {
 
 const ENDPOINT = 'https://ghb.console.adtarget.com.tr/v2/auction/';
 const BIDDER_CODE = 'adtarget';
-const reads = tdlScope(MODULE_TYPE_BIDDER, BIDDER_CODE);
 const DISPLAY = 'display';
 const syncsCache = {};
 
@@ -26,7 +24,7 @@ export const spec = {
   },
 
   buildRequests: function (bidRequests, adapterRequest) {
-    const adapterSettings = reads.config.getConfig(adapterRequest.bidderCode);
+    const adapterSettings = config.getConfig(adapterRequest.bidderCode);
     const chunkSize = deepAccess(adapterSettings, 'chunkSize', 10);
     const { tag, bids } = bidToTag(bidRequests, adapterRequest);
     const bidChunks = chunk(bids, chunkSize);

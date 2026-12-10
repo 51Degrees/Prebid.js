@@ -11,7 +11,6 @@ import { getWindowLocation } from 'src/utils.js';
 import { getGlobal } from 'src/prebidGlobal.js';
 import * as events from 'src/events.js';
 import 'modules/userId/index.js';
-import { labeled, onGlobal, withRule } from '../../helpers/tdlReads.js';
 
 const readBlobSafariCompat = (blob) => {
   return new Promise((resolve, reject) => {
@@ -1155,33 +1154,6 @@ describe('pubxai analytics adapter', () => {
           ]),
         ]);
       }
-    });
-  });
-
-  describe('user ID types under the TDL rule', function () {
-    let sandbox;
-
-    beforeEach(function () {
-      sandbox = sinon.createSandbox();
-      onGlobal(sandbox, 'getUserIds', () => ({
-        plainId: 'plain',
-        closedId: labeled({ id: 'closed' }),
-      }));
-    });
-
-    afterEach(function () {
-      delete auctionCache['tdl-auction'];
-      sandbox.restore();
-    });
-
-    it('leaves out a user ID that names terms the adapter has not agreed', function () {
-      withRule(sandbox, []);
-      expect(auctionCache['tdl-auction'].userDetail.userIdTypes).to.deep.equal(['plainId']);
-    });
-
-    it('keeps that user ID for an adapter paired for its terms', function () {
-      withRule(sandbox, ['analytics:pubxai']);
-      expect(auctionCache['tdl-auction'].userDetail.userIdTypes).to.deep.equal(['plainId', 'closedId']);
     });
   });
 });

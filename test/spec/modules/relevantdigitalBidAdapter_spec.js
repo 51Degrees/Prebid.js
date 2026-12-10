@@ -1,7 +1,5 @@
 import { spec, resetBidderConfigs } from 'modules/relevantdigitalBidAdapter.js';
 import { parseUrl } from 'src/utils.js';
-import { config } from 'src/config.js';
-import { labeled, withUnpairedRule } from '../../helpers/tdlReads.js';
 
 const expect = require('chai').expect;
 
@@ -244,32 +242,6 @@ describe('Relevant Digital Bid Adaper', function () {
     it('should set tmax to something below the timeout', () => {
       expect(data.tmax).be.greaterThan(0);
       expect(data.tmax).be.lessThan(BIDDER_REQUEST.timeout);
-    });
-  });
-  describe('bidder configuration', () => {
-    let sandbox;
-
-    beforeEach(() => {
-      sandbox = sinon.createSandbox();
-      withUnpairedRule(sandbox);
-    });
-
-    afterEach(() => {
-      sandbox.restore();
-      config.resetConfig();
-      resetBidderConfigs();
-    });
-
-    it('takes the server host from the configuration', () => {
-      config.setConfig({ [spec.code]: { pbsHost: 'configured.example' } });
-      const [{ url }] = resetAndBuildRequest();
-      expect(url).equal('https://configured.example/openrtb2/auction');
-    });
-
-    it('leaves out configuration that names terms the bidder has not agreed', () => {
-      config.setConfig({ [spec.code]: labeled({ pbsHost: 'labeled.example' }) });
-      const [{ url }] = resetAndBuildRequest();
-      expect(url).equal(`https://${PBS_HOST}/openrtb2/auction`);
     });
   });
   describe('interpreteResponse', () => {

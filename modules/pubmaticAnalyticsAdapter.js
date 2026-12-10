@@ -6,12 +6,9 @@ import { ajax } from '../src/ajax.js';
 import { config } from '../src/config.js';
 import { getGlobal } from '../src/prebidGlobal.js';
 import { getGptSlotInfoForAdUnitCode } from '../libraries/gptUtils/gptUtils.js';
-import { tdlScope } from '../src/tdlScope.js';
-import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 
 /// /////////// CONSTANTS ///////////////
 const ADAPTER_CODE = 'pubmatic';
-const reads = tdlScope(MODULE_TYPE_ANALYTICS, ADAPTER_CODE);
 
 const DISPLAY_MANAGER = 'Prebid.js';
 const VENDOR_OPENWRAP = 'openwrap';
@@ -235,11 +232,11 @@ function getFeatureLevelDetails(auctionCache) {
 }
 
 function getListOfIdentityPartners() {
-  const namespace = reads.pbjs;
+  const namespace = getGlobal();
   if (!isFn(namespace.getUserIds)) return;
-  const publisherProvidedEids = reads.config.getAnyConfig("ortb2.user.eids") || [];
+  const publisherProvidedEids = namespace.getConfig("ortb2.user.eids") || [];
   const availableUserIds = namespace.getUserIds() || {};
-  const identityModules = reads.config.getAnyConfig('userSync')?.userIds || [];
+  const identityModules = namespace.getConfig('userSync')?.userIds || [];
   const identityModuleNameMap = identityModules.reduce((mapping, module) => {
     if (module.storage?.name) {
       mapping[module.storage.name] = module.name;
@@ -500,7 +497,7 @@ const eventHandlers = {
 
   auctionEnd: (args) => {
     // if for the given auction bidderDonePendingCount == 0 then execute logger call sooners
-    const highestCpmBids = reads.pbjs.getHighestCpmBids() || [];
+    const highestCpmBids = getGlobal().getHighestCpmBids() || [];
     readSaveCountry(args);
     setTimeout(() => {
       executeBidsLoggerCall.call(this, args, highestCpmBids);

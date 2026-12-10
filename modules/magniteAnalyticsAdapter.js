@@ -26,7 +26,6 @@ import { getGlobal } from '../src/prebidGlobal.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 import { getHook } from '../src/hook.js';
-import { tdlScope } from '../src/tdlScope.js';
 
 const RUBICON_GVL_ID = 52;
 export const storage = getStorageManager({ moduleType: MODULE_TYPE_ANALYTICS, moduleName: 'magnite' });
@@ -83,10 +82,7 @@ const resetConfs = () => {
     eventPending: false,
     elementIdMap: {},
     sessionData: {},
-    // ad IDs of the bid responses cached client side. The ID, not the object,
-    // because the BID_RESPONSE event can hand this adapter its own version of
-    // the bid response rather than the object the cache hook sees.
-    bidsCachedClientSide: new Set()
+    bidsCachedClientSide: new WeakSet()
   };
   rubiConf = {
     pvid: generateUUID().slice(0, 8),
@@ -654,15 +650,10 @@ export const detectBrowserFromUa = userAgent => {
 };
 
 const magniteAdapter = adapter({ analyticsType: 'endpoint' });
-// The adapter's reads of what the cache hook hands it, under the code the page
-// enables it as.
-let provider;
-const cacheReads = tdlScope(MODULE_TYPE_ANALYTICS, () => provider ?? 'magnite');
 
 magniteAdapter.originEnableAnalytics = magniteAdapter.enableAnalytics;
 function enableMgniAnalytics(config = {}) {
   let error = false;
-  provider = config.provider;
   // endpoint
   endpoint = deepAccess(config, 'options.endpoint');
   if (!endpoint) {
@@ -696,11 +687,7 @@ function enableMgniAnalytics(config = {}) {
     And if it was we will use the actual bidId instead of the pbsBidId override in our BID_RESPONSE handler
 */
 export function callPrebidCacheHook(fn, auctionInstance, bidResponse, afterBidAdded, videoMediaType) {
-  // The ad ID is read from this adapter's own version of the bid response.
-  const seen = cacheReads.versionOf(bidResponse);
-  if (seen !== undefined) {
-    cache.bidsCachedClientSide.add(seen.adId);
-  }
+  cache.bidsCachedClientSide.add(bidResponse);
   fn.call(this, auctionInstance, bidResponse, afterBidAdded, videoMediaType);
 }
 
@@ -782,7 +769,7 @@ const handleBidResponse = (args, bidStatus) => {
 
   // if pbs gave us back a bidId, we need to use it and update our bidId to PBA
   const pbsBidId = (Number(args.pbsBidId) === 0 ? generateUUID() : args.pbsBidId) || (Number(args.seatBidId) === 0 ? generateUUID() : args.seatBidId);
-  if (pbsBidId && !cache.bidsCachedClientSide.has(args.adId)) {
+  if (pbsBidId && !cache.bidsCachedClientSide.has(args)) {
     bid.pbsBidId = pbsBidId;
   }
 };

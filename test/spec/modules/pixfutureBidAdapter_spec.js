@@ -1,5 +1,4 @@
 import { expect } from 'chai'; // may prefer 'assert' in place of 'expect'
-import { auctionManager } from 'src/auctionManager.js';
 import { spec } from 'modules/pixfutureBidAdapter.js';
 import { newBidder } from 'src/adapters/bidderFactory.js';
 
@@ -261,37 +260,4 @@ describe('PixFutureAdapter', function () {
     });
   });
   // Add other `describe` or `it` blocks as necessary
-
-  describe('ad units that name terms', function () {
-    let sandbox;
-
-    beforeEach(function () {
-      sandbox = sinon.createSandbox();
-    });
-
-    afterEach(function () {
-      sandbox.restore();
-    });
-
-    it('leaves out an ad unit the bidder has not agreed', function () {
-      const TERMS = 'https://terms.example/unagreed/1.txt';
-      const transactionId = 'tid-closed';
-      sandbox.stub(auctionManager, 'getAdUnits').returns([{
-        transactionId,
-        mediaTypes: { video: { context: 'outstream', playerSize: [[640, 360]] } },
-        ext: { tdl: [TERMS] }
-      }]);
-      const bid = {
-        bidId: 'closed',
-        bidder: 'pixfuture',
-        params: { pix_id: '777' },
-        transactionId,
-        sizes: [[300, 250]],
-        mediaTypes: { banner: { sizes: [[300, 250]] } }
-      };
-      const refererInfo = { page: 'https://publisher.example/', stack: [] };
-      const request = spec.buildRequests([bid], { refererInfo });
-      expect(request[0].data.pubext.tags[0].video).to.be.undefined;
-    });
-  });
 });

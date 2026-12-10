@@ -6,7 +6,6 @@ import {
 import { expect } from 'chai';
 import * as events from 'src/events';
 import { EVENTS } from 'src/constants.js';
-import { labeled, onGlobal, withRule } from '../../helpers/tdlReads.js';
 
 const auctionId = 'b0b39610-b941-4659-a87c-de9f62d3e13e';
 const propertyId = '123456';
@@ -536,35 +535,6 @@ describe('Malltv Prebid AnalyticsAdapter Testing', function () {
       };
       malltvAnalyticsAdapter.initConfig(configOptions);
       expect(malltvAnalyticsAdapter.getAnalyticsOptions().server).to.equal(DEFAULT_SERVER);
-    });
-  });
-
-  describe('highest bids under the TDL rule', function () {
-    const plain = { adId: 'plain', auctionId: 'tdl-auction' };
-    const closed = labeled({ adId: 'closed', auctionId: 'tdl-auction' });
-    let sandbox;
-
-    beforeEach(function () {
-      sandbox = sinon.createSandbox();
-      onGlobal(sandbox, 'getHighestCpmBids', () => [plain, closed]);
-      sandbox.stub(malltvAnalyticsAdapter, 'sendEventMessage');
-      sandbox.stub(malltvAnalyticsAdapter, 'createBidMessage').returns({});
-    });
-
-    afterEach(function () {
-      sandbox.restore();
-    });
-
-    it('leaves out a bid that names terms the adapter has not agreed', function () {
-      withRule(sandbox, []);
-      malltvAnalyticsAdapter.handleAuctionEnd({ auctionId: 'tdl-auction' });
-      expect(malltvAnalyticsAdapter.createBidMessage.firstCall.args[1]).to.deep.equal([plain]);
-    });
-
-    it('keeps that bid for an adapter paired for its terms', function () {
-      withRule(sandbox, ['analytics:malltv']);
-      malltvAnalyticsAdapter.handleAuctionEnd({ auctionId: 'tdl-auction' });
-      expect(malltvAnalyticsAdapter.createBidMessage.firstCall.args[1]).to.deep.equal([plain, closed]);
     });
   });
 });

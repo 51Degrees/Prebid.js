@@ -6,12 +6,11 @@
 import { submodule } from '../src/hook.js';
 import { loadExternalScript } from '../src/adloader.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
+import { auctionManager } from '../src/auctionManager.js';
 import { logError, logInfo } from '../src/utils.js';
 import type { Bid } from '../src/bidfactory.ts';
 import type { AllConsentData } from '../src/consentHandler.ts';
 import type { RTDProviderConfig, RtdProviderSpec } from './rtdModule/spec.ts';
-import { tdlScope } from '../src/tdlScope.js';
-import { auctionManager } from '../src/auctionManager.js';
 
 type ModuleParams = {
   runtimeScriptUrl?: string;
@@ -53,7 +52,6 @@ type AuctionLike = {
 
 type AdUnitLike = {
   code?: string;
-  adUnitId?: string;
   ortb2Imp?: {
     ext?: {
       gpid?: string;
@@ -88,29 +86,11 @@ type MileRtdProviderSpec = RtdProviderSpec<'mile'> & {
 
 const MODULE_NAME = 'realTimeData';
 const SUBMODULE_NAME = 'mile';
-// Reads of the shared request data, in this submodule's own version.
-const reads = tdlScope(MODULE_TYPE_RTD, SUBMODULE_NAME);
 const TARGETING_KEY = 'mile_rtd';
 const LOG_PREFIX = '[mileRtdProvider]';
 const DEFAULT_ENGINE_GLOBAL = 'mileRtdRuntime';
 
 let moduleParams: ModuleParams = {};
-// The targeting each auction's ad units get, by auction ID and ad unit code.
-// The RTD module writes it onto the auction's own ad units at auction end,
-// through getTargetingData. The ad units this submodule reads can be copies
-// where they hold data it may not have, so a write to them can miss the
-// auction.
-const targetingByAuction = new Map<string, Record<string, Record<string, TargetingValue>>>();
-// The auctions whose targeting the RTD module has already taken. Targeting for
-// one of them that arrives later is written onto its ad units here.
-const endedAuctions = new Set<string>();
-reads.auctionManager.onExpiry((auction: { getAuctionId?: () => string }) => {
-  const auctionId = auction?.getAuctionId?.();
-  if (auctionId != null) {
-    endedAuctions.delete(auctionId);
-    targetingByAuction.delete(auctionId);
-  }
-});
 let engineLoadPromise: Promise<boolean> | null = null;
 
 function isRuntimeEngine(value: unknown): value is MileRuntimeEngine {
@@ -197,9 +177,7 @@ export function setAdUnitTargeting(
   return appliedTargeting;
 }
 
-// The details of the auction the query finds, read in this submodule's version.
-function buildAuctionDetailsFromAuction(query: { auctionId?: string }): AuctionDetails {
-  const auction: AuctionLike | undefined = reads.auctionManager.index.getAuction(query);
+function buildAuctionDetailsFromAuction(auction: AuctionLike | undefined): AuctionDetails {
   return {
     adUnitCodes: auction?.getAdUnitCodes?.() || [],
     adUnits: auction?.getAdUnits?.() || [],
@@ -216,89 +194,27 @@ function extractAuctionSnapshot(auctionDetails: AuctionDetails): AuctionSnapshot
   return { adUnitCodes: auctionDetails.adUnitCodes || [] };
 }
 
-function keepTargeting(
-  auctionId: string | undefined,
-  targetingByAdUnit: TargetingByAdUnit,
-  adUnits: AdUnitLike[]
-): void {
-  if (auctionId == null) return;
-  const kept = targetingByAuction.get(auctionId) || {};
-  adUnits.forEach((adUnit) => {
-    const targetingValue = getAdUnitTargetingValue(adUnit, targetingByAdUnit);
-    if (adUnit.code != null && targetingValue != null) {
-      kept[adUnit.code] = { [TARGETING_KEY]: targetingValue };
-    }
-  });
-  targetingByAuction.set(auctionId, kept);
-}
-
-// Writes targeting that arrives after the auction has ended onto the
-// auction's own ad units, which the targeting module reads when the page sets
-// targeting. The ad units this submodule reads can be copies, so each is found
-// by its ID. Only this submodule's own targeting is written, and nothing read
-// from core's ad unit is used or sent.
-function writeLateTargeting(targetingByAdUnit: TargetingByAdUnit, adUnits: AdUnitLike[]): void {
-  adUnits.forEach((adUnit) => {
-    const targetingValue = getAdUnitTargetingValue(adUnit, targetingByAdUnit);
-    if (targetingValue == null || adUnit.adUnitId == null) return;
-    const held: AdUnitLike | undefined = auctionManager.index.getAdUnit({ adUnitId: adUnit.adUnitId });
-    if (held != null && held !== adUnit) {
-      held.adserverTargeting = Object.assign(held.adserverTargeting || {}, { [TARGETING_KEY]: targetingValue });
-    }
-  });
-}
-
 function applyRuntimeTargeting(
   auctionSnapshot: AuctionSnapshot,
   context: RuntimeContext,
-  adUnits: AdUnitLike[] = [],
-  auctionId?: string
+  adUnits: AdUnitLike[] = []
 ): Promise<void> {
   return getTargetingFromRuntime(auctionSnapshot, context).then((targetingByAdUnit) => {
     if (targetingByAdUnit && Object.keys(targetingByAdUnit).length > 0) {
       setAdUnitTargeting(targetingByAdUnit, adUnits);
-      if (auctionId != null && endedAuctions.has(auctionId)) {
-        writeLateTargeting(targetingByAdUnit, adUnits);
-      } else {
-        keepTargeting(auctionId, targetingByAdUnit, adUnits);
-      }
     }
   });
 }
 
-/**
- * The targeting kept for the auction's ad units, which the RTD module writes
- * onto the auction's own ad units.
- */
-export function getTargetingData(
-  adUnitCodes: string[],
-  _config?: unknown,
-  _userConsent?: unknown,
-  auction?: { auctionId?: string }
-): Record<string, Record<string, TargetingValue>> {
-  const auctionId = auction?.auctionId;
-  const kept = (auctionId != null && targetingByAuction.get(auctionId)) || {};
-  if (auctionId != null) {
-    targetingByAuction.delete(auctionId);
-    endedAuctions.add(auctionId);
-  }
-  const targeting: Record<string, Record<string, TargetingValue>> = {};
-  (adUnitCodes || []).forEach((code) => {
-    if (kept[code]) targeting[code] = kept[code];
-  });
-  return targeting;
-}
-
-export function onAuctionInitEvent(auctionDetails: Partial<AuctionDetails> & { auctionId?: string } = {}): void {
-  const auctionId = auctionDetails.adUnitCodes?.length
-    ? auctionDetails.auctionId
-    : reads.auctionManager.getLastAuctionId();
+export function onAuctionInitEvent(auctionDetails: Partial<AuctionDetails> = {}): void {
   const snapshotDetails = auctionDetails.adUnitCodes?.length
     ? (auctionDetails as AuctionDetails)
-    : buildAuctionDetailsFromAuction({ auctionId });
+    : buildAuctionDetailsFromAuction(
+      auctionManager.index.getAuction({ auctionId: auctionManager.getLastAuctionId() }) as AuctionLike
+    );
   if (!snapshotDetails.adUnitCodes?.length) return;
   const auctionSnapshot = extractAuctionSnapshot(snapshotDetails);
-  applyRuntimeTargeting(auctionSnapshot, { mode: 'auctionInit' }, snapshotDetails.adUnits as AdUnitLike[], auctionId);
+  applyRuntimeTargeting(auctionSnapshot, { mode: 'auctionInit' }, snapshotDetails.adUnits as AdUnitLike[]);
 }
 
 export function onBidResponseEvent(
@@ -309,7 +225,7 @@ export function onBidResponseEvent(
 ): void {
   const adUnitCode = bidResponse?.adUnitCode;
   if (!adUnitCode) return;
-  const auctionDetails = auctionDetailsOverride || buildAuctionDetailsFromAuction(bidResponse);
+  const auctionDetails = auctionDetailsOverride || buildAuctionDetailsFromAuction(auctionManager.index.getAuction(bidResponse) as AuctionLike);
   const auctionSnapshot = extractAuctionSnapshot(auctionDetails as AuctionDetails);
   if (!auctionSnapshot.adUnitCodes?.includes(adUnitCode)) {
     auctionSnapshot.adUnitCodes = [...(auctionSnapshot.adUnitCodes || []), adUnitCode];
@@ -317,8 +233,7 @@ export function onBidResponseEvent(
   applyRuntimeTargeting(
     auctionSnapshot,
     { mode: 'bidResponse', bidResponse: bidResponse as Bid },
-    auctionDetails.adUnits as AdUnitLike[],
-    bidResponse.auctionId
+    auctionDetails.adUnits as AdUnitLike[]
   );
 }
 
@@ -336,7 +251,6 @@ export const mileRtdSubmodule: MileRtdProviderSpec = {
   name: SUBMODULE_NAME,
   init,
   onAuctionInitEvent,
-  getTargetingData,
   onBidResponseEvent: (bidResponse, config, userConsent) => onBidResponseEvent(bidResponse, config, userConsent),
 };
 

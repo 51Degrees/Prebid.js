@@ -10,14 +10,13 @@
 import { submodule } from '../src/hook.js';
 import { prefixLog, generateUUID, getWindowSelf } from '../src/utils.js';
 import { getRefererInfo } from '../src/refererDetection.js';
-import { PrebidJS } from '../src/prebidGlobal.js';
+import { getGlobal, PrebidJS } from '../src/prebidGlobal.js';
 import { loadExternalScript } from '../src/adloader.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
 import { AllConsentData } from '../src/consentHandler.ts';
 import type { RTDProvider, RTDProviderConfig, RtdProviderSpec } from './rtdModule/spec.ts';
 import type { StartAuctionOptions } from '../src/prebid.ts';
 import type { AuctionProperties } from '../src/auction.ts';
-import { tdlScope } from '../src/tdlScope.js';
 
 declare module './rtdModule/spec.ts' {
   interface ProviderConfig {
@@ -54,8 +53,6 @@ interface HumanSecurityImpl {
 }
 
 const SUBMODULE_NAME = 'humansecurity' as const;
-// Reads of the shared request data, in this submodule's own version.
-const reads = tdlScope(MODULE_TYPE_RTD, SUBMODULE_NAME);
 const SCRIPT_URL = 'https://sonar.script.ac/prebid/rtd.js';
 const MODULE_VERSION = 1;
 
@@ -135,7 +132,7 @@ const onImplLoaded = (config: RTDProviderConfig<'humansecurity'>) => {
   const impl = getImpl();
 
   // And set up a bridge between the RTD submodule and the implementation.
-  if (impl) impl.connect(reads.pbjs, null, config);
+  if (impl) impl.connect(getGlobal(), null, config);
 
   // Runs even when the implementation could not be resolved, so that a script which loads but
   // fails to publish its API releases the auctions waiting on it instead of stranding them
@@ -183,7 +180,7 @@ const getBidRequestData = (
 const onAuctionInitEvent = (auctionDetails: AuctionProperties, config: RTDProviderConfig<'humansecurity'>, userConsent: AllConsentData) => {
   const impl = getImpl();
   if (!impl || typeof impl.onAuctionInitEvent !== 'function') return;
-  impl.onAuctionInitEvent(reads.pbjs, auctionDetails, config, userConsent);
+  impl.onAuctionInitEvent(getGlobal(), auctionDetails, config, userConsent);
 };
 
 /**

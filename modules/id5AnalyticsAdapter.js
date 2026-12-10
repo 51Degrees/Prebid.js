@@ -3,8 +3,7 @@ import { EVENTS } from '../src/constants.js';
 import adapterManager from '../src/adapterManager.js';
 import { ajax } from '../src/ajax.js';
 import { compressDataWithGZip, isGzipCompressionSupported, logError, logInfo } from '../src/utils.js';
-import { tdlScope } from '../src/tdlScope.js';
-import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
+import * as events from '../src/events.js';
 
 const {
   AUCTION_END,
@@ -14,7 +13,6 @@ const {
 
 const GVLID = 131;
 const COMPRESSION_THRESHOLD = 2048;
-const reads = tdlScope(MODULE_TYPE_ANALYTICS, 'id5Analytics');
 
 const STANDARD_EVENTS_TO_TRACK = [
   AUCTION_END,
@@ -154,7 +152,7 @@ const ENABLE_FUNCTION = (config) => {
 
       // Replay all events until now
       if (!config.disablePastEventsProcessing) {
-        reads.events.getEvents().forEach((event) => {
+        events.getEvents().forEach((event) => {
           if (event && _this.eventsToTrack.indexOf(event.eventType) >= 0) {
             _this.track(event);
           }
@@ -166,7 +164,7 @@ const ENABLE_FUNCTION = (config) => {
       _this.eventsToTrack.forEach((eventType) => {
         const handler = _this.handlers[eventType] = (args) =>
           _this.track({ eventType, args });
-        reads.events.on(eventType, handler);
+        events.on(eventType, handler);
       });
     }
   });
@@ -181,7 +179,7 @@ id5Analytics.disableAnalytics = () => {
   // Un-register to the events of interest
   _this.eventsToTrack.forEach((eventType) => {
     if (_this.handlers && _this.handlers[eventType]) {
-      reads.events.off(eventType, _this.handlers[eventType]);
+      events.off(eventType, _this.handlers[eventType]);
     }
   });
 

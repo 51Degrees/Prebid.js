@@ -7,12 +7,6 @@ let _dynamicTimeoutConfig = null;
 export const getDynamicTimeoutConfig = () => _dynamicTimeoutConfig;
 export const setDynamicTimeoutConfig = (config) => { _dynamicTimeoutConfig = config; };
 
-// The calling RTD submodule's scoped reads, from `tdlScope`, so the ad units
-// are read in the submodule's own version.
-let _reads = null;
-export const getScopedReads = () => _reads;
-export const setScopedReads = (reads) => { _reads = reads; };
-
 export const CONSTANTS = Object.freeze({
   LOG_PRE_FIX: 'PubMatic-Dynamic-Timeout: ',
   INCLUDES_VIDEOS: 'includesVideo',
@@ -50,11 +44,9 @@ export const RULES_PERCENTAGE = {
  * Initialize the dynamic timeout plugin
  * @param {Object} pluginName - Plugin name
  * @param {Object} configJsonManager - Configuration JSON manager object
- * @param {Object} reads - The calling submodule's scoped reads
  * @returns {Promise<boolean>} - Promise resolving to initialization status
  */
-export async function init(pluginName, configJsonManager, reads) {
-  setScopedReads(reads);
+export async function init(pluginName, configJsonManager) {
   const config = configJsonManager.getConfigByName(pluginName);
   if (!config) {
     logInfo(`${CONSTANTS.LOG_PRE_FIX} Dynamic Timeout configuration not found`);
@@ -89,7 +81,7 @@ export function processBidRequest(reqBidsConfigObj) {
   logInfo(`${CONSTANTS.LOG_PRE_FIX} Dynamic timeout is applying...`);
 
   // Get ad units and bidder timeout
-  const adUnits = reqBidsConfigObj.adUnits || getScopedReads()?.pbjs.adUnits;
+  const adUnits = reqBidsConfigObj.adUnits || getGlobal().adUnits;
   const bidderTimeout = getBidderTimeout(reqBidsConfigObj);
 
   // Calculate and apply additional timeout

@@ -7,14 +7,11 @@ import { ajax } from '../src/ajax.js';
 import { getRefererInfo } from '../src/refererDetection.js';
 import { Renderer } from '../src/Renderer.js';
 import { getDNT } from '../libraries/dnt/index.js';
-import { tdlScope } from '../src/tdlScope.js';
-import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 const ADAPTER_VERSION = '2.1.0';
 const PREBID_VERSION = '$prebid.version$';
 
 const BIDDER_CODE = 'jixie';
-const reads = tdlScope(MODULE_TYPE_BIDDER, BIDDER_CODE);
 export const storage = getStorageManager({ bidderCode: BIDDER_CODE });
 const JX_OUTSTREAM_RENDERER_URL = 'https://scripts.jixie.media/jxhbrenderer.1.1.min.js';
 const REQUESTS_URL = 'https://hb.jixie.io/v2/hbpost';
@@ -106,7 +103,7 @@ function fetchIds_(cfg) {
 // device in the payload had been a simple string ('desktop', 'mobile')
 // Now changed to an object. yes the backend is able to handle it.
 function getDevice_() {
-  const device = reads.config.getConfig('device') || {};
+  const device = config.getConfig('device') || {};
   device.w = device.w || getWinDimensions().innerWidth;
   device.h = device.h || getWinDimensions().innerHeight;
   device.ua = device.ua || navigator.userAgent;

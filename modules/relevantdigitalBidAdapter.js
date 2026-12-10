@@ -1,13 +1,11 @@
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { ortbConverter } from '../libraries/ortbConverter/converter.js';
 import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
-import { tdlScope } from '../src/tdlScope.js';
-import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
+import { config } from '../src/config.js';
 import { pbsExtensions } from '../libraries/pbsExtensions/pbsExtensions.js';
 import { deepSetValue, isEmpty, deepClone, shuffle, triggerPixel, deepAccess } from '../src/utils.js';
 
 const BIDDER_CODE = 'relevantdigital';
-const reads = tdlScope(MODULE_TYPE_BIDDER, BIDDER_CODE);
 
 /** Global settings per bidder-code for this adapter (which might be > 1 if using aliasing) */
 let configByBidder = {};
@@ -39,7 +37,7 @@ const getBidderConfig = (bids) => {
     return cfg; // Most common case, we already have the settings we need (and we won't re-read them)
   }
   configByBidder[bidder] = cfg;
-  const bidderConfiguration = reads.config.getConfig(bidder) || {};
+  const bidderConfiguration = config.getConfig(bidder) || {};
 
   // Read settings set by setConfig({ [bidder]: { ... }}) and if not available - from bid params
   FIELDS.forEach(({ name, checkParams }) => {

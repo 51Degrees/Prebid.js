@@ -1,14 +1,12 @@
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import { deepAccess, isFn, isStr, isNumber, isArray, isEmpty, isPlainObject, generateUUID, logInfo, logWarn } from '../src/utils.js';
-import { tdlScope } from '../src/tdlScope.js';
-import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
+import { config } from '../src/config.js';
 import { Renderer } from '../src/Renderer.js';
 import { hasPurpose1Consent } from '../src/utils/gdpr.js';
 
 const INTEGRATION_METHOD = 'prebid.js';
 const BIDDER_CODE = 'yahooAds';
-const reads = tdlScope(MODULE_TYPE_BIDDER, BIDDER_CODE);
 const GVLID = 25;
 const BIDDER_ALIASES = [
   { code: 'yahoossp', gvlid: GVLID },
@@ -61,7 +59,7 @@ const SUPPORTED_USER_ID_SOURCES = [
 
 function getConfigValue(bid, key) {
   const bidderCode = bid.bidder || bid.bidderCode;
-  return reads.config.getConfig(`${bidderCode}.${key}`);
+  return config.getConfig(`${bidderCode}.${key}`);
 }
 
 function getSize(size) {

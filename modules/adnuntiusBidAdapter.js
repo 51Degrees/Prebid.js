@@ -11,14 +11,12 @@ import {
   isEmpty,
   isStr
 } from '../src/utils.js';
+import { config } from '../src/config.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { toLegacyResponse, toOrtbNativeRequest } from '../src/native.js';
 import { getGlobal } from '../src/prebidGlobal.js';
-import { tdlScope } from '../src/tdlScope.js';
-import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 const BIDDER_CODE = 'adnuntius';
-const reads = tdlScope(MODULE_TYPE_BIDDER, BIDDER_CODE);
 const BIDDER_CODE_DEAL_ALIAS_BASE = 'adndeal';
 const BIDDER_CODE_DEAL_ALIASES = [1, 2, 3, 4, 5].map(num => {
   return BIDDER_CODE_DEAL_ALIAS_BASE + num;
@@ -345,7 +343,7 @@ export const spec = {
     if (urlRelatedMetaData.usi) queryParamsAndValues.push('userId=' + urlRelatedMetaData.usi);
     if (isArray(urlRelatedMetaData.eids) && urlRelatedMetaData.eids.length > 0) queryParamsAndValues.push('eids=' + encodeURIComponent(JSON.stringify(urlRelatedMetaData.eids)));
 
-    const bidderConfig = reads.config.getConfig();
+    const bidderConfig = config.getConfig();
     if (bidderConfig.useCookie === false) queryParamsAndValues.push('noCookies=true');
     if (bidderConfig.advertiserTransparency === true) queryParamsAndValues.push('advertiserTransparency=true');
     if (bidderConfig.maxDeals > 0) queryParamsAndValues.push('ds=' + Math.min(bidderConfig.maxDeals, MAXIMUM_DEALS_LIMIT));
@@ -465,7 +463,7 @@ export const spec = {
     }
     const responseAdUnits = serverResponse.body.adUnits;
 
-    let validatedBidType = validateBidType(reads.config.getConfig().bidType);
+    let validatedBidType = validateBidType(config.getConfig().bidType);
     if (bidRequest.bid) {
       bidRequest.bid.forEach(b => {
         if (b.params && b.params.bidType) {

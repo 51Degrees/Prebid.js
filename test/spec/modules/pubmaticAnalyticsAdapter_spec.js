@@ -6,7 +6,6 @@ import { setConfig } from 'modules/currency.js';
 import { server } from '../../mocks/xhr.js';
 import { getGlobal } from 'src/prebidGlobal.js';
 import 'src/prebid.js';
-import { labeled, onGlobal, withRule } from '../../helpers/tdlReads.js';
 
 const events = require('src/events');
 const utils = require('src/utils');
@@ -551,17 +550,15 @@ describe('pubmatic analytics adapter', function () {
     it('Logger: best case + win tracker', function () {
       this.timeout(5000);
 
-      // The ID is stored under a name other than its module's, so the
-      // logged partner comes from the userSync configuration.
       const mockUserIds = {
-        'pubmaticIdStore': 'test-pubmaticId'
+        'pubmaticId': 'test-pubmaticId'
       };
 
       const mockUserSync = {
         userIds: [
           {
             name: 'pubmaticId',
-            storage: { name: 'pubmaticIdStore', type: 'cookie&html5' }
+            storage: { name: 'pubmaticId', type: 'cookie&html5' }
           }
         ]
       };
@@ -570,7 +567,10 @@ describe('pubmatic analytics adapter', function () {
         return mockUserIds;
       });
 
-      config.setConfig({ userSync: mockUserSync });
+      sandbox.stub(getGlobal(), 'getConfig').callsFake((key) => {
+        if (key === 'userSync') return mockUserSync;
+        return null;
+      });
 
       sandbox.stub(getGlobal(), 'getHighestCpmBids').callsFake((key) => {
         return [MOCK.BID_RESPONSE[0], MOCK.BID_RESPONSE[1]];
@@ -724,43 +724,6 @@ describe('pubmatic analytics adapter', function () {
 
       // restore original getUserIds to avoid side effects on other tests
       namespace.getUserIds = originalGetUserIds;
-    });
-
-    describe('identity partners under the TDL rule', function () {
-      const eid = (source) => ({ source, uids: [{ id: 'id', atype: 1 }] });
-
-      beforeEach(function () {
-        sandbox.stub(getGlobal(), 'getHighestCpmBids').callsFake(() => {
-          return [MOCK.BID_RESPONSE[0], MOCK.BID_RESPONSE[1]];
-        });
-        onGlobal(sandbox, 'getUserIds', () => ({}));
-        config.setConfig({
-          ortb2: { user: { eids: [eid('plain.example'), labeled(eid('closed.example'))] } }
-        });
-      });
-
-      const loggedPartners = () => {
-        events.emit(AUCTION_INIT, MOCK.AUCTION_INIT);
-        events.emit(BID_REQUESTED, MOCK.BID_REQUESTED);
-        events.emit(BID_RESPONSE, MOCK.BID_RESPONSE[0]);
-        events.emit(BID_RESPONSE, MOCK.BID_RESPONSE[1]);
-        events.emit(BIDDER_DONE, MOCK.BIDDER_DONE);
-        events.emit(AUCTION_END, MOCK.AUCTION_END);
-        events.emit(SET_TARGETING, MOCK.SET_TARGETING);
-        clock.tick(2000 + 1000);
-        const request = requests.find((req) => req.url.startsWith('https://t.pubmatic.com/wl'));
-        return getLoggerJsonFromRequest(request.requestBody).fd.bdv.lip;
-      };
-
-      it('leaves out a publisher eid that names terms the adapter has not agreed', function () {
-        withRule(sandbox, []);
-        expect(loggedPartners()).to.deep.equal(['plain.example']);
-      });
-
-      it('keeps that eid for an adapter paired for its terms', function () {
-        withRule(sandbox, ['analytics:pubmatic']);
-        expect(loggedPartners()).to.deep.equal(['plain.example', 'closed.example']);
-      });
     });
 
     it('Logger: log floor fields when prebids floor shows setConfig in location property', function () {

@@ -3,11 +3,10 @@ import { ajax } from '../src/ajax.js';
 import adapter from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import { EVENTS } from '../src/constants.js';
 import adapterManager from '../src/adapterManager.js';
-import { tdlScope } from '../src/tdlScope.js';
-import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
+import { targeting } from '../src/targeting.js';
+import { auctionManager } from '../src/auctionManager.js';
 
 const ANALYTICS_CODE = 'yieldone';
-const reads = tdlScope(MODULE_TYPE_ANALYTICS, ANALYTICS_CODE);
 const analyticsType = 'endpoint';
 // const VERSION = '1.0.0';
 const defaultUrl = 'https://pool.tsukiji.iponweb.net/hba';
@@ -121,9 +120,9 @@ const yieldoneAnalytics = Object.assign(adapter({ analyticsType }), {
         if (
           eventType === EVENTS.AUCTION_END || eventType === EVENTS.BID_WON
         ) {
-          params.adServerTargeting = reads.targeting.getAllTargeting(
-            reads.auctionManager.getAdUnitCodes(),
-            reads.auctionManager.getBidsReceived()
+          params.adServerTargeting = targeting.getAllTargeting(
+            auctionManager.getAdUnitCodes(),
+            auctionManager.getBidsReceived()
           );
           if (yieldoneAnalytics.eventsStorage[currentAuctionId] && yieldoneAnalytics.eventsStorage[currentAuctionId].events.length) {
             yieldoneAnalytics.eventsStorage[currentAuctionId].page = { url: referrers[currentAuctionId] };

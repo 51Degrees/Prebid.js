@@ -18,8 +18,6 @@ import { OUTSTREAM } from '../src/video.js';
 import { convertOrtbRequestToProprietaryNative } from '../src/native.js';
 import { getDNT } from '../libraries/dnt/index.js';
 import { coppaDataHandler } from '../src/consentHandler.js';
-import { tdlScope } from '../src/tdlScope.js';
-import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 /**
  * @typedef {import('../src/adapters/bidderFactory.js').BidRequest} BidRequest
@@ -30,7 +28,6 @@ import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
  * @typedef {import('../src/adapters/bidderFactory.js').BidderRequest} BidderRequest
  */
 const BIDDER_CODE = 'operaads';
-const reads = tdlScope(MODULE_TYPE_BIDDER, BIDDER_CODE);
 
 const ENDPOINT = 'https://s.oa.opera.com/ortb/v2/';
 const USER_SYNC_ENDPOINT = 'https://s.oa.opera.com/usersync/page';
@@ -758,7 +755,7 @@ function getBcat(bidRequest) {
  * @returns {Object}
  */
 function getDevice() {
-  const device = reads.config.getConfig('device') || {};
+  const device = config.getConfig('device') || {};
 
   device.w = device.w || window.screen.width;
   device.h = device.h || window.screen.height;

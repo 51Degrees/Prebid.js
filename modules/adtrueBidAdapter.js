@@ -1,14 +1,12 @@
 import { logWarn, isArray, inIframe, isNumber, isStr, deepClone, deepSetValue, logError, deepAccess, isBoolean } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, NATIVE, VIDEO } from '../src/mediaTypes.js';
+import { config } from '../src/config.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { convertOrtbRequestToProprietaryNative } from '../src/native.js';
 import { getDNT } from '../libraries/dnt/index.js';
-import { tdlScope } from '../src/tdlScope.js';
-import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 const BIDDER_CODE = 'adtrue';
-const reads = tdlScope(MODULE_TYPE_BIDDER, BIDDER_CODE);
 const storage = getStorageManager({ bidderCode: BIDDER_CODE });
 const ADTRUE_CURRENCY = 'USD';
 const ENDPOINT_URL = 'https://hb.adtrue.com/prebid/auction';
@@ -504,12 +502,12 @@ export const spec = {
     payload.site.page = conf.pageURL;
     payload.site.domain = _getDomainFromURL(payload.site.page);
 
-    if (typeof reads.config.getConfig('content') === 'object') {
-      payload.site.content = reads.config.getConfig('content');
+    if (typeof config.getConfig('content') === 'object') {
+      payload.site.content = config.getConfig('content');
     }
 
-    if (typeof reads.config.getConfig('device') === 'object') {
-      payload.device = Object.assign(payload.device, reads.config.getConfig('device'));
+    if (typeof config.getConfig('device') === 'object') {
+      payload.device = Object.assign(payload.device, config.getConfig('device'));
     }
     deepSetValue(payload, 'source.tid', conf.transactionId);
     // test bids

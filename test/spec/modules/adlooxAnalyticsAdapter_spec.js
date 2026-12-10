@@ -6,8 +6,6 @@ import * as events from 'src/events.js';
 import { EVENTS } from 'src/constants.js';
 import * as utils from 'src/utils.js';
 import { loadExternalScriptStub } from 'test/mocks/adloaderStub.js';
-import { auctionManager } from 'src/auctionManager.js';
-import { labeled, withRule } from '../../helpers/tdlReads.js';
 
 const analyticsAdapterName = 'adloox';
 
@@ -262,35 +260,6 @@ describe('Adloox Analytics Adapter', function () {
           expect(response.substr(0, expected.length)).is.equal(expected);
 
           done();
-        });
-      });
-
-      describe('ad units under the TDL rule', function () {
-        const expandedUrl = (callback) => {
-          sandbox.stub(auctionManager, 'getAdUnits').returns([
-            labeled({ code: bid.adUnitCode, ortb2Imp: { ext: { gpid: '/closed/gpid' } } })
-          ]);
-          analyticsCommand(COMMAND.URL, {
-            url: 'https://example.com?',
-            args: [['gpid', '%%gpid%%']],
-            bid: bid
-          }, callback);
-        };
-
-        it('leaves out an ad unit that names terms the adapter has not agreed', function (done) {
-          withRule(sandbox, []);
-          expandedUrl(function (response) {
-            expect(response).to.not.contain('closed');
-            done();
-          });
-        });
-
-        it('keeps that ad unit for an adapter paired for its terms', function (done) {
-          withRule(sandbox, ['analytics:adloox']);
-          expandedUrl(function (response) {
-            expect(response).to.contain(encodeURIComponent('/closed/gpid'));
-            done();
-          });
         });
       });
 

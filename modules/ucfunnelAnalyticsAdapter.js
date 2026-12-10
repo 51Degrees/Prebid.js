@@ -2,12 +2,10 @@ import { ajax } from '../src/ajax.js';
 import adapter from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import { EVENTS } from '../src/constants.js';
 import adapterManager from '../src/adapterManager.js';
+import { getGlobal } from '../src/prebidGlobal.js';
 import { logError, logInfo, deepClone } from '../src/utils.js';
-import { tdlScope } from '../src/tdlScope.js';
-import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 
 const analyticsType = 'endpoint';
-const reads = tdlScope(MODULE_TYPE_ANALYTICS, 'ucfunnelAnalytics');
 
 export const ANALYTICS_VERSION = '1.0.0';
 
@@ -149,7 +147,7 @@ export const ucfunnelAnalyticsAdapter = Object.assign(adapter({ ANALYTICS_SERVER
   },
   handleAuctionEnd(auctionEndArgs) {
     const cachedAuction = this.getCachedAuction(auctionEndArgs.auctionId);
-    const highestCpmBids = reads.pbjs.getHighestCpmBids();
+    const highestCpmBids = getGlobal().getHighestCpmBids();
     this.sendEventMessage('bid',
       this.createBidMessage(auctionEndArgs, highestCpmBids, cachedAuction.timeoutBids)
     );

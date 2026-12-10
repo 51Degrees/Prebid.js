@@ -2,15 +2,12 @@ import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import { deepAccess, isArray, isNumber, isPlainObject } from '../src/utils.js';
+import { auctionManager } from '../src/auctionManager.js';
 import { getANKeywordParam } from '../libraries/appnexusUtils/anKeywords.js';
 import { convertCamelToUnderscore } from '../libraries/appnexusUtils/anUtils.js';
 import { transformSizes } from '../libraries/sizeUtils/tranformSize.js';
 import { addUserId, hasUserInfo, getBidFloor } from '../libraries/adrelevantisUtils/bidderUtils.js';
 import { coppaDataHandler } from '../src/consentHandler.js';
-import { tdlScope } from '../src/tdlScope.js';
-import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
-
-const reads = tdlScope(MODULE_TYPE_BIDDER, 'pixfuture');
 
 const SOURCE = 'pbjs';
 const storageManager = getStorageManager({ bidderCode: 'pixfuture' });
@@ -316,7 +313,7 @@ function bidToTag(bid) {
     tag.gpid = gpid;
   }
 
-  const adUnit = ((reads.auctionManager.getAdUnits()) || []).find(au => bid.transactionId === au.transactionId);
+  const adUnit = ((auctionManager.getAdUnits()) || []).find(au => bid.transactionId === au.transactionId);
 
   if (adUnit && adUnit.mediaTypes) {
     if (adUnit.mediaTypes.banner) {

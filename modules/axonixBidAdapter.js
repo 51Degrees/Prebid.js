@@ -1,14 +1,12 @@
 import { deepAccess, isArray, logError, logWarn, replaceAuctionPrice, triggerPixel } from '../src/utils.js';
 import { registerBidder } from '../src/adapters/bidderFactory.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
+import { config } from '../src/config.js';
 import { ajax } from '../src/ajax.js';
 import { getConnectionInfo } from '../libraries/connectionInfo/connectionUtils.js';
 import { getDNT } from '../libraries/dnt/index.js';
-import { tdlScope } from '../src/tdlScope.js';
-import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
 
 const BIDDER_CODE = 'axonix';
-const reads = tdlScope(MODULE_TYPE_BIDDER, BIDDER_CODE);
 const BIDDER_VERSION = '2.1.0';
 const GVLID = 141;
 const CURRENCY = 'USD';
@@ -134,8 +132,8 @@ export const spec = {
       const ortb2App = deepAccess(ortb2, 'app');
 
       // Backward-compatible behavior: keep legacy app/site logic, then enrich.
-      if (typeof reads.config.getConfig('app') === 'object') {
-        app = reads.config.getConfig('app');
+      if (typeof config.getConfig('app') === 'object') {
+        app = config.getConfig('app');
       } else if (ortb2App && typeof ortb2App === 'object') {
         app = ortb2App;
       } else {

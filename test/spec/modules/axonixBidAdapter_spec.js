@@ -277,16 +277,6 @@ describe('Axonix Bid Adapter', function () {
       expect(payload.app.bundle).to.equal('com.example.app');
       expect(payload.site).to.be.undefined;
     });
-
-    it('leaves out the app configuration when it names terms the bidder has not agreed', function () {
-      const TERMS = 'https://terms.example/unagreed/1.txt';
-      config.setConfig({ app: { bundle: 'com.example.app', ext: { tdl: [TERMS] } } });
-
-      const payload = spec.buildRequests([buildBidRequest()], buildBidderRequest())[0].data;
-
-      expect(payload.app).to.be.undefined;
-      expect(payload.site).to.be.an('object');
-    });
   });
 
   describe('interpretResponse', function () {

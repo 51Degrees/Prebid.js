@@ -8,17 +8,16 @@ import {
   isEmpty,
   isEmptyStr,
 } from '../src/utils.js';
+import { getGlobal } from '../src/prebidGlobal.js';
 import adapter from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import { EVENTS } from '../src/constants.js';
 import adapterManager, { gdprDataHandler } from '../src/adapterManager.js';
 import { getRefererInfo } from '../src/refererDetection.js';
+import { config } from '../src/config.js';
 import { getViewportSize } from '../libraries/viewport/viewport.js';
-import { tdlScope } from '../src/tdlScope.js';
-import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 
 const GVLID = 1122;
 const ModuleCode = 'agma';
-const reads = tdlScope(MODULE_TYPE_ANALYTICS, ModuleCode);
 const analyticsType = 'endpoint';
 const scriptVersion = '1.9.0';
 const batchDelayInMs = 1000;
@@ -37,14 +36,14 @@ const getScreen = () => {
 
 const getUserIDs = () => {
   try {
-    return reads.pbjs.getUserIdsAsEids();
+    return getGlobal().getUserIdsAsEids();
   } catch (e) {}
   return [];
 };
 
 export const getOrtb2Data = (options = {}) => {
   try {
-    const configData = reads.config.getConfig();
+    const configData = config.getConfig();
     const win = getWindowSelf();
     return {
       site: win.agma?.ortb2?.site ?? options.ortb2?.site ?? configData.ortb2?.site,
@@ -110,7 +109,7 @@ export const getPayload = (auctionIds, options) => {
   };
 
   if (useExtendedPayload) {
-    const device = reads.config.getConfig('device') || {};
+    const device = config.getConfig('device') || {};
     const { x, y } = getScreen();
     const userIdsAsEids = getUserIDs();
     payload = {

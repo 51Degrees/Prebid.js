@@ -1,5 +1,4 @@
 import { expect } from 'chai';
-import { config } from 'src/config.js';
 import { spec } from 'modules/distroscaleBidAdapter.js';
 import * as utils from 'src/utils.js';
 
@@ -112,24 +111,6 @@ describe('distroscaleBidAdapter', function() {
       expect(request.data.regs.gdpr).to.equal(1);
       expect(request.data.user).to.exist;
       expect(request.data.user.consent).to.equal(CONSENT_STRING);
-    });
-
-    describe('configuration that names terms', function () {
-      const TERMS = 'https://terms.example/unagreed/1.txt';
-
-      afterEach(function () {
-        config.resetConfig();
-      });
-
-      it('leaves out the content and device data the bidder has not agreed', function () {
-        config.setConfig({
-          content: { data: [{ name: 'open' }, { name: 'closed', ext: { tdl: [TERMS] } }] },
-          device: { ext: { open: 1, closed: { tdl: [TERMS] } } }
-        });
-        const data = spec.buildRequests(BID_REQUESTS, BIDDER_REQUEST).data;
-        expect(data.site.content.data.map(segment => segment.name)).to.deep.equal(['open']);
-        expect(data.device.ext).to.deep.equal({ open: 1 });
-      });
     });
   });
 

@@ -1,16 +1,10 @@
 import { submodule, getHook } from '../src/hook.js';
 import adapterManager from '../src/adapterManager.js';
 import { logInfo, deepClone, isArray, isStr, isPlainObject, logError } from '../src/utils.js';
-import { tdlScope } from '../src/tdlScope.js';
-import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
 
 // Constants
 const MODULE_NAME = 'raveltech';
 const RAVEL_ENDPOINT = 'https://pb1.rvlproxy.net/bid/bid';
-// The requests it sends to its own endpoint are built from its own version of
-// what core hands the bidder, which leaves out what either of them may not
-// have.
-const reads = tdlScope(MODULE_TYPE_RTD, MODULE_NAME);
 
 const getAdapterNameForAlias = (aliasName) => adapterManager.aliasRegistry[aliasName] || aliasName;
 
@@ -67,13 +61,7 @@ const wrapBuildRequests = (aliasName, preserveOriginalBid, buildRequests) => {
     }
 
     try {
-      const [bidderRequest, ...more] = rest;
-      const ownBidRequests = reads.versionOf(validBidRequests);
-      const ownBidderRequest = reads.versionOf(bidderRequest);
-      if (ownBidRequests === undefined || (ownBidderRequest === undefined && bidderRequest !== undefined)) {
-        return requests;
-      }
-      const ravelBidRequests = deepClone(ownBidRequests);
+      const ravelBidRequests = deepClone(validBidRequests);
 
       // Anonymize eids for ravel proxified requests
       const anonymizedEids = getAnonymizedEids(ravelBidRequests[0]?.userIdAsEids);
@@ -83,7 +71,7 @@ const wrapBuildRequests = (aliasName, preserveOriginalBid, buildRequests) => {
         bidRequest.userIdAsEids = anonymizedEids;
       });
 
-      let ravelRequests = buildRequests(ravelBidRequests, ownBidderRequest, ...more);
+      let ravelRequests = buildRequests(ravelBidRequests, ...rest);
       if (!isArray(ravelRequests) && ravelRequests) {
         ravelRequests = [ravelRequests];
       }

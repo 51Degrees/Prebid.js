@@ -12,7 +12,6 @@ import { generateUUID, logError } from '../src/utils.js';
 import * as events from '../src/events.js';
 import { EVENTS } from '../src/constants.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
-import { tdlScope } from '../src/tdlScope.js';
 
 const MODULE_CODE = 'humansecurityMalvDefense';
 
@@ -49,9 +48,6 @@ function pageInitStepProtectPage(scriptURL, moduleName) {
  * @returns {Object} An object containing the module's internal functions for testing
  */
 export function createRtdSubmodule(moduleName) {
-  // Reads of the shared request data, in this submodule's own version.
-  const reads = tdlScope(MODULE_TYPE_RTD, moduleName);
-
   // ============================ MODULE STATE ===============================
 
   /**
@@ -79,7 +75,7 @@ export function createRtdSubmodule(moduleName) {
   let startBillableEvents = function() {
     // Upon this submodule initialization, every winner bid is considered to be protected
     // and therefore, subjected to billing
-    reads.events.on(EVENTS.BID_WON, winnerBidResponse => {
+    events.on(EVENTS.BID_WON, winnerBidResponse => {
       events.emit(EVENTS.BILLABLE_EVENT, {
         vendor: moduleName,
         billingId: generateUUID(),

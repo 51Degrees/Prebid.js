@@ -2,11 +2,9 @@ import { ajax } from '../src/ajax.js';
 import adapter from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import adapterManager from '../src/adapterManager.js';
 import * as utils from '../src/utils.js';
-import { tdlScope } from '../src/tdlScope.js';
-import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
+import { getGlobal } from '../src/prebidGlobal.js';
 
 const analyticsType = 'endpoint';
-const reads = tdlScope(MODULE_TYPE_ANALYTICS, 'rivr');
 
 const rivrAnalytics = Object.assign(adapter({ analyticsType }), {
   track({ eventType, args }) {
@@ -23,7 +21,7 @@ rivrAnalytics.originEnableAnalytics = rivrAnalytics.enableAnalytics;
 // override enableAnalytics so we can get access to the config passed in from the page
 rivrAnalytics.enableAnalytics = (config) => {
   if (window.rivraddon && window.rivraddon.analytics) {
-    window.rivraddon.analytics.enableAnalytics(config, { utils, ajax, pbjsGlobalVariable: reads.pbjs });
+    window.rivraddon.analytics.enableAnalytics(config, { utils, ajax, pbjsGlobalVariable: getGlobal() });
     rivrAnalytics.originEnableAnalytics(config);
   }
 };

@@ -100,6 +100,7 @@
  * @typedef {WeboCtxConf|WeboUserDataConf|SfbxLiteDataConf} CommonConf
  */
 
+import { getGlobal } from '../src/prebidGlobal.js';
 import {
   deepAccess,
   deepClone,
@@ -120,14 +121,11 @@ import { getStorageManager } from '../src/storageManager.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
 import adapterManager from '../src/adapterManager.js';
 import { tryAppendQueryString } from '../libraries/urlUtils/urlUtils.js';
-import { tdlScope } from '../src/tdlScope.js';
 
 /** @type {string} */
 const MODULE_NAME = 'realTimeData';
 /** @type {string} */
 const SUBMODULE_NAME = 'weborama';
-// Reads of the shared request data, in this submodule's own version.
-const reads = tdlScope(MODULE_TYPE_RTD, SUBMODULE_NAME);
 /** @type {string} */
 const BASE_URL_CONTEXTUAL_PROFILE_API = 'ctx.weborama.com';
 /** @type {string} */
@@ -591,7 +589,7 @@ class WeboramaRtdProvider {
       return;
     }
 
-    const adUnits = reqBidsConfigObj.adUnits || reads.pbjs.adUnits;
+    const adUnits = reqBidsConfigObj.adUnits || getGlobal().adUnits;
 
     try {
       adUnits.forEach((adUnit) =>

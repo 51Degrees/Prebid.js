@@ -17,8 +17,7 @@ import { reportingServerAddress } from '../libraries/intentIqUtils/intentIqConfi
 import { handleAdditionalParams } from '../libraries/intentIqUtils/handleAdditionalParams.ts';
 import { gamPredictionReport } from '../libraries/intentIqUtils/gamPredictionReport.ts';
 import { defineABTestingGroup, IntentIqABConfigSource } from '../libraries/intentIqUtils/defineABTestingGroupUtils.ts';
-import { tdlScope } from '../src/tdlScope.js';
-import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
+import { getGlobal } from '../src/prebidGlobal.js';
 
 /**
  * Payload passed to `window.intentIqAnalyticsAdapter_<partnerId>.reportExternalWin()`.
@@ -197,8 +196,7 @@ declare module '../libraries/analyticsAdapter/AnalyticsAdapter' {
 const MODULE_NAME = 'iiqAnalytics' as const;
 const analyticsType = 'endpoint' as const;
 const prebidVersion = '$prebid.version$';
-const reads = tdlScope(MODULE_TYPE_ANALYTICS, MODULE_NAME);
-const pbjs: any = reads.pbjs;
+const pbjs: any = getGlobal();
 export const REPORTER_ID = Date.now() + '_' + getRandom(0, 1000);
 let globalName: string | undefined;
 let identityGlobalName: string | undefined;
@@ -286,7 +284,7 @@ const iiqAnalyticsAnalyticsAdapter: any = Object.assign(adapter({ url: DEFAULT_U
       case BID_REQUESTED: {
         if (!alreadySubscribedOnGAM && shouldSubscribeOnGAM()) {
           alreadySubscribedOnGAM = true;
-          gamPredictionReport(iiqConfig?.gamObjectReference, bidWon, pbjs);
+          gamPredictionReport(iiqConfig?.gamObjectReference, bidWon);
         }
         const fpdFromGlobalObject = (window as any)[identityGlobalName as string]?.firstPartyData;
         if (fpdFromGlobalObject) {

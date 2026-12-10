@@ -6,12 +6,12 @@ import adapter from '../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import { EVENTS, BID_STATUS } from '../src/constants.js';
 import adapterManager from '../src/adapterManager.js';
 import { getStorageManager } from '../src/storageManager.js';
+import { auctionManager } from '../src/auctionManager.js';
 import { ajax } from '../src/ajax.js';
 import { MODULE_TYPE_ANALYTICS } from '../src/activities/modules.js';
 import { getViewportSize } from '../libraries/viewport/viewport.js';
 import { getOsBrowserInfo } from '../libraries/userAgentUtils/detailed.js';
 import { getTimeZone } from '../libraries/timezone/timezone.js';
-import { tdlScope } from '../src/tdlScope.js';
 
 const versionCode = '4.4.1';
 const secretKey = 'bydata@123456';
@@ -21,7 +21,6 @@ const analyticsType = 'endpoint';
 const isBydata = isKeyInUrl('bydata_debug');
 const adunitsMap = {};
 const MODULE_CODE = 'bydata';
-const reads = tdlScope(MODULE_TYPE_ANALYTICS, MODULE_CODE);
 const storage = getStorageManager({ moduleType: MODULE_TYPE_ANALYTICS, moduleName: MODULE_CODE });
 
 let initOptions = {};
@@ -291,7 +290,7 @@ ascAdapter.dataProcess = function (t) {
     });
   });
 
-  var prebidWinningBids = reads.auctionManager.getBidsReceived().filter(bid => bid.status === BID_STATUS.BID_TARGETING_SET);
+  var prebidWinningBids = auctionManager.getBidsReceived().filter(bid => bid.status === BID_STATUS.BID_TARGETING_SET);
   prebidWinningBids && prebidWinningBids.length > 0 && prebidWinningBids.forEach(pbbid => {
     payload['auctionData'] && payload['auctionData'].forEach(rwData => {
       if (rwData['bid'] === pbbid.requestId && rwData['brs'] === pbbid.size) {
@@ -300,7 +299,7 @@ ascAdapter.dataProcess = function (t) {
     });
   });
 
-  var winningBids = reads.auctionManager.getAllWinningBids();
+  var winningBids = auctionManager.getAllWinningBids();
   winningBids && winningBids.length > 0 && winningBids.forEach(wBid => {
     payload['auctionData'] && payload['auctionData'].forEach(rwData => {
       if (rwData['bid'] === wBid.requestId && rwData['brs'] === wBid.size) {

@@ -7,13 +7,10 @@ import {
   pick,
 } from './utils.js';
 import { config } from '../../src/config.js';
-import { tdlScope } from '../../src/tdlScope.js';
-import { MODULE_TYPE_ANALYTICS } from '../../src/activities/modules.js';
 import { AUCTION_COMPLETED, AUCTION_IN_PROGRESS } from '../../src/auction.js';
 import { safeJSONEncode, deepAccess } from '../../src/utils.js';
 import { getProcessedParams, mergeFieldsToLog } from './logger.js';
 import {
-  ANALYTICS_CODE,
   ANALYTICS_VERSION,
   AUCTION_OPTIONS, LOG_APPR, LOG_RA,
   MEDIANET,
@@ -21,10 +18,6 @@ import {
   TIMEOUT_AFTER_AUCTION,
   VIDEO_PLACEMENT,
 } from './constants.js';
-
-// The log keys are read for the medianet analytics adapter, which sends
-// them to its server.
-const reads = tdlScope(MODULE_TYPE_ANALYTICS, ANALYTICS_CODE);
 
 export const KeysMap = {
   Pick: {
@@ -138,7 +131,7 @@ export const KeysMap = {
       'latestTargetedAuctionId as lacid',
       'utime',
       'metrics as ltime', (metrics, logObj) => logObj.rests || calculateRoundTripTime(metrics),
-      'bidder as issec', (bidder) => reads.config.getConfig(AUCTION_OPTIONS)?.secondaryBidders?.includes?.(bidder) ? 1 : 0,
+      'bidder as issec', (bidder) => config.getConfig(AUCTION_OPTIONS)?.secondaryBidders?.includes?.(bidder) ? 1 : 0,
       'sizes as szs', (sizes) => sizes.join('|'),
       'size', (size, _, bidObj) => (bidObj.res_sizes || [size]).join('|'),
       'params', (params, _, bidObj) => getProcessedParams(params, bidObj.status),

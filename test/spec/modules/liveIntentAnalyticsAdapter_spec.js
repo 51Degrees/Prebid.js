@@ -5,7 +5,6 @@ import { auctionManager } from 'src/auctionManager.js';
 import { getGlobalVarName } from 'src/buildOptions.js';
 import { EVENTS } from 'src/constants.js';
 import { config } from 'src/config.js';
-import { labeled, withUnpairedRule } from '../../helpers/tdlReads.js';
 import { BID_WON_EVENT, AUCTION_INIT_EVENT, BID_WON_EVENT_UNDEFINED, AUCTION_INIT_EVENT_NOT_LI } from '../../fixtures/liveIntentAuctionEvents.js';
 
 const utils = require('src/utils');
@@ -158,22 +157,5 @@ describe('LiveIntent Analytics Adapter ', () => {
     events.emit(EVENTS.BID_WON, BID_WON_EVENT);
 
     expect(server.requests.length).to.equal(0);
-  });
-
-  it('does not see user IDs that name terms it has not agreed', () => {
-    withUnpairedRule(sandbox);
-    const bidderRequests = AUCTION_INIT_EVENT.bidderRequests.map((request) => ({
-      ...request,
-      bids: request.bids.map((bid) => ({ ...bid, userIdAsEids: (bid.userIdAsEids || []).map(labeled) })),
-    }));
-    auctionManager.index.getAuction.withArgs({ auctionId: AUCTION_INIT_EVENT.auctionId }).returns({
-      getBidRequests: () => bidderRequests,
-      getAuctionStart: () => AUCTION_INIT_EVENT.timestamp
-    });
-    liAnalytics.enableAnalytics(configWithSamplingAll);
-
-    events.emit(EVENTS.BID_WON, BID_WON_EVENT);
-    expect(server.requests.length).to.equal(1);
-    expect(server.requests[0].url).to.contain('&liip=n&');
   });
 });

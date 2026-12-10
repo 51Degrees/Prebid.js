@@ -2,7 +2,6 @@ import { expect } from 'chai';
 import sinon from 'sinon';
 import { getGzipSetting } from '../../../../libraries/nexx360Utils/index.js';
 import { config } from 'src/config.js';
-import { tdlControl, tdlControlFactory } from 'src/tdlControl.js';
 import * as utils from 'src/utils.js';
 
 const sandbox = sinon.createSandbox();
@@ -17,23 +16,6 @@ describe('nexx360Utils getGzipSetting', () => {
 
   afterEach(() => {
     sandbox.restore();
-  });
-
-  it('reads the bidder config in the version of the bidder that asks', () => {
-    const TERMS = 'https://terms.example/gzip/1.txt';
-    const rule = tdlControlFactory({
-      dictionary: { [TERMS]: { 'publisher.example': ['pairedBidder'] } },
-      pageDomain: () => 'www.publisher.example',
-      deny: () => ({}),
-      hostsForBidder: () => [],
-    });
-    sandbox.stub(tdlControl, 'versionFor').callsFake(rule.versionFor);
-    config.setBidderConfig({
-      bidders: ['pairedBidder', 'unpairedBidder'],
-      config: { gzipEnabled: true, ext: { tdl: [TERMS] } }
-    });
-    expect(getGzipSetting('pairedBidder', false)).to.equal(true);
-    expect(getGzipSetting('unpairedBidder', false)).to.equal(false);
   });
 
   it('returns defaultEnabled when no config and no URL override', () => {

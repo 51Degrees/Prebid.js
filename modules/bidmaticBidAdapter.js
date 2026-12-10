@@ -9,8 +9,7 @@ import {
   logWarn,
   parseSizesInput
 } from '../src/utils.js';
-import { tdlScope } from '../src/tdlScope.js';
-import { MODULE_TYPE_BIDDER } from '../src/activities/modules.js';
+import { config } from '../src/config.js';
 import { BANNER, VIDEO } from '../src/mediaTypes.js';
 import { chunk } from '../libraries/chunk/chunk.js';
 import { getPlacementPositionUtils } from "../libraries/placementPositionInfo/placementPositionInfo.js";
@@ -24,7 +23,6 @@ import { getPlacementPositionUtils } from "../libraries/placementPositionInfo/pl
 const ADAPTER_VERSION = 'v1.0.0';
 const URL = 'https://adapter.bidmatic.io/bdm/auction';
 const BIDDER_CODE = 'bidmatic';
-const reads = tdlScope(MODULE_TYPE_BIDDER, BIDDER_CODE);
 const SYNCS_DONE = new Set();
 
 const { getPlacementEnv, getPlacementInfo } = getPlacementPositionUtils();
@@ -48,7 +46,7 @@ export const spec = {
    * @param adapterRequest
    */
   buildRequests: function (bidRequests, adapterRequest) {
-    const adapterSettings = reads.config.getConfig(adapterRequest.bidderCode);
+    const adapterSettings = config.getConfig(adapterRequest.bidderCode);
     const chunkSize = deepAccess(adapterSettings, 'chunkSize', 5);
     const { tag, bids } = bidToTag(bidRequests, adapterRequest);
     const bidChunks = chunk(bids, chunkSize);

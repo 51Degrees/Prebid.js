@@ -6,12 +6,12 @@
  */
 import { ajax } from '../src/ajax.js';
 import { config } from '../src/config.js';
+import { getGlobal } from '../src/prebidGlobal.js';
 import { getStorageManager } from '../src/storageManager.js';
 import { deepAccess, deepSetValue, isFn, logError, logInfo, mergeDeep, timestamp } from '../src/utils.js';
 import { submodule } from '../src/hook.js';
 import { MODULE_TYPE_RTD } from '../src/activities/modules.js';
 import { setKeyValue } from '../libraries/gptUtils/gptUtils.js';
-import { tdlScope } from '../src/tdlScope.js';
 
 /**
  * @typedef {import('../modules/rtdModule/index.js').RtdSubmodule} RtdSubmodule
@@ -21,8 +21,6 @@ export const imUidLocalName = '__im_uid';
 export const imVidCookieName = '_im_vid';
 export const imRtdLocalName = '__im_sids';
 const submoduleName = 'im';
-// Reads of the shared request data, in this submodule's own version.
-const reads = tdlScope(MODULE_TYPE_RTD, submoduleName);
 const segmentsMaxAge = 3600000; // 1 hour (30 * 60 * 1000)
 const uidMaxAge = 1800000; // 30 minites (30 * 60 * 1000)
 const vidMaxAge = 97200000000; // 37 months ((365 * 3 + 30) * 24 * 60 * 60 * 1000)
@@ -97,7 +95,7 @@ export function getCustomBidderFunction(config, bidder) {
  * @param {Object} data
  */
 export function setRealTimeData(bidConfig, moduleConfig, data) {
-  const adUnits = bidConfig.adUnits || reads.pbjs.adUnits;
+  const adUnits = bidConfig.adUnits || getGlobal().adUnits;
   const utils = { deepSetValue, deepAccess, logInfo, logError, mergeDeep };
 
   if (data.im_segments) {
