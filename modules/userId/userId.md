@@ -41,9 +41,6 @@ pbjs.setConfig({
                 refreshInSeconds: 86400
             }
         }, {
-            // the Anonymised Marketing Tag owns this ID; it must be configured without `storage`
-            name: "anonymisedId"
-        }, {
             name: "pubCommonId",
             storage: {
                 type: "cookie",
@@ -196,6 +193,18 @@ pbjs.setConfig({
         },
         {
             name: "startioId"
+        },
+        {
+            name: "sevioId",
+            params: {
+                clientId: "your-sevio-client-id"
+            },
+            storage: {
+                type: "cookie&html5",
+                name: "_sevioId",
+                expires: 30,
+                refreshInSeconds: 86400
+            }
         }
         ],
         syncDelay: 5000,

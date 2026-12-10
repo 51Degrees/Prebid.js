@@ -18,7 +18,7 @@ import {
   read51Did,
 } from 'modules/51DegreesRtdProvider';
 import { mergeDeep } from '../../../src/utils.js';
-import { loadExternalScriptStub } from 'test/mocks/adloaderStub.js';
+import { fetchExternalScriptStub } from 'test/mocks/adloaderStub.js';
 
 // The address terms index 1 stands for in the 51Did specification. It is
 // written out here so that no test compares the module with the package
@@ -1154,16 +1154,9 @@ describe('51DegreesRtdProvider', function() {
       delete window.fod;
       // Loading the module's own script creates window.fod, so mirror that
       // in the stub to make the script path behave like a real load.
-      loadExternalScriptStub.callsFake((url, moduleType, moduleName, callback) => {
+      fetchExternalScriptStub.callsFake(() => {
         window.fod = { complete: (cb) => cb(fiftyOneDegreesData) };
-        // Mirror adloader's runCallback: a bare function is the success
-        // callback, the object form gets success() or error().
-        if (typeof callback === 'function') {
-          callback();
-        } else {
-          callback?.success?.();
-        }
-        return document.createElement('script');
+        return Promise.resolve();
       });
     });
 
@@ -1282,8 +1275,8 @@ describe('51DegreesRtdProvider', function() {
       getBidRequestData(reqBidsConfigObj, callback, moduleConfig, userConsent);
       await new Promise(resolve => setTimeout(resolve, 100));
 
-      expect(loadExternalScriptStub.called).to.be.true;
-      const scriptUrl = loadExternalScriptStub.getCall(0).args[0];
+      expect(fetchExternalScriptStub.called).to.be.true;
+      const scriptUrl = fetchExternalScriptStub.getCall(0).args[0];
       expect(scriptUrl).to.include('tcstring=TCSTRINGVAL');
       expect(scriptUrl).to.include('gppstring=GPPSTRINGVAL');
     });
@@ -1298,7 +1291,7 @@ describe('51DegreesRtdProvider', function() {
         },
       };
       window.fod = { complete: (cb) => cb(data51) };
-      loadExternalScriptStub.resetHistory();
+      fetchExternalScriptStub.resetHistory();
 
       const callback = sinon.spy();
       const moduleConfig = { params: { tdlUrl: 'https://tdl.example/x' } };
@@ -1307,7 +1300,7 @@ describe('51DegreesRtdProvider', function() {
       await new Promise(resolve => setTimeout(resolve, 100));
 
       expect(callback.calledOnce).to.be.true;
-      expect(loadExternalScriptStub.called).to.be.false;
+      expect(fetchExternalScriptStub.called).to.be.false;
       const eids = reqBidsConfigObj.ortb2Fragments.global.user.eids;
       expect(eids).to.have.lengthOf(2);
       expect(eids[1].mm).to.equal(3);
@@ -1329,7 +1322,7 @@ describe('51DegreesRtdProvider', function() {
     it('prefers the on-page integration over a configured resourceKey', async function() {
       const data51 = { device: fiftyOneDegreesDevice };
       window.fod = { complete: (cb) => cb(data51) };
-      loadExternalScriptStub.resetHistory();
+      fetchExternalScriptStub.resetHistory();
 
       const callback = sinon.spy();
       const moduleConfig = { params: { resourceKey: 'INVALID_RESOURCE_KEY' } };
@@ -1338,7 +1331,7 @@ describe('51DegreesRtdProvider', function() {
       await new Promise(resolve => setTimeout(resolve, 100));
 
       expect(callback.calledOnce).to.be.true;
-      expect(loadExternalScriptStub.called).to.be.false;
+      expect(fetchExternalScriptStub.called).to.be.false;
       expect(reqBidsConfigObj.ortb2Fragments.global.device.make).to.equal('Apple');
     });
 
@@ -1349,7 +1342,7 @@ describe('51DegreesRtdProvider', function() {
       getBidRequestData(reqBidsConfigObj, callback, moduleConfig, {});
       await new Promise(resolve => setTimeout(resolve, 100));
 
-      expect(loadExternalScriptStub.called).to.be.true;
+      expect(fetchExternalScriptStub.called).to.be.true;
       expect(callback.calledOnce).to.be.true;
     });
 
@@ -1359,7 +1352,7 @@ describe('51DegreesRtdProvider', function() {
 
       getBidRequestData(reqBidsConfigObj, callback, moduleConfig, {});
       await new Promise(resolve => setTimeout(resolve, 100));
-      expect(loadExternalScriptStub.calledOnce).to.be.true;
+      expect(fetchExternalScriptStub.calledOnce).to.be.true;
       expect(callback.calledOnce).to.be.true;
 
       // window.fod is now the object the module's own load created, so the
@@ -1369,10 +1362,10 @@ describe('51DegreesRtdProvider', function() {
       getBidRequestData(reqBidsConfigObj, callback2, moduleConfig, { gdpr: { consentString: 'NEWTC' } });
       await new Promise(resolve => setTimeout(resolve, 100));
 
-      expect(loadExternalScriptStub.calledTwice).to.be.true;
+      expect(fetchExternalScriptStub.calledTwice).to.be.true;
       expect(callback2.calledOnce).to.be.true;
       // The reload is only useful if the new consent actually reaches the cloud.
-      expect(loadExternalScriptStub.secondCall.args[0]).to.include('tcstring=NEWTC');
+      expect(fetchExternalScriptStub.secondCall.args[0]).to.include('tcstring=NEWTC');
     });
 
     it('drops the cached 51Degrees response only when consent changes', async function() {
@@ -1402,10 +1395,9 @@ describe('51DegreesRtdProvider', function() {
     });
 
     it('calls the callback when its own script leaves an fod with neither complete() nor errors', async function() {
-      loadExternalScriptStub.callsFake((url, moduleType, moduleName, callback) => {
+      fetchExternalScriptStub.callsFake(() => {
         window.fod = {};
-        callback.success();
-        return document.createElement('script');
+        return Promise.resolve();
       });
 
       const callback = sinon.spy();
@@ -1416,7 +1408,7 @@ describe('51DegreesRtdProvider', function() {
     });
 
     it('calls the callback when injecting the script throws', async function() {
-      loadExternalScriptStub.callsFake(() => {
+      fetchExternalScriptStub.callsFake(() => {
         throw new Error('injection blew up');
       });
 
@@ -1461,10 +1453,9 @@ describe('51DegreesRtdProvider', function() {
     it('calls the callback when its own script leaves an fod without complete()', async function() {
       // What the cloud serves for a rejected resource key: a script body that
       // defines fod.errors and nothing else.
-      loadExternalScriptStub.callsFake((url, moduleType, moduleName, callback) => {
+      fetchExternalScriptStub.callsFake(() => {
         window.fod = { errors: ["The resource key 'BAD' could not be found."] };
-        callback.success();
-        return document.createElement('script');
+        return Promise.resolve();
       });
 
       const callback = sinon.spy();
@@ -1475,10 +1466,7 @@ describe('51DegreesRtdProvider', function() {
     });
 
     it('calls the callback when its own script fails to load', async function() {
-      loadExternalScriptStub.callsFake((url, moduleType, moduleName, callback) => {
-        callback.error(new Error('network'));
-        return document.createElement('script');
-      });
+      fetchExternalScriptStub.rejects(new Error('network'));
 
       const callback = sinon.spy();
       getBidRequestData(reqBidsConfigObj, callback, { params: { resourceKey: 'KEY' } }, {});
@@ -1488,8 +1476,7 @@ describe('51DegreesRtdProvider', function() {
     });
 
     it('calls the callback when activity controls deny the script load', async function() {
-      // A denied load returns undefined and invokes neither callback.
-      loadExternalScriptStub.callsFake(() => undefined);
+      fetchExternalScriptStub.rejects(new Error('Denied'));
 
       const callback = sinon.spy();
       getBidRequestData(reqBidsConfigObj, callback, { params: { resourceKey: 'KEY' } }, {});
