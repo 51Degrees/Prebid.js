@@ -1212,6 +1212,18 @@ export function tdlControlFactory({
         receivers.filter((receiver) => receiver.tree).forEach((receiver) => {
           receiver.bid.ortb2Imp = receiver.tree;
         });
+        // The copy's tid goes to the Prebid Server adapter for every bidder on
+        // it, so it stays only where each of them, and so each host carrying
+        // them, may have it. A copy with no named bidder names no receiver.
+        const real = adUnitsById.get(adUnit.adUnitId) || adUnitsById.get(adUnit.code);
+        const copied = Array.from(new Set([...derivedTermsOf(real, 'transactionId'), ...derivedTermsOf(adUnit, 'transactionId')]));
+        if (copied.length > 0 && Object.prototype.hasOwnProperty.call(adUnit, 'transactionId')) {
+          if (receivers.length === 0 || !receivers.every((receiver) => receiver.allowed(copied))) {
+            delete adUnit.transactionId;
+          } else {
+            labelDerived(adUnit, 'transactionId', copied);
+          }
+        }
       });
     });
     return next.call(this, bidderRequests);

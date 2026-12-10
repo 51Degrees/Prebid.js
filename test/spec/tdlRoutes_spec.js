@@ -1291,6 +1291,64 @@ describe('TDL routes between modules', function () {
     }, ['tdlRouteA']);
   });
 
+  // Route 8 with two Prebid Server hosts, each carrying one of the bidders, and
+  // a tid taken from a labeled ortb2Imp. pbs-a.example is paired wherever the
+  // check can decide, and pbs-b.example is the receiver. Core copies the ad
+  // units for each host, and each copy carries the tid as its transactionId,
+  // so both the request sent to the host and the ad units the Prebid Server
+  // adapter is handed for it are checked.
+  describe('route 8, a tid from a labeled ortb2Imp, with one Prebid Server host paired and one not', function () {
+    const HOSTS = { 'pbs-a.example': 'tdlRouteA', 'pbs-b.example': 'tdlRouteB' };
+    afterEach(function () {
+      config.setConfig({ s2sConfig: [] });
+    });
+    route('s2s:pbs-b.example', async (terms) => {
+      const tid = `labeled-tid-${count}`;
+      const before = server.requests.length;
+      Object.keys(HOSTS).forEach((host) => server.respondWith('POST', new RegExp(`^https://${host.replace('.', '\\.')}/`), [200, { 'Content-Type': 'application/json' }, '{}']));
+      const s2sAdapter = adapterManager.bidderRegistry.prebidServer;
+      const callBids = sandbox.spy(s2sAdapter, 'callBids');
+      config.setConfig({
+        enableTIDs: true,
+        s2sConfig: Object.entries(HOSTS).map(([host, bidder]) => ({
+          accountId: '1',
+          enabled: true,
+          adapter: 'prebidServer',
+          bidders: [bidder],
+          timeout: 500,
+          endpoint: { p1Consent: `https://${host}/openrtb2/auction`, noP1Consent: `https://${host}/openrtb2/auction` },
+        })),
+      });
+      const { adUnits, ortb2 } = labeledRequest(terms);
+      adUnits[0].ortb2Imp = { ext: { tid, tdl: [terms] } };
+      config.setConfig(MODULES_ON);
+      const auction = new Promise((resolve) => getGlobal().requestBids({ adUnits, ortb2, timeout: 1000, bidsBackHandler: resolve }));
+      for (let i = 0; i < 20; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        server.respond();
+      }
+      await auction;
+      const sentTo = (host) => server.requests.slice(before).filter((request) => request.url.startsWith(`https://${host}/`));
+      const handedFor = (host) => callBids.args
+        .filter(([s2sBidRequest]) => String(s2sBidRequest.s2sConfig.endpoint.p1Consent).startsWith(`https://${host}/`))
+        .map(([s2sBidRequest]) => s2sBidRequest.ad_units);
+      const seen = Object.fromEntries(Object.keys(HOSTS).map((host) => [host, {
+        requests: sentTo(host).length,
+        requestCarriesTid: sentTo(host).some((request) => String(request.requestBody).includes(tid)),
+        adUnitsHanded: handedFor(host).length,
+        adUnitsCarryTransactionId: handedFor(host).some((adUnits) => adUnits.some((adUnit) => adUnit.transactionId === tid)),
+      }]));
+      // eslint-disable-next-line no-console
+      console.log(`TDL-S2S-TID terms=${terms} ${JSON.stringify(seen)}`);
+      expect(seen['pbs-a.example'].requests).to.equal(1);
+      expect(seen['pbs-b.example'].requests).to.equal(1);
+      // What the adapter is handed for a host carries the tid only where the
+      // request it sends there may.
+      expect(seen['pbs-b.example'].adUnitsCarryTransactionId).to.equal(seen['pbs-b.example'].requestCarriesTid);
+      return seen['pbs-b.example'].requestCarriesTid;
+    }, ['tdlRouteA', 'tdlRouteB', 's2s:pbs-a.example']);
+  });
+
   // The values a version passes through as they are, by kind and last name,
   // as a whole auction hands them on. The metrics methods time the auction and
   // hold no request data. getSize reads the bid's own size, and bidsBackHandler
