@@ -297,8 +297,8 @@ export function tdlScope(moduleType, moduleName) {
   // the subscriber is found wherever it is among the arguments. Each call
   // looks the configuration's own function up by name when it is made, so a
   // test that stubs `config.getConfig` reaches the scoped read too.
-  const configRead = (method) => (...args) => {
-    const read = (...given) => config[method](...given);
+  const configRead = (method) => configReadWith((...given) => config[method](...given));
+  const configReadWith = (read) => (...args) => {
     const at = args.findIndex((arg) => typeof arg === 'function');
     if (at >= 0) {
       const listener = args[at];
@@ -316,21 +316,31 @@ export function tdlScope(moduleType, moduleName) {
     }
     return readPath(read, args);
   };
-  // A read of a path, dotted or given as a list, reads its first part and
-  // takes the rest of the path from the receiver's version of it.
+  // A read of a path, dotted or given as a list. The configuration is asked
+  // for the path as the module gave it. Where the path goes deeper than its
+  // first part and the first part holds something the receiver may not have,
+  // the value is taken from the receiver's version of the first part instead,
+  // so that a value under a withheld parent is withheld with it.
   const readPath = (read, args) => {
     const path = typeof args[0] === 'string' ? args[0].split('.') : (Array.isArray(args[0]) ? args[0] : null);
-    if (path == null || path.length === 0) {
-      return own(read(...args));
+    const value = read(...args);
+    if (path == null || path.length <= 1) {
+      return own(value);
     }
     const [topic, ...rest] = path;
-    return atPath(own(read(topic, ...args.slice(1))), rest);
+    const held = read(topic, ...args.slice(1));
+    const version = own(held);
+    return version === held ? own(value) : atPath(version, rest);
   };
   const scopedConfig = {
     getConfig: configRead('getConfig'),
     readConfig: (...args) => readPath((...given) => config.readConfig(...given), args),
     getBidderConfig: () => own(config.getBidderConfig()),
   };
+  // The page's getConfig and readConfig as the module may see them. Each calls
+  // the global's own, as the module's code does, and gives the receiver's
+  // version of what it answers.
+  const globalConfigRead = (method) => configReadWith((...given) => getGlobal()[method](...given));
 
   const scopedTargeting = {
     getWinningBids: (...args) => ownItems(targeting.getWinningBids(...args)),
@@ -356,7 +366,10 @@ export function tdlScope(moduleType, moduleName) {
   });
 
   GLOBAL_READS.forEach((method) => defineCall(method, callOf(method, ownItems)));
-  GLOBAL_PROMISED_READS.forEach((method) => defineCall(method, callOf(method, (promise) => promise.then(own))));
+  // A promise of request data is answered with the receiver's version of it.
+  // A call that gives back no promise is answered as the other reads are.
+  GLOBAL_PROMISED_READS.forEach((method) => defineCall(method, callOf(method, (promise) =>
+    promise != null && typeof promise.then === 'function' ? promise.then(own) : ownItems(promise))));
 
   // The bids requestBids hands to its handler and resolves with.
   const requestBids = (options = {}, ...rest) => {
@@ -373,8 +386,8 @@ export function tdlScope(moduleType, moduleName) {
   // Calls of the global that the scope answers with its own read.
   Object.entries({
     getEvents: scopedEvents.getEvents,
-    getConfig: scopedConfig.getConfig,
-    readConfig: scopedConfig.readConfig,
+    getConfig: globalConfigRead('getConfig'),
+    readConfig: globalConfigRead('readConfig'),
     onEvent: scopedEvents.on,
     offEvent: scopedEvents.off,
     requestBids,
