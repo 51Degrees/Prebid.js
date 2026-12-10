@@ -502,16 +502,16 @@ describe('TDL routes between modules', function () {
   });
 
   describe('a hook\'s removals and replacements', function () {
-    // Each runs where transfon doesn't advertise the TDL, where the check can't
-    // decide, and, as the control, where both advertise it. Appnexus is paired
-    // wherever the check can decide.
+    // Each runs where the module, transfon unless named, doesn't advertise the
+    // TDL, where the check can't decide, and, as the control, where both
+    // advertise it. Appnexus is paired wherever the check can decide.
     const CASES = [WITHHELD[0], WITHHELD[2], BOTH];
     const TWO_BIDDERS = [{ code: 'slot', mediaTypes: { banner: { sizes: [[300, 250]] } }, bids: [{ bidder: 'appnexus', params: { placementId: 1 } }, { bidder: 'ix', params: { siteId: '1', size: [300, 250] } }] }];
     const holdsLabeled = (value) => JSON.stringify(value).includes('labeled.example');
-    function threeWays(title, test) {
+    function threeWays(title, test, receiver = 'rtd:transfonSecurity') {
       CASES.forEach((outcome) => {
         it(`${title}, where ${outcome}`, function () {
-          test(tdlVerify(sandbox, 'rtd:transfonSecurity', outcome, ['appnexus']), outcome);
+          test(tdlVerify(sandbox, receiver, outcome, ['appnexus']), outcome);
         });
       });
     }
@@ -586,7 +586,38 @@ describe('TDL routes between modules', function () {
       const scope = tdlControl.writeScopeFor('rtd', 'encypher', options.adUnits);
       expect(kept.has(scope.version)).to.equal(true);
       scope.mergeBack();
+    }, 'rtd:encypher');
+
+    // Transfon's enforceBlock replaces the ad units with copies that have no
+    // bids (transfonSecurityRtdProvider.js lines 378 to 386 and 422). This does
+    // the same through the binding and measures what a bid it couldn't see does.
+    threeWays('transfon\'s ad unit block, where one bid it cannot see is labeled', (terms, outcome) => {
+      const adUnits = [{ code: 'slot', mediaTypes: { banner: { sizes: [[300, 250]] } }, bids: [labeled(terms, { bidder: 'appnexus', params: { placementId: 1 } }), { bidder: 'ix', params: { siteId: '1' } }] }];
+      const passed = withHook([['rtd', 'transfonSecurity']], startAuction, 'before', function (next, options) {
+        options.adUnits = options.adUnits.map(({ ortb2Imp, ...adUnit }) => ({ ...adUnit, bids: [] }));
+        next(options);
+      }, () => startAuction({ adUnits, ortb2Fragments: { global: {}, bidder: {} } }));
+      // The labeled bid transfon couldn't see is never removed, so it stays in
+      // the new ad unit, and only where transfon could see it does the block
+      // take it out. Its auction is still blocked at makeBidRequests, above.
+      expect(passed[0].adUnits[0].bids.map((bid) => bid.bidder)).to.deep.equal(outcome === BOTH ? [] : ['appnexus']);
     });
+
+    // Magnite's analytics adapter keeps the bid its callPrebidCache hook was
+    // handed and looks for it in a later BID_RESPONSE event
+    // (magniteAnalyticsAdapter.js lines 690 and 772), which reaches it through
+    // the analytics library's version, not a write scope.
+    threeWays('magnite\'s cache hook and its BID_RESPONSE event see the same bid', (terms, outcome) => {
+      const bid = { adId: 'b1', bidder: 'appnexus', signal: labeled(terms, { id: 'labeled' }) };
+      const cached = new WeakSet();
+      withHook([['analytics', 'magnite']], callPrebidCache, 'before', function (next, ...args) {
+        cached.add(args[1]);
+        next(...args);
+      }, () => callPrebidCache({}, bid, () => {}, {}));
+      const seen = tdlControl.versionFor('analytics', 'magnite', bid);
+      // Measured: the same object only where nothing is withheld from magnite.
+      expect(cached.has(seen)).to.equal(outcome === BOTH);
+    }, 'analytics:magnite');
 
     // Transfon marks the ortb2Fragments object it blocks in a startAuction hook
     // and looks for the same object in its makeBidRequests hook

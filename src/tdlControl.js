@@ -867,6 +867,21 @@ function mergeVersionBack(data, scope) {
       if (hole && hole.items && Array.isArray(target)) {
         hole.items.forEach((item) => appendOnce(target, item));
       }
+      // Where the new list is as long as the copy was, each item stands in the
+      // place of the old one, and keeps what was left out inside it where it has
+      // the same shape.
+      const snapshot = built.get(real) || [];
+      if (Array.isArray(target) && target.length === snapshot.length) {
+        snapshot.forEach((item, index) => {
+          if (copyToReal.has(item)) {
+            const childReal = copyToReal.get(item);
+            const into = target[index];
+            if (sameKind(childReal, into) && !reals.has(into)) {
+              salvage(childReal, into);
+            }
+          }
+        });
+      }
       return;
     }
     if (!isPlainObject(real)) {
