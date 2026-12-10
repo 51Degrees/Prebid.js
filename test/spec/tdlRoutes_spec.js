@@ -99,6 +99,7 @@ function tdlVerify(sandbox, receiver, outcome, others = []) {
 // Each records what it is handed. The first answers with a bid whose meta
 // carries the TDL of the test, set in `bidMeta`.
 const handed = { tdlRouteA: [], tdlRouteB: [] };
+const deletion = { tdlRouteA: [], tdlRouteB: [] };
 let bidMeta = null;
 ['tdlRouteA', 'tdlRouteB'].forEach((code) => registerBidder({
   code,
@@ -107,6 +108,7 @@ let bidMeta = null;
     handed[code].push(JSON.stringify({ ortb2: bidderRequest.ortb2, bids }));
     return code === 'tdlRouteA' && bidMeta != null ? [{ method: 'POST', url: 'https://bidder-a.example/bid', data: '{}', bids }] : [];
   },
+  onDataDeletionRequest: (bidderRequests) => deletion[code].push(JSON.stringify(bidderRequests)),
   interpretResponse: (response, request) => request.bids.map((bid) => ({
     requestId: bid.bidId,
     cpm: 1,
@@ -760,6 +762,58 @@ describe('TDL routes between modules', function () {
     });
   });
 
+  // A whole auction with Prebid.js's own modules on, for routes 1 and 4.
+  const MODULES_ON = {
+    currency: { adServerCurrency: 'USD', rates: { USD: { USD: 1 } } },
+    floors: { enforcement: { enforceJS: false }, data: { currency: 'USD', schema: { fields: ['mediaType'] }, values: { '*': 0.01 } } },
+    multibid: [{ bidder: 'tdlRouteA', maxBids: 2 }],
+    dchain: { validation: 'off' },
+    schain: { validation: 'off', config: { ver: '1.0', complete: 1, nodes: [{ asi: 'publisher.example', sid: '1', hp: 1 }] } },
+    firstPartyData: { skipValidations: true },
+    previousAuctionInfo: { enabled: true, bidders: ['tdlRouteA', 'tdlRouteB'] },
+    bidResponseFilter: { cat: { blockUnknown: false }, adv: { blockUnknown: false } },
+    consentManagement: {
+      gdpr: { cmpApi: 'static', timeout: 0, consentData: { getTCData: { tcString: 'CO', gdprApplies: false } } },
+      usp: { cmpApi: 'static', timeout: 0, consentData: { getUSPData: { uspString: '1---' } } },
+    },
+  };
+
+  function labeledRequest(terms) {
+    return {
+      adUnits: [{
+        code: 'slot',
+        mediaTypes: { banner: { sizeConfig: [{ minViewPort: [0, 0], sizes: [[300, 250]] }] } },
+        ortb2Imp: { ext: { data: labeled(terms, { id: 'labeled.example' }) } },
+        bids: [{ bidder: 'tdlRouteA', params: {} }, { bidder: 'tdlRouteB', params: {} }],
+      }],
+      ortb2: {
+        regs: { ext: { dsa: { dsarequired: 1 } } },
+        user: {
+          data: [labeled(terms, { name: 'labeled.example', segment: [{ id: '1' }] })],
+          ext: { eids: [eidOf(terms, 'labeled.example'), { source: 'plain.example', uids: [{ id: 'p' }] }] },
+        },
+      },
+    };
+  }
+
+  async function wholeAuction(terms, { withBid = false } = {}) {
+    handed.tdlRouteA.length = 0;
+    handed.tdlRouteB.length = 0;
+    bidMeta = withBid ? labeled(terms, { advertiserDomains: ['labeled.example'], mediaType: 'banner' }) : null;
+    server.respondWith('POST', 'https://bidder-a.example/bid', [200, { 'Content-Type': 'application/json' }, '{}']);
+    config.setConfig(MODULES_ON);
+    const { adUnits, ortb2 } = labeledRequest(terms);
+    const done = new Promise((resolve) => getGlobal().requestBids({ adUnits, ortb2, timeout: 1000, bidsBackHandler: resolve }));
+    if (withBid) {
+      for (let i = 0; i < 20; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        server.respond();
+      }
+    }
+    await done;
+    bidMeta = null;
+  }
+
   // Route 1. Prebid.js's own modules hook core unwrapped, as Prebid.js. With
   // each class of them on, in a whole auction, a receiver after them gets the
   // labeled data only where it is paired, and the never paired bidder never
@@ -767,57 +821,6 @@ describe('TDL routes between modules', function () {
   // (the makeBidRequests hooks core installs at load). Their settings are kept
   // to what needs no network call and no consent platform on the page.
   describe('route 1, the unwrapped hooks of Prebid.js\'s own modules, in a whole auction', function () {
-    const MODULES_ON = {
-      currency: { adServerCurrency: 'USD', rates: { USD: { USD: 1 } } },
-      floors: { enforcement: { enforceJS: false }, data: { currency: 'USD', schema: { fields: ['mediaType'] }, values: { '*': 0.01 } } },
-      multibid: [{ bidder: 'tdlRouteA', maxBids: 2 }],
-      dchain: { validation: 'off' },
-      schain: { validation: 'off', config: { ver: '1.0', complete: 1, nodes: [{ asi: 'publisher.example', sid: '1', hp: 1 }] } },
-      firstPartyData: { skipValidations: true },
-      previousAuctionInfo: { enabled: true, bidders: ['tdlRouteA', 'tdlRouteB'] },
-      bidResponseFilter: { cat: { blockUnknown: false }, adv: { blockUnknown: false } },
-      consentManagement: {
-        gdpr: { cmpApi: 'static', timeout: 0, consentData: { getTCData: { tcString: 'CO', gdprApplies: false } } },
-        usp: { cmpApi: 'static', timeout: 0, consentData: { getUSPData: { uspString: '1---' } } },
-      },
-    };
-
-    function labeledRequest(terms) {
-      return {
-        adUnits: [{
-          code: 'slot',
-          mediaTypes: { banner: { sizeConfig: [{ minViewPort: [0, 0], sizes: [[300, 250]] }] } },
-          ortb2Imp: { ext: { data: labeled(terms, { id: 'labeled.example' }) } },
-          bids: [{ bidder: 'tdlRouteA', params: {} }, { bidder: 'tdlRouteB', params: {} }],
-        }],
-        ortb2: {
-          regs: { ext: { dsa: { dsarequired: 1 } } },
-          user: {
-            data: [labeled(terms, { name: 'labeled.example', segment: [{ id: '1' }] })],
-            ext: { eids: [eidOf(terms, 'labeled.example'), { source: 'plain.example', uids: [{ id: 'p' }] }] },
-          },
-        },
-      };
-    }
-
-    async function wholeAuction(terms, { withBid = false } = {}) {
-      handed.tdlRouteA.length = 0;
-      handed.tdlRouteB.length = 0;
-      bidMeta = withBid ? labeled(terms, { advertiserDomains: ['labeled.example'], mediaType: 'banner' }) : null;
-      server.respondWith('POST', 'https://bidder-a.example/bid', [200, { 'Content-Type': 'application/json' }, '{}']);
-      config.setConfig(MODULES_ON);
-      const { adUnits, ortb2 } = labeledRequest(terms);
-      const done = new Promise((resolve) => getGlobal().requestBids({ adUnits, ortb2, timeout: 1000, bidsBackHandler: resolve }));
-      if (withBid) {
-        for (let i = 0; i < 20; i++) {
-          await new Promise((resolve) => setTimeout(resolve, 5));
-          server.respond();
-        }
-      }
-      await done;
-      bidMeta = null;
-    }
-
     describe('before the filtering point: what a bidder after the modules is handed', function () {
       route('tdlRouteA', async (terms) => {
         await wholeAuction(terms);
@@ -1003,6 +1006,57 @@ describe('TDL routes between modules', function () {
             expect(called[method]).to.include('labeled.example');
           });
         });
+      });
+    });
+  });
+
+  // Route 4. The adapter manager's other members. The inventory is taken from
+  // the object itself. Only callDataDeletionRequest hands a bidder request data
+  // beyond makeBidRequests and the callbacks of route 3. It gives each bidder
+  // the requests core made for it in past auctions.
+  describe('route 4, the adapter manager\'s other members', function () {
+    const INVENTORY = [
+      'aliasBidAdapter',
+      'aliasRegistry',
+      'analyticsRegistry',
+      'bidderRegistry',
+      'callAdRenderSucceededBidder',
+      'callBidViewableBidder',
+      'callBidWonBidder',
+      'callBidderError',
+      'callBids',
+      'callDataDeletionRequest',
+      'callOnInterventionBidder',
+      'callSetTargetingBidder',
+      'callTimedOutBidders',
+      'disableAnalytics',
+      'enableAnalytics',
+      'getAnalyticsAdapter',
+      'getBidAdapter',
+      'makeBidRequests',
+      'refreshAnalytics',
+      'registerAnalyticsAdapter',
+      'registerBidAdapter',
+      'resolveAlias',
+      'triggerBilling',
+      'videoAdapters',
+    ];
+    it('has the members the inventory lists', function () {
+      expect(Object.keys(adapterManager).sort()).to.deep.equal(INVENTORY);
+    });
+
+    describe('callDataDeletionRequest, after a whole auction', function () {
+      route('tdlRouteA', async (terms) => {
+        // Only this test's auction, so an earlier test's auction, where the
+        // bidder was paired, is not among the requests core hands over.
+        auctionManager.clearAllAuctions();
+        await wholeAuction(terms);
+        deletion.tdlRouteA.length = 0;
+        deletion.tdlRouteB.length = 0;
+        adapterManager.callDataDeletionRequest();
+        expect(deletion.tdlRouteB.join()).to.not.include('labeled.example');
+        expect(deletion.tdlRouteA.length).to.equal(1);
+        return deletion.tdlRouteA[0].includes('labeled.example');
       });
     });
   });
