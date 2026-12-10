@@ -10,6 +10,7 @@ import { getStorageManager } from 'src/storageManager.js';
 import { startAuction } from 'src/prebid.js';
 import { processBidderRequests } from 'src/adapters/bidderFactory.js';
 import { callPrebidCache } from 'src/videoCache.js';
+import { filterBidData } from 'modules/dataControllerModule/index.js';
 import adapterManager from 'src/adapterManager.js';
 import { spec as livewrapped } from 'modules/livewrappedBidAdapter.js';
 import { spec as eplanning } from 'modules/eplanningBidAdapter.js';
@@ -19,6 +20,7 @@ import yandexAnalytics, { EVENTS_TO_TRACK } from 'modules/yandexAnalyticsAdapter
 import { getUserSyncs as mgidUserSyncs } from 'libraries/mgidUtils/mgidUtils.js';
 import * as rtdModule from 'modules/rtdModule/index.js';
 import { bindHooks, bindReads } from 'src/tdlBinding.js';
+import { tdlControl } from 'src/tdlControl.js';
 import 'modules/genericAnalyticsAdapter.js';
 import 'modules/appnexusBidAdapter.js';
 import 'modules/ixBidAdapter.js';
@@ -497,28 +499,154 @@ describe('TDL routes between modules', function () {
       expect(sources(passed[0].ortb2Fragments.global.user.ext.eids)).to.deep.equal(['labeled.example']);
       expect(passed[0].ortb2Fragments.global.site.page).to.equal('new');
     });
+  });
 
-    it('measures what passes on where transfon drops every bid request and one carries labeled data meant for appnexus', function () {
-      const terms = tdlVerify(sandbox, 'rtd:transfonSecurity', WITHHELD[0], ['appnexus']);
+  describe('a hook\'s removals and replacements', function () {
+    // Each runs where transfon doesn't advertise the TDL, where the check can't
+    // decide, and, as the control, where both advertise it. Appnexus is paired
+    // wherever the check can decide.
+    const CASES = [WITHHELD[0], WITHHELD[2], BOTH];
+    const TWO_BIDDERS = [{ code: 'slot', mediaTypes: { banner: { sizes: [[300, 250]] } }, bids: [{ bidder: 'appnexus', params: { placementId: 1 } }, { bidder: 'ix', params: { siteId: '1', size: [300, 250] } }] }];
+    const holdsLabeled = (value) => JSON.stringify(value).includes('labeled.example');
+    function threeWays(title, test) {
+      CASES.forEach((outcome) => {
+        it(`${title}, where ${outcome}`, function () {
+          test(tdlVerify(sandbox, 'rtd:transfonSecurity', outcome, ['appnexus']), outcome);
+        });
+      });
+    }
+
+    threeWays('transfon blocks the auction with labeled data present', (terms) => {
       const passed = withHook([['rtd', 'transfonSecurity']], adapterManager.makeBidRequests, 'after', function (next) {
         next([]);
-      }, () => adapterManager.makeBidRequests(AD_UNITS, 1, 'auction', 1000, [], fragments(terms)));
-      // The labeled eid can't be removed, so a stand in for the dropped
-      // request holds it, and nothing else, and passes on to core.
-      expect(passed[0].length).to.equal(1);
-      expect(Object.keys(passed[0][0]).sort()).to.deep.equal(['bids', 'ortb2']);
-      expect(passed[0][0].ortb2).to.deep.equal({});
-      expect(passed[0][0].bids.length).to.equal(1);
-      expect(Object.keys(passed[0][0].bids[0])).to.deep.equal(['ortb2']);
-      expect(sources(passed[0][0].bids[0].ortb2.user.ext.eids)).to.deep.equal(['labeled.example']);
+      }, () => adapterManager.makeBidRequests(TWO_BIDDERS, 1, 'auction', 1000, [], fragments(terms)));
+      expect(passed[0]).to.deep.equal([]);
     });
 
-    it('passes on transfon\'s empty list where nothing in the requests is labeled', function () {
-      tdlVerify(sandbox, 'rtd:transfonSecurity', WITHHELD[0], ['appnexus']);
-      const passed = withHook([['rtd', 'transfonSecurity']], adapterManager.makeBidRequests, 'after', function (next) {
-        next([]);
-      }, () => adapterManager.makeBidRequests(AD_UNITS, 1, 'auction', 1000, [], { global: {}, bidder: {} }));
-      expect(passed[0]).to.deep.equal([]);
+    threeWays('a receiver that removes one bidder request removes the labeled elements in it', (terms, outcome) => {
+      let before;
+      const passed = withHook([['rtd', 'transfonSecurity']], adapterManager.makeBidRequests, 'after', function (next, requests) {
+        before = requests.map((request) => request.bidderCode);
+        next(requests.filter((request) => request.bidderCode !== 'appnexus'));
+      }, () => adapterManager.makeBidRequests(TWO_BIDDERS, 1, 'auction', 1000, [], fragments(terms)));
+      expect(before).to.have.members(['appnexus', 'ix']);
+      expect(passed[0].map((request) => request.bidderCode)).to.deep.equal(['ix']);
+      expect(holdsLabeled(passed[0])).to.equal(false);
+    });
+
+    threeWays('a receiver that removes an unlabeled eid leaves the labeled eid in place', (terms) => {
+      const passed = withHook([['rtd', 'transfonSecurity']], startAuction, 'before', function (next, options) {
+        const user = options.ortb2Fragments.global.user;
+        user.ext.eids = user.ext.eids.filter((eid) => eid.source !== 'plain.example');
+        next(options);
+      }, () => startAuction({ adUnits: [], ortb2Fragments: fragments(terms) }));
+      expect(sources(passed[0].ortb2Fragments.global.user.ext.eids)).to.deep.equal(['labeled.example']);
+    });
+
+    threeWays('a receiver that replaces ortb2.user with a spread copy keeps the labeled eids', (terms) => {
+      const passed = withHook([['rtd', 'transfonSecurity']], startAuction, 'before', function (next, options) {
+        const global = options.ortb2Fragments.global;
+        global.user = { ...global.user, keywords: 'added' };
+        next(options);
+      }, () => startAuction({ adUnits: [], ortb2Fragments: fragments(terms) }));
+      const user = passed[0].ortb2Fragments.global.user;
+      expect(user.keywords).to.equal('added');
+      expect(sources(user.ext.eids)).to.have.members(['labeled.example', 'plain.example']);
+    });
+
+    threeWays('a receiver that replaces the eids with a spread copy of the list keeps the labeled eid', (terms) => {
+      const passed = withHook([['rtd', 'transfonSecurity']], startAuction, 'before', function (next, options) {
+        const user = options.ortb2Fragments.global.user;
+        user.ext = { ...user.ext, eids: [...user.ext.eids, { source: 'added.example', uids: [{ id: 'a' }] }] };
+        next(options);
+      }, () => startAuction({ adUnits: [], ortb2Fragments: fragments(terms) }));
+      expect(sources(passed[0].ortb2Fragments.global.user.ext.eids)).to.have.members(['labeled.example', 'plain.example', 'added.example']);
+    });
+
+    threeWays('a receiver that puts a value of another shape in place of the eids drops the labeled eid there and moves it nowhere', (terms) => {
+      const passed = withHook([['rtd', 'transfonSecurity']], startAuction, 'before', function (next, options) {
+        options.ortb2Fragments.global.user.ext.eids = 'none';
+        next(options);
+      }, () => startAuction({ adUnits: [], ortb2Fragments: fragments(terms) }));
+      expect(passed[0].ortb2Fragments.global.user.ext.eids).to.equal('none');
+      expect(holdsLabeled(passed[0])).to.equal(false);
+    });
+
+    // Encypher keeps the ad units array its startAuction hook was handed and
+    // injects only where its RTD getBidRequestData is handed the same array
+    // (encypherRtdProvider.ts lines 363 to 375).
+    threeWays('encypher\'s hook and its RTD hand-off see the same ad units array', (terms) => {
+      const kept = new WeakSet();
+      const adUnits = [{ code: 'slot', ortb2Imp: { ext: { data: labeled(terms, { id: 'labeled.example' }) } }, bids: [] }];
+      const options = { adUnits, ortb2Fragments: { global: {}, bidder: {} } };
+      withHook([['rtd', 'encypher']], startAuction, 'before', function (next, received) {
+        kept.add(received.adUnits);
+        next(received);
+      }, () => startAuction(options));
+      const scope = tdlControl.writeScopeFor('rtd', 'encypher', options.adUnits);
+      expect(kept.has(scope.version)).to.equal(true);
+      scope.mergeBack();
+    });
+
+    // Transfon marks the ortb2Fragments object it blocks in a startAuction hook
+    // and looks for the same object in its makeBidRequests hook
+    // (transfonSecurityRtdProvider.js lines 398 and 424). This measures whether
+    // the two hook calls see the same object.
+    threeWays('transfon\'s two hooks see the same ortb2Fragments object', (terms) => {
+      const marked = new WeakSet();
+      const options = { adUnits: [], ortb2Fragments: fragments(terms) };
+      withHook([['rtd', 'transfonSecurity']], startAuction, 'before', function (next, received) {
+        marked.add(received.ortb2Fragments);
+        next(received);
+      }, () => startAuction(options));
+      let found;
+      withHook([['rtd', 'transfonSecurity']], adapterManager.makeBidRequests, 'before', function (next, ...args) {
+        found = marked.has(args[5]);
+        next(...args);
+      }, () => adapterManager.makeBidRequests(TWO_BIDDERS, 1, 'auction', 1000, [], options.ortb2Fragments));
+      expect(found).to.equal(true);
+    });
+  });
+
+  // Which of Prebid.js's own modules hooks core as Prebid.js, unwrapped, and
+  // which as a receiver, is decided at build (plugins/tdlBinding.js,
+  // PREBID_JS_HOOKS) by whether the module sends request data out of Prebid.js.
+  describe('a Prebid.js module\'s hook, unwrapped (dataController, source as shipped)', function () {
+    it('sees a labeled eid the publisher has not paired with anyone and removes it as configured', async function () {
+      const terms = tdlVerify(sandbox, 'prebid:dataControllerModule', WITHHELD[0]);
+      config.setConfig({ dataController: { filterEIDwhenSDA: ['*'] } });
+      const options = {
+        adUnits: [{ code: 'slot', mediaTypes: { banner: { sizes: [[300, 250]] } }, bids: [{ bidder: 'appnexus', params: { placementId: 1 } }] }],
+        ortb2Fragments: { global: { user: { data: [{ name: 'segments.example', segment: [{ id: '1' }] }], ext: { eids: [eidOf(terms, 'labeled.example')] } } }, bidder: { appnexus: {} } },
+      };
+      let seen;
+      let reached;
+      const passedOn = new Promise((resolve) => { reached = resolve; });
+      const observer = function (next, received) {
+        seen = received.ortb2Fragments.global.user.ext.eids;
+        reached();
+        next.bail();
+      };
+      startAuction.before(observer, 1);
+      try {
+        startAuction(options);
+        await passedOn;
+      } finally {
+        startAuction.getHooks({ hook: observer }).remove();
+        startAuction.getHooks({ hook: filterBidData }).remove();
+      }
+      expect(seen).to.deep.equal([]);
+    });
+  });
+
+  describe('a Prebid.js module\'s hook as a receiver (gptPreAuction makeBidRequests before, as the build binds it)', function () {
+    route('prebid:gptPreAuction', (terms) => {
+      let seen;
+      withHook([['prebid', 'gptPreAuction']], adapterManager.makeBidRequests, 'before', function (next, ...args) {
+        seen = sources(args[5]?.global?.user?.ext?.eids);
+        next(...args);
+      }, () => adapterManager.makeBidRequests(AD_UNITS, 1, 'auction', 1000, [], fragments(terms)));
+      return seen.includes('labeled.example');
     });
   });
 
