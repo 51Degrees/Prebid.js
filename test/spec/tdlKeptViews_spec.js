@@ -233,6 +233,25 @@ describe('TDL, what a module that keeps what it is handed holds later, where it 
       expect(reads.config.getConfig('keptViews')).to.equal(config.getConfig('keptViews'));
     });
 
+    it('every handler of an event a module emits, the payload as it is, nested objects too', function () {
+      const bid = billableBid();
+      const payload = { vendor: 'keptViews', bid, bids: [bid], deep: { list: [{ bid }] } };
+      let emitted;
+      const handler = (args) => {
+        emitted = args;
+      };
+      events.on(EVENTS.BILLABLE_EVENT, handler);
+      try {
+        events.emit(EVENTS.BILLABLE_EVENT, payload);
+      } finally {
+        events.off(EVENTS.BILLABLE_EVENT, handler);
+      }
+      expect(emitted).to.equal(payload);
+      expect(emitted.bid).to.equal(bid);
+      expect(emitted.bids[0]).to.equal(bid);
+      expect(emitted.deep.list[0].bid).to.equal(bid);
+    });
+
     it('a vendor module\'s hook on processBidderRequests', function () {
       const { handed, real, spec } = processBidderRequestsHandOff();
       expect(handed.bids).to.equal(real.bids);
@@ -396,6 +415,27 @@ describe('TDL, what a module that keeps what it is handed holds later, where it 
       const kept = eventHandOff(EVENTS.AD_RENDER_SUCCEEDED, { bid }).bid;
       expect(reportBidClick(kept, 'nativeClick')).to.equal(true);
       expect(reportBidClick(bid, 'nativeClick')).to.equal(false);
+    });
+
+    it('emit hands every handler core\'s bid, when a module emits a payload of its own holding the bid it kept', function () {
+      const bid = billableBid();
+      const kept = eventHandOff(EVENTS.BID_WON, bid);
+      const payload = { vendor: 'keptViews', bid: kept, bids: [kept] };
+      let emitted;
+      const handler = (args) => {
+        emitted = args;
+      };
+      events.on(EVENTS.BILLABLE_EVENT, handler);
+      try {
+        events.emit(EVENTS.BILLABLE_EVENT, payload);
+      } finally {
+        events.off(EVENTS.BILLABLE_EVENT, handler);
+      }
+      expect(emitted.bid).to.equal(bid);
+      expect(emitted.bids[0]).to.equal(bid);
+      expect(emitted.vendor).to.equal('keptViews');
+      expect(payload.bid).to.equal(kept);
+      expect(payload.bids[0]).to.equal(kept);
     });
 
     it('addWinningBid adds core\'s bid, and emit hands every handler core\'s bid, when a module hands back the bid it kept', function () {

@@ -1,4 +1,4 @@
-import { childAt, ownedByEachReceiver, ownNeededBy, termsOf } from './tdlDerived.js';
+import { carryLabel, childAt, ownedByEachReceiver, ownNeededBy, termsOf } from './tdlDerived.js';
 
 /**
  * A receiver's live view of core's data: a Proxy over core's own object that
@@ -37,6 +37,44 @@ export function coreObjectOf(value) {
     return value;
   }
   return viewed(value) ?? value;
+}
+
+// How many levels below an emitted argument views are turned into core's
+// objects: the argument's own properties or items, and theirs.
+const EMIT_MAP_LEVELS = 2;
+
+/**
+ * An emitted argument with every view in it, down to `EMIT_MAP_LEVELS` levels
+ * of plain objects and lists, turned into core's object. Where it holds one,
+ * each list or object on the way to it is copied, so the module's own object
+ * is left as it is. Where it holds none, it is the argument itself.
+ *
+ * @param {*} value an emitted argument
+ * @param {number} [levels] how many levels below `value` to look
+ * @returns {*} the argument, core's object, or a copy holding core's objects
+ */
+export function coreObjectsIn(value, levels = EMIT_MAP_LEVELS) {
+  const real = coreObjectOf(value);
+  if (real !== value || levels === 0 || !isContainer(value)) {
+    return real;
+  }
+  let copy = null;
+  const keys = Array.isArray(value) ? null : Object.keys(value);
+  const length = keys === null ? value.length : keys.length;
+  for (let i = 0; i < length; i++) {
+    const key = keys === null ? i : keys[i];
+    const item = read(value, key);
+    const mapped = coreObjectsIn(item, levels - 1);
+    if (mapped !== item) {
+      if (copy === null) {
+        copy = keys === null ? value.slice() : Object.defineProperties(Object.create(Object.getPrototypeOf(value)), Object.getOwnPropertyDescriptors(value));
+        // A value derived from a labeled element keeps its terms in the copy.
+        Object.keys(value).forEach((at) => carryLabel(value, at, copy));
+      }
+      Object.defineProperty(copy, key, { value: mapped, writable: true, enumerable: true, configurable: true });
+    }
+  }
+  return copy ?? value;
 }
 
 // Core's object whose recorded labels a proxy of core's own reads with, such as
