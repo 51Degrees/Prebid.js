@@ -1104,6 +1104,7 @@ describe('Real time module', function () {
         pageDomain: () => 'publisher.example',
       });
       tdlSandbox.stub(tdlControl, 'versionFor').callsFake(rule.versionFor);
+      tdlSandbox.stub(tdlControl, 'writeScopeFor').callsFake(rule.writeScopeFor);
       paired = provider('paired');
       unpaired = provider('unpaired');
       [paired, unpaired].forEach((sm) => rtdModule.attachRealTimeDataProvider(sm));
@@ -1142,7 +1143,7 @@ describe('Real time module', function () {
         });
       });
 
-      it('lets an unpaired submodule change what is off the path to the left out element, but not its copies', () => {
+      it('takes back what an unpaired submodule writes to the parts it can see, and keeps the left out element', () => {
         const tagged = labeled('labeled.example');
         const args = {
           bids: [{ params: { placement: 1 } }],
@@ -1151,16 +1152,16 @@ describe('Real time module', function () {
         unpaired.onBidRequestEvent = (view) => {
           view.bids[0].params.placement = 2; // same object as the real one
           view.ortb2.site.page = 'changed'; // same object as the real one
-          view.ortb2.user.eids.push(plain('mine.example')); // a copy
-          view.ortb2.user.keywords = 'k'; // a copy
-          view.added = true; // a copy
+          view.ortb2.user.eids.push(plain('mine.example')); // a copy, merged back
+          view.ortb2.user.keywords = 'k'; // a copy, merged back
+          view.added = true; // a copy, merged back
         };
         mockEmitEvent(EVENTS.BID_REQUESTED, args);
         expect(args.bids[0].params.placement).to.equal(2);
         expect(args.ortb2.site.page).to.equal('changed');
-        expect(args.ortb2.user.eids).to.eql([tagged]);
-        expect(args.ortb2.user.keywords).to.not.exist;
-        expect(args.added).to.not.exist;
+        expect(args.ortb2.user.eids).to.eql([tagged, plain('mine.example')]);
+        expect(args.ortb2.user.keywords).to.equal('k');
+        expect(args.added).to.equal(true);
       });
 
       it('lets a paired submodule change the real payload', () => {
