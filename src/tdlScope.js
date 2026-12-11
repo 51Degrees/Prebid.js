@@ -26,18 +26,28 @@ import { deepAccess, isPlainObject, transformAdServerTargetingObj } from './util
  * are not changed, because the page is the publisher's own code.
  */
 
+// What a module's read gives it: its live view of core's data once a labeled
+// element has been seen on the page, so what it keeps leaves out whenever it is
+// read what it may not have, one written there later too, and a write it may
+// make reaches core's data, whenever it makes it. Until then it is its group's
+// version, which is the data itself where it may have everything.
+const versionScope = (moduleType, moduleName, data) => ({ version: tdlControl.versionFor(moduleType, moduleName, data), mergeBack() {} });
+function readFor(moduleType, moduleName, data) {
+  return tdlControl.liveScopeFor(moduleType, moduleName, data, versionScope).version;
+}
+
 // A receiver's version of each item of a list that a read builds afresh, such
 // as every bid received across auctions. The items are shared data that last
 // longer than the list, so each is asked for on its own. The list is given as
 // it is where every item is, and an item the receiver may not have is left
 // out.
-function versionOfItems(moduleType, moduleName, list) {
+function versionOfItems(read, list) {
   if (!Array.isArray(list)) {
-    return tdlControl.versionFor(moduleType, moduleName, list);
+    return read(list);
   }
   let changed = false;
   const versions = list.map((item) => {
-    const version = tdlControl.versionFor(moduleType, moduleName, item);
+    const version = read(item);
     changed = changed || version !== item;
     return version;
   });
@@ -47,14 +57,14 @@ function versionOfItems(moduleType, moduleName, list) {
 // A receiver's version of each value of an object a read builds afresh, such
 // as the whole configuration. The object is given as it is where every value
 // is.
-function versionOfValues(moduleType, moduleName, data) {
+function versionOfValues(read, data) {
   if (!isPlainObject(data)) {
-    return tdlControl.versionFor(moduleType, moduleName, data);
+    return read(data);
   }
   let changed = false;
   const versions = {};
   Object.keys(data).forEach((key) => {
-    const version = tdlControl.versionFor(moduleType, moduleName, data[key]);
+    const version = read(data[key]);
     changed = changed || version !== data[key];
     if (version !== undefined) {
       versions[key] = version;
@@ -162,15 +172,24 @@ function bidderCode(name) {
  *        a function that gives it when a read is made, for a module whose code
  *        is known only once the page enables it. A bidder named by its own
  *        code reads under an alias's code while core runs it as that alias
+ * @param {{live: boolean}} [options] `live` where the reads are a module's
+ *        own, as the build binds them, so each read gives the module its live
+ *        view of core's data once a labeled element has been seen on the page.
+ *        A library that hands each receiver its version itself, as the
+ *        analytics library does, reads without it
  * @returns {Object} the module's reads of the auctions, the configuration, the
  *          targeting, the events and the page's global
  */
-export function tdlScope(moduleType, moduleName) {
+export function tdlScope(moduleType, moduleName, { live = false } = {}) {
   const named = typeof moduleName === 'function' ? moduleName : () => moduleName;
   const name = moduleType === MODULE_TYPE_BIDDER ? () => bidderCode(named()) : named;
-  const own = (data) => tdlControl.versionFor(moduleType, name(), data);
-  const ownItems = (list) => versionOfItems(moduleType, name(), list);
-  const ownValues = (data) => versionOfValues(moduleType, name(), data);
+  // The module's version of data core hands it, which is never a live view.
+  const versionOf = (data) => tdlControl.versionFor(moduleType, name(), data);
+  // What the module reads: its live view where the scope is the module's
+  // own, bound to its code, and its version otherwise.
+  const own = live ? (data) => readFor(moduleType, name(), data) : versionOf;
+  const ownItems = (list) => versionOfItems(own, list);
+  const ownValues = (data) => versionOfValues(own, data);
 
   // A scoped auction has no prototype, so core's auction is not reached
   // through it, and only the calls listed here. There is one for each auction,
@@ -445,7 +464,7 @@ export function tdlScope(moduleType, moduleName) {
     events: scopedEvents,
     // The module's version of data core hands it, for a hand-off that
     // gives each receiver its own version.
-    versionOf: own,
+    versionOf,
     // The module's scoped version of one of core's auctions.
     auctionOf: scopedAuction,
     targeting: scopedTargeting,

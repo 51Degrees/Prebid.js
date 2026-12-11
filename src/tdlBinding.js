@@ -35,7 +35,7 @@ const scopes = new Map();
 function scopeOf([moduleType, moduleName]) {
   const key = `${moduleType}\u0000${moduleName}`;
   if (!scopes.has(key)) {
-    scopes.set(key, tdlScope(moduleType, moduleName));
+    scopes.set(key, tdlScope(moduleType, moduleName, { live: true }));
   }
   return scopes.get(key);
 }

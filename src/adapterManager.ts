@@ -76,6 +76,7 @@ import { browserSupportsYield, yieldAll } from "./utils/yield.ts";
 import { type MediaType } from "./mediaTypes.ts";
 import { getRendererDef, isRendererAllowed, RENDERER_TYPES } from "./utils/renderers.ts";
 import { carryLabel, labelDerived, labeledSeen, termsOf, termsWithin } from './tdlDerived.js';
+import { coreObjectOf } from './tdlLiveView.js';
 
 export { gdprDataHandler, gppDataHandler, uspDataHandler, coppaDataHandler, gcmDataHandler } from './consentHandler.js';
 
@@ -1110,7 +1111,9 @@ const adapterManager = {
   },
   triggerBilling: (() => {
     const BILLED = new WeakSet();
-    return (bid) => {
+    return (given) => {
+      // A module's view or copy of a bid is billed as core's bid, once.
+      const bid = coreObjectOf(given);
       if (!BILLED.has(bid)) {
         BILLED.add(bid);
         (parseEventTrackers(bid.eventtrackers)[EVENT_TYPE_IMPRESSION]?.[TRACKER_METHOD_IMG] || [])
@@ -1260,7 +1263,10 @@ export function scopeCallbacksWith(scope: (bidder: string, param: unknown) => Ca
 // parameter later reaches. Where it is handed a copy, what it writes to the
 // parts it can see before it returns is taken back into the parameter, as a
 // bidder that fills its price macro in the creative in onBidWon expects.
-function tryCallBidderMethod(bidder, method, param) {
+function tryCallBidderMethod(bidder, method, given) {
+  // A module's view or copy of core's object, as bidViewabilityIO hands back
+  // the bid it kept, is taken as core's object.
+  const param = coreObjectOf(given);
   if (param?.source !== S2S.SRC) {
     const target = getBidderMethod(bidder, method);
     if (target != null) {

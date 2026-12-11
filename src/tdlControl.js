@@ -1,7 +1,7 @@
 import adapterManager, { liveBidRequestsWith, scopeCallbacksWith, versionCallbacksWith } from './adapterManager.js';
 import { carryLabel, childAt, derivedKeysOf, derivedTermsIn, derivedTermsOf, isStandIn, labelDerived, labeledSeen, ownedByEachReceiver, ownNeededBy, realOf, termsAt, termsOf, termsWithin } from './tdlDerived.js';
 import { versionNativeRequestsWith } from './native.js';
-import { liveViews } from './tdlLiveView.js';
+import { liveViews, registerCopy } from './tdlLiveView.js';
 import { scopeAdServerTargetingWith, versionAdServerTargetingWith } from './targeting.js';
 import { config } from './config.js';
 import { getRefererInfo } from './refererDetection.js';
@@ -1765,7 +1765,10 @@ export function tdlControlFactory({
    * @returns {{version: *, mergeBack: function(): void}}
    */
   function keptScopeFor(moduleType, moduleName, data) {
-    return writeScopeFor(moduleType, moduleName, data, labeledSeen);
+    const scope = writeScopeFor(moduleType, moduleName, data, labeledSeen);
+    // A core function the module hands its copy back to takes it as the data.
+    registerCopy(scope.version, data);
+    return scope;
   }
 
   // Each receiver's live views, made when the receiver is first handed one.

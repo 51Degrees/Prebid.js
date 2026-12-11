@@ -7,6 +7,8 @@ import yandexAnalytics, { EVENTS_TO_TRACK } from 'modules/yandexAnalyticsAdapter
 import { getUserSyncs as mgidUserSyncs } from 'libraries/mgidUtils/mgidUtils.js';
 import { medianetRtdModule } from 'modules/medianetRtdProvider.js';
 import { labeled, withRule, withUnpairedRule } from '../helpers/tdlReads.js';
+import { labeledSeen } from 'src/tdlDerived.js';
+import { coreObjectOf, isLiveView } from 'src/tdlLiveView.js';
 
 // Reads that modules and libraries make of shared data themselves, with their
 // source as Prebid.js has it. The build binds each read to the module, so a
@@ -137,13 +139,15 @@ describe('reads bound to a module at build time', function () {
       window.mnjs = {};
     });
 
-    it('copies nothing and hands a module the shared objects themselves', function () {
+    it('copies nothing and hands a module its live views of the shared objects themselves, once a label has been seen', function () {
       withUnpairedRule(sandbox);
       medianetRtdModule.init({ params: { cid: 'customer_id' } });
       window.mnjs.que.pop()();
       const handed = window.mnjs.setData.args[0][0].data.prebidGlobal;
-      expect(handed.adUnits).to.equal(adUnits);
-      expect(handed.adUnits[0]).to.equal(adUnits[0]);
+      expect(labeledSeen()).to.equal(true);
+      expect(isLiveView(handed.adUnits[0])).to.equal(true);
+      expect(coreObjectOf(handed.adUnits[0])).to.equal(adUnits[0]);
+      expect(handed.adUnits).to.eql(adUnits);
     });
   });
 });

@@ -21,6 +21,9 @@ export function withRule(sandbox, receivers = []) {
     hostsForBidder: () => [],
   });
   sandbox.stub(tdlControl, 'versionFor').callsFake(rule.versionFor);
+  sandbox.stub(tdlControl, 'liveScopeFor').callsFake(rule.liveScopeFor);
+  sandbox.stub(tdlControl, 'liveViewFor').callsFake(rule.liveViewFor);
+  sandbox.stub(tdlControl, 'liveResolveFor').callsFake(rule.liveResolveFor);
 }
 
 /**

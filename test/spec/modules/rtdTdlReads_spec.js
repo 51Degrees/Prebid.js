@@ -30,12 +30,15 @@ describe('RTD submodule reads of shared request data', function () {
     sandbox = sinon.createSandbox();
     paired = [];
     // The rule is made at each read, so a test can pair a receiver first.
-    sandbox.stub(tdlControl, 'versionFor').callsFake((...args) => tdlControlFactory({
+    const rule = () => tdlControlFactory({
       dictionary: { [TERMS]: { 'publisher.example': paired } },
       pageDomain: () => 'www.publisher.example',
       deny: () => ({}),
       hostsForBidder: () => [],
-    }).versionFor(...args));
+    });
+    sandbox.stub(tdlControl, 'versionFor').callsFake((...args) => rule().versionFor(...args));
+    // A read is a live view once a label has been seen on the page.
+    sandbox.stub(tdlControl, 'liveScopeFor').callsFake((...args) => rule().liveScopeFor(...args));
   });
 
   afterEach(function () {

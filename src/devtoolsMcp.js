@@ -14,7 +14,7 @@ const STANDALONE_BUNDLE = `${MODULE_NAME}-standalone.js`;
 // on-demand standalone bundle can stay free of Prebid internals. The tools
 // answer callers outside Prebid.js, so the auctions and the global are the
 // module's own scoped reads.
-const reads = tdlScope(MODULE_TYPE_PREBID, MODULE_NAME);
+const reads = tdlScope(MODULE_TYPE_PREBID, MODULE_NAME, { live: true });
 const DEPS = {
   auctionManager: reads.auctionManager,
   getGlobal: () => reads.pbjs,

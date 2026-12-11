@@ -453,11 +453,13 @@ describe('TDL routes between modules', function () {
     });
   });
 
-  // What the rule costs. A module that writes into data it read writes into
-  // its own version, and where that version left something out it is a copy,
-  // so the write does not reach the shared data. Measured with mile, source
-  // as shipped, which writes its targeting onto the auction's ad units.
-  describe('what the rule costs, a module\'s write into a copy', function () {
+  // A module that writes into data it read writes, once a label has been seen
+  // on the page, through its live view, so the write reaches the shared data
+  // as it does without the rule, after the read has returned too, and what
+  // the module may not have stays where it was. Measured with mile, source as
+  // shipped, which writes its targeting onto the auction's ad units from a
+  // promise.
+  describe('a module\'s write into what it read', function () {
     let adUnit;
     beforeEach(function () {
       window.mileRtdRuntimeUtils = { extractAuctionSnapshot: sandbox.stub().returns({ adUnitCodes: ['slot'] }) };
@@ -479,12 +481,12 @@ describe('TDL routes between modules', function () {
       await new Promise((resolve) => setTimeout(resolve, 0));
     };
 
-    it('gives mile nothing labeled and loses its write where the ad unit carries a TDL it is not paired for', async function () {
+    it('gives mile nothing labeled and lands its write where the ad unit carries a TDL it is not paired for', async function () {
       const terms = tdlVerify(sandbox, 'rtd:mile', WITHHELD[0]);
       await run({ code: 'slot', ortb2Imp: labeled(terms, { ext: { data: { segment: 's' } } }) });
       const seen = window.mileRtdRuntimeUtils.extractAuctionSnapshot.args[0][0].adUnits[0];
       expect(seen.ortb2Imp?.ext?.data?.segment).to.equal(undefined);
-      expect(adUnit.adserverTargeting).to.equal(undefined);
+      expect(adUnit.adserverTargeting).to.deep.equal({ mile_rtd: 'segA' });
       // The labeled element stays as it was on the auction's ad unit.
       expect(adUnit.ortb2Imp.ext.data.segment).to.equal('s');
     });

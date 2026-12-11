@@ -25,6 +25,7 @@ import { EVENT_TYPE_WIN, parseEventTrackers, TRACKER_METHOD_IMG } from './eventT
 import type { Bid } from "./bidfactory.ts";
 import type { SafeRendererConfig } from "./adUnits.ts";
 import { yieldsIf } from "./utils/yield.ts";
+import { coreObjectOf } from './tdlLiveView.js';
 import { PbPromise } from "./utils/promise.ts";
 
 const { AD_RENDER_FAILED, AD_RENDER_SUCCEEDED, STALE_RENDER, BID_WON, EXPIRED_RENDER } = EVENTS;
@@ -329,7 +330,10 @@ export const userActivation = {
 };
 
 /** The two detection paths share this one once-per-bid gate. */
-export function reportBidClick(bid: Bid, method: BidClickData['method'], assetId?: number | string): boolean {
+export function reportBidClick(given: Bid, method: BidClickData['method'], assetId?: number | string): boolean {
+  // A module's view or copy of a bid, as bidClickTracking hands back the bid it
+  // kept, is reported as core's bid, once.
+  const bid = coreObjectOf(given);
   const settings = config.getConfig('bidClickTracking');
   if (settings?.enabled !== true || (bid?.mediaType !== 'banner' && bid?.native == null)) return false;
   // Banner click reports come from messages that any frame on the page, including the creative itself, can send
