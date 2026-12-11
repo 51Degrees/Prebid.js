@@ -133,4 +133,39 @@ describe('TDL, a receiver\'s live view', function () {
       expect(data.ortb2.site.page).to.equal('q');
     });
   });
+
+  describe('an item the receiver puts in a list in front of others', function () {
+    const OTHER = 'https://terms.example/view-other.txt';
+    const allowed = (terms) => terms.every((t) => t === T);
+
+    it('gets no left out element of the item it moves up', function () {
+      const M = { id: 'M', tdl: [OTHER] };
+      const L = { id: 'L', tdl: [OTHER] };
+      const X = { id: 'X', m: M };
+      const data = { list: [L, X] };
+      const v = liveViews(allowed).viewOf(data);
+      v.list.unshift({ id: 'Z' });
+      expect(data.list.filter((item) => item.id === 'X').length).to.equal(1);
+      expect(data.list.find((item) => item.id === 'Z').m).to.equal(undefined);
+      expect(X.m).to.equal(M);
+    });
+
+    it('gets none from splice with items either', function () {
+      const M = { id: 'M', tdl: [OTHER] };
+      const X = { id: 'X', m: M };
+      const data = { list: [{ id: 'A' }, X] };
+      const v = liveViews(allowed).viewOf(data);
+      v.list.splice(1, 0, { id: 'Z' });
+      expect(data.list.find((item) => item.id === 'Z').m).to.equal(undefined);
+      expect(data.list.map((item) => item.id)).to.eql(['A', 'Z', 'X']);
+    });
+
+    it('still keeps the left out element of an item it replaces', function () {
+      const M = { id: 'M', tdl: [OTHER] };
+      const data = { list: [{ id: 'X', m: M }] };
+      const v = liveViews(allowed).viewOf(data);
+      v.list[0] = { id: 'Y' };
+      expect(data.list[0].m).to.equal(M);
+    });
+  });
 });

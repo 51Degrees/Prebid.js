@@ -445,6 +445,19 @@ export function liveViews(allowed) {
     }
     return true;
   };
+  // What a write at place `at` of core's list replaces, for its left out
+  // elements to be kept: the item there, unless the list still holds it at
+  // another place, as where a new item is put in front and the others move
+  // up, so a left out element is never copied into a new item.
+  const replaced = (real, at) => {
+    const item = real[at];
+    for (let i = 0; i < real.length; i++) {
+      if (i !== at && real[i] === item) {
+        return undefined;
+      }
+    }
+    return item;
+  };
   const listHandler = {
     get(target, key) {
       const state = target.s;
@@ -482,7 +495,7 @@ export function liveViews(allowed) {
         return Reflect.set(real, key, resolve(value, read(real, key)));
       }
       const at = placeOf(real, visible(real), index);
-      real[at] = resolve(value, real[at]);
+      real[at] = resolve(value, replaced(real, at));
       return true;
     },
     has(target, key) {
@@ -573,7 +586,7 @@ export function liveViews(allowed) {
       }
       if ('value' in descriptor) {
         const at = placeOf(real, visible(real), index);
-        real[at] = resolve(descriptor.value, real[at]);
+        real[at] = resolve(descriptor.value, replaced(real, at));
       }
       return true;
     },
