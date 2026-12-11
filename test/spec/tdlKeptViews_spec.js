@@ -11,6 +11,7 @@ import { bindHooks, bindReads } from 'src/tdlBinding.js';
 import { auctionManager } from 'src/auctionManager.js';
 import { reportBidClick, userActivation } from 'src/adRendering.js';
 import { getHook } from 'src/hook.js';
+import { liveViews } from 'src/tdlLiveView.js';
 import * as rtdModule from 'modules/rtdModule/index.js';
 import 'modules/appnexusBidAdapter.js';
 
@@ -416,5 +417,50 @@ describe('TDL, what a module that keeps what it is handed holds later, where it 
       }
       expect(emitted).to.equal(bid);
     });
+  });
+});
+
+// What encypher's startAuction hook does through its view: it spreads each ad
+// unit, its ortb2Imp and ext, writes the new list and reads it back. The read
+// back is a view of what the module wrote, not that list, so nothing labeled
+// that the spread left out, or that core writes later, reaches what it kept.
+describe('TDL, a list a module wrote through its view and reads back', function () {
+  const TERMS = ['https://terms.example/enc-guarantee.txt'];
+  function setup() {
+    const core = { adUnits: [{ code: 'a', ortb2Imp: { ext: { gpid: 'g', lab: { tdl: TERMS, v: 'direct' }, data: { seg: [1], labeled: { tdl: TERMS, v: 'nested' } } } } }] };
+    const view = liveViews(() => false).viewOf(core);
+    const mapped = view.adUnits.map((unit) => {
+      const made = { ...unit };
+      made.ortb2Imp = { ...unit.ortb2Imp };
+      made.ortb2Imp.ext = { ...unit.ortb2Imp.ext };
+      return made;
+    });
+    view.adUnits = mapped;
+    return { core, mapped, kept: view.adUnits };
+  }
+
+  it('is not the list the module wrote', function () {
+    const { mapped, kept } = setup();
+    expect(kept).to.not.equal(mapped);
+  });
+
+  it('leaves out a labeled element the spread left out', function () {
+    expect(setup().kept[0].ortb2Imp.ext.lab).to.equal(undefined);
+  });
+
+  it('leaves out a labeled element inside a nested object', function () {
+    expect(setup().kept[0].ortb2Imp.ext.data.labeled).to.equal(undefined);
+  });
+
+  it('leaves out a labeled element core writes later', function () {
+    const { core, kept } = setup();
+    core.adUnits[0].ortb2Imp.ext.later = { tdl: TERMS, v: 'later' };
+    expect(kept[0].ortb2Imp.ext.later).to.equal(undefined);
+  });
+
+  it('leaves the labeled elements in core\'s object', function () {
+    const { core } = setup();
+    expect(core.adUnits[0].ortb2Imp.ext.lab.v).to.equal('direct');
+    expect(core.adUnits[0].ortb2Imp.ext.data.labeled.v).to.equal('nested');
   });
 });

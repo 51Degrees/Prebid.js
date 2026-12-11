@@ -188,11 +188,13 @@ const handsGlobalOn = (() => {
 })();
 
 /**
- * The receivers a module's own spec binds its lookups of the module's hooks
- * to, `x.getHooks({hook})`, or null where the file is not a module's own spec
- * or its module does not hook core functions as a party. Core holds the
- * module's hook functions wrapped for its receiver, so the spec finds them by
- * the functions the module gave only through the same binding.
+ * The receivers a module's own spec binds its hooks to, `x.before(fn)`,
+ * `x.after(fn)` and `x.getHooks({hook})`, or null where the file is not a
+ * module's own spec or its module does not hook core functions as a party.
+ * Core holds the module's hook functions wrapped for its receiver, so the
+ * spec finds them by the functions the module gave only through the same
+ * binding, and a hook the spec adds is handed what the module's hook is
+ * handed.
  */
 /**
  * The receivers a module's own spec binds its getGlobal to, or null where the
@@ -226,7 +228,7 @@ module.exports = function (api) {
         if (receivers == null) return;
         const shared = moduleReceivers != null ? SHARED : specGlobal != null ? SPEC_SHARED : {};
         const hookMethods = moduleReceivers != null ? (bindsHooks(moduleReceivers, filename) ? HOOK_METHODS : [])
-          : specHooks != null ? ['getHooks'] : [];
+          : specHooks != null ? HOOK_METHODS : [];
         const relFilename = osPath.relative(PREBID_ROOT, filename);
         const imports = program.get('body').filter((path) => path.isImportDeclaration());
         if (imports.some((path) => path.node.source.value.endsWith('.ts'))) {

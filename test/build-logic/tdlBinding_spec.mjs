@@ -267,10 +267,11 @@ describe('tdlBinding', () => {
       expect(out).to.not.include('__tdlHooks');
     });
 
-    it("binds only the getHooks calls of a hooking module's own spec", () => {
-      const out = transform('test/spec/modules/transfonSecurityRtdProvider_spec.js', `import { getHook } from 'src/hook.js';\ngetHook('startAuction').getHooks({ hook: markStarted });\ngetHook('startAuction').before(spy);`);
+    it("binds the getHooks, before and after calls of a hooking module's own spec", () => {
+      const out = transform('test/spec/modules/transfonSecurityRtdProvider_spec.js', `import { getHook } from 'src/hook.js';\ngetHook('startAuction').getHooks({ hook: markStarted });\ngetHook('startAuction').before(spy);\ngetHook('startAuction').after(spy, 5);`);
       expect(out).to.include(`__tdlHooks0(getHook('startAuction'), "getHooks", {`);
-      expect(out).to.include(`getHook('startAuction').before(spy)`);
+      expect(out).to.include(`__tdlHooks0(getHook('startAuction'), "before", spy)`);
+      expect(out).to.include(`__tdlHooks0(getHook('startAuction'), "after", spy, 5)`);
       expect(out).to.not.include('bindReads');
     });
 
