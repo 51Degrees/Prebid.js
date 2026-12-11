@@ -2991,6 +2991,38 @@ describe('TDL routes between modules', function () {
           });
         });
       });
+
+      // A bidder paired for a labeled banner, with one format item no one is
+      // paired for, keeps the sizes of the items it may have, as it does
+      // without that item (the control).
+      describe('banner sizes for a bidder paired for a labeled banner, with one item it may not have', function () {
+        route('tdlRouteA', async (terms) => {
+          const sizesWith = async (format) => {
+            await auctionWith({ adUnits: [plainUnit({ mediaTypes: { banner: {} }, ortb2Imp: { banner: { ext: { tdl: [terms] }, format } }, bids: [{ bidder: 'tdlRouteA', params: {} }] })] });
+            const bid = handedRaw.tdlRouteA[0].bids[0];
+            return JSON.stringify({ mt: bid.mediaTypes?.banner?.sizes ?? null, bid: bid.sizes ?? null, mtFormat: bid.mediaTypes?.banner?.format ?? null });
+          };
+          const control = await sizesWith([{ w: 300, h: 250 }]);
+          const withItem = await sizesWith([{ w: 300, h: 250 }, { w: 728, h: 90, ext: { tdl: [`${terms}-unpaired`] } }]);
+          expect(withItem).to.not.include('728');
+          expect(withItem).to.equal(control);
+          return withItem.includes('"mt":[[300,250]]') && withItem.includes('"bid":[[300,250]]') && withItem.includes('"w":300');
+        });
+      });
+
+      // A floor rule picked by matching against a labeled GPT slot carries the
+      // slot's terms, here the wildcard rule, as the slot matches no other.
+      describe('getFloor, a wildcard rule picked by matching against the GPT slot of a labeled ortb2Imp', function () {
+        route('tdlRouteA', async (terms) => {
+          await auctionWith({
+            adUnits: [plainUnit({ ortb2Imp: { ext: { tdl: [terms], data: { adserver: { name: 'gam', adslot: '/1/other' } } } } })],
+            settings: { floors: { enforcement: { enforceJS: false }, data: { currency: 'USD', schema: { fields: ['gptSlot'] }, values: { '/1/premium': 5, '*': 0.5 } } } },
+          });
+          const floorOf = (code) => (handedRaw[code][0]?.bids || []).map((bid) => (typeof bid.getFloor === 'function' ? bid.getFloor({ currency: 'USD', mediaType: 'banner', size: '*' })?.floor : null));
+          expect(floorOf('tdlRouteB')).to.not.include(0.5);
+          return floorOf('tdlRouteA').includes(0.5);
+        });
+      });
     });
   });
 });
