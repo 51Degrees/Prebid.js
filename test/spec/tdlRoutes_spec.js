@@ -58,7 +58,7 @@ import 'modules/multibid/index.js';
 import 'modules/dchain.js';
 import 'modules/schain.js';
 import 'modules/dsaControl.js';
-import 'modules/bidResponseFilter/index.js';
+import { addBidResponseHook as filterBidResponse, BID_CATEGORY_REJECTION_REASON, BID_MEDIA_TYPE_REJECTION_REASON } from 'modules/bidResponseFilter/index.js';
 import 'modules/fpdModule/index.js';
 import { resetPreviousAuctionInfo } from 'modules/previousAuctionInfo/index.js';
 import 'modules/sizeMappingV2.js';
@@ -2918,6 +2918,49 @@ describe('TDL routes between modules', function () {
           }
           return arrived.length > 0;
         }, ['tdlRouteA']);
+      });
+    });
+
+    // Rows a reading of the fifth round found: the terms of each
+    // bidResponseFilter reason, a copy of the publisher's renderer, the banner
+    // sizes a paired bidder keeps, and a wildcard floor rule on a labeled GPT
+    // slot.
+    describe('the rows a reading of the fifth round found', function () {
+      afterEach(function () {
+        rendererFromRequest = false;
+        resetCurrency();
+      });
+
+      // Each bidResponseFilter reason carries the terms of the inputs its own
+      // check read. The category check doesn't read media types, so a labeled
+      // video media type on the ad unit doesn't hold its reason back. The media
+      // type check does.
+      describe('bidResponseFilter reasons, with a labeled video media type on the ad unit', function () {
+        const reasonFor = (meta, adUnitMediaTypes) => {
+          config.setConfig({ bidResponseFilter: {} });
+          const bid = { adUnitCode: 'slot', mediaType: 'banner', meta };
+          const index = {
+            getOrtb2: () => ({}),
+            getBidRequest: () => ({ mediaTypes: { banner: { sizes: [[300, 250]] } } }),
+            getAdUnit: () => ({ mediaTypes: adUnitMediaTypes }),
+          };
+          filterBidResponse(sinon.stub(), 'slot', bid, (reason) => { bid.rejectionReason = reason; }, index);
+          return tdlControl.versionFor(MODULE_TYPE_ANALYTICS, 'tdlRouteAnalytics', bid)?.rejectionReason;
+        };
+        const plainTypes = { banner: { sizes: [[300, 250]] } };
+        const category = { advertiserDomains: ['plain.example'], mediaType: 'banner' };
+        const mediaType = { primaryCatId: 'IAB1', advertiserDomains: ['plain.example'], mediaType: 'video' };
+        [...WITHHELD, BOTH].forEach((outcome) => {
+          it(`hands analytics:tdlRouteAnalytics the category reason, and the media type reason only where both advertise, where ${outcome}`, function () {
+            const terms = tdlVerify(sandbox, 'analytics:tdlRouteAnalytics', outcome);
+            const labeledTypes = { banner: { sizes: [[300, 250]] }, video: { context: 'outstream', ext: { tdl: [terms] } } };
+            // The control, with unlabeled media types.
+            expect(reasonFor(category, plainTypes)).to.equal(BID_CATEGORY_REJECTION_REASON);
+            expect(reasonFor(category, labeledTypes)).to.equal(BID_CATEGORY_REJECTION_REASON);
+            expect(reasonFor(mediaType, plainTypes)).to.equal(BID_MEDIA_TYPE_REJECTION_REASON);
+            expect(reasonFor(mediaType, labeledTypes)).to.equal(outcome === BOTH ? BID_MEDIA_TYPE_REJECTION_REASON : undefined);
+          });
+        });
       });
     });
   });

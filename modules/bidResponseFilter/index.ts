@@ -1,7 +1,7 @@
 import { auctionManager } from '../../src/auctionManager.js';
 import { config } from '../../src/config.js';
 import { getHook } from '../../src/hook.js';
-import { labelDerived, termsAt, termsOf, termsWithin } from '../../src/tdlDerived.js';
+import { labelDerived, termsAt, termsOf } from '../../src/tdlDerived.js';
 import {
   BID_UNAUTHORIZED_VIDEO_REJECTION_REASON,
   type BidResponseFilterConfig,
@@ -127,8 +127,14 @@ export function addBidResponseHook(next, adUnitCode, bid, reject, index = auctio
     cattax: metaCattax = 1,
   } = bid.meta || {};
 
+  // A reason carries the terms of the inputs its own check read: the request's
+  // labeled lists or media types, the module's settings for it, and the bid's
+  // meta, as the bid is handed on rejected.
+  const metaTerms = termsOf(bid.meta);
+  const settingTerms = (part: string) => termsAt(moduleConfig, part);
   const blocklistFilters = [
     {
+      terms: () => [...termsAt(ortb2, 'bcat'), ...termsAt(ortb2, 'cattax'), ...settingTerms('cat'), ...metaTerms],
       includeConfigPass: hasConfiguredBlocklist(catConfig, ['bcat', 'cattax']),
       configLists: { bcat: catConfig.bcat ?? [], cattax: catConfig.cattax ?? 1 },
       requestLists: { bcat: ortb2.bcat ?? [], cattax: ortb2.cattax ?? 1 },
@@ -137,12 +143,14 @@ export function addBidResponseHook(next, adUnitCode, bid, reject, index = auctio
       }),
     },
     {
+      terms: () => [...termsAt(ortb2, 'badv'), ...settingTerms('adv'), ...metaTerms],
       includeConfigPass: hasConfiguredBlocklist(advConfig, ['badv']),
       configLists: { badv: advConfig.badv },
       requestLists: { badv: ortb2.badv ?? [] },
       validate: (lists) => getAdvRejection({ ...lists, advConfig, advertiserDomains }),
     },
     {
+      terms: () => [...battrTermsOf(bid, index), ...settingTerms('attr'), ...metaTerms],
       includeConfigPass: hasConfiguredBlocklist(attrConfig, ['battr']),
       configLists: { battr: attrConfig.battr },
       requestLists: { battr: requestBattr },
@@ -150,26 +158,17 @@ export function addBidResponseHook(next, adUnitCode, bid, reject, index = auctio
     },
   ];
 
-  // A reason found from the request's labeled lists, its media types or the
-  // module's settings carries their terms, as the bid is handed on rejected.
-  const rejectionTerms = [
-    ...termsAt(ortb2, 'bcat'), ...termsAt(ortb2, 'cattax'), ...termsAt(ortb2, 'badv'),
-    ...battrTermsOf(bid, index), ...termsWithin(moduleConfig), ...termsOf(bid.meta),
-    // The bidder's request holds its view of the media types, which can leave
-    // a labeled one out, so the ad unit's own are read too.
-    ...termsAt(bidRequest, 'mediaTypes'), ...termsAt(index.getAdUnit(bid), 'mediaTypes'),
-  ];
-  const rejectWithTerms = (reason) => {
-    labelDerived(bid, 'rejectionReason', rejectionTerms);
+  const rejectWithTerms = (reason, terms: string[]) => {
+    labelDerived(bid, 'rejectionReason', terms);
     reject(reason);
   };
-  for (const { includeConfigPass, configLists, requestLists, validate } of blocklistFilters) {
+  for (const { terms, includeConfigPass, configLists, requestLists, validate } of blocklistFilters) {
     const reason = findBlocklistRejection(
       blocklistValidationPasses(includeConfigPass, configLists, requestLists),
       validate
     );
     if (reason) {
-      rejectWithTerms(reason);
+      rejectWithTerms(reason, terms());
       return;
     }
   }
@@ -179,9 +178,15 @@ export function addBidResponseHook(next, adUnitCode, bid, reject, index = auctio
     isIbvBannerOnMultiFormatAdUnit(metaMediaType, bidRequest);
   if ((mediaTypesConfig.enforce && (!allowedMediaTypes.includes(metaMediaType) || rejectIbvBannerOnMultiFormat)) ||
     (mediaTypesConfig.blockUnknown && !metaMediaType)) {
-    rejectWithTerms(BID_MEDIA_TYPE_REJECTION_REASON);
+    // The bidder's request holds its view of the media types, which can leave
+    // a labeled one out, so the ad unit's own are read too.
+    rejectWithTerms(BID_MEDIA_TYPE_REJECTION_REASON, [
+      ...termsAt(bidRequest, 'mediaTypes'), ...termsAt(index.getAdUnit(bid), 'mediaTypes'), ...settingTerms('mediaTypes'), ...metaTerms,
+    ]);
   } else if (checkBidResponse(adUnitCode, bid, [attrConfig.battr ?? [], requestBattr])) {
-    rejectWithTerms(BID_UNAUTHORIZED_VIDEO_REJECTION_REASON);
+    rejectWithTerms(BID_UNAUTHORIZED_VIDEO_REJECTION_REASON, [
+      ...battrTermsOf(bid, index), ...settingTerms('attr'), ...settingTerms('unauthorizedVideo'), ...metaTerms,
+    ]);
   } else {
     return next(adUnitCode, bid, reject);
   }
