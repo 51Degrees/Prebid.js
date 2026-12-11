@@ -113,6 +113,47 @@ export function derivedTermsIn(node) {
   return found;
 }
 
+// Values each receiver is handed its own of, such as a function that decides
+// at each call whether its receiver may have what it computes then. Each is
+// kept by the object that holds it and its key, with what makes a receiver's
+// own from whether the receiver may have what was created under some terms.
+const perReceiver = new WeakMap();
+// Whether any object holds one, so a pass skips looking where the page has none.
+let binding = false;
+
+/**
+ * Records that each receiver handed `container` gets its own value at `key`,
+ * made by `make`, in place of the value there. A receiver's version of data
+ * that holds `container` then always copies it, to hold that value.
+ *
+ * @param {Object} container the object that holds the value
+ * @param {string} key the value's key
+ * @param {function(function(string[]): boolean): *} make makes a receiver's own
+ *        value from whether the receiver may have what was created under some
+ *        terms
+ */
+export function ownForEachReceiver(container, key, make) {
+  if (container == null || typeof container !== 'object' || typeof make !== 'function') {
+    return;
+  }
+  if (!perReceiver.has(container)) {
+    perReceiver.set(container, new Map());
+  }
+  perReceiver.get(container).set(key, make);
+  binding = true;
+}
+
+/**
+ * The values of `container` each receiver gets its own of, by key, with what
+ * makes each, or null where it holds none.
+ *
+ * @param {*} container the object
+ * @returns {Map<string, function>|null}
+ */
+export function ownedByEachReceiver(container) {
+  return binding && container != null && typeof container === 'object' ? (perReceiver.get(container) ?? null) : null;
+}
+
 // The terms the value at `key` of `container` carries, if it was derived.
 export function derivedTermsOf(container, key) {
   return Array.from(derived.get(container)?.get(key) || []);

@@ -12,7 +12,7 @@ import { enrichFPD } from '../src/fpd/enrichment.js';
 import { timeoutQueue } from '../libraries/timeoutQueue/timeoutQueue.js';
 import type { Currency, BidderCode } from "../src/types/common.d.ts";
 import { addApiMethod } from "../src/prebid.ts";
-import { labelDerived, setConversionTerms, termsWithin } from '../src/tdlDerived.js';
+import { labelDerived, ownForEachReceiver, setConversionTerms, termsWithin } from '../src/tdlDerived.js';
 import { bidderVersionOf } from '../src/adapterManager.js';
 
 // The terms the currency setting names, which a value copied from it carries.
@@ -323,10 +323,12 @@ export const addBidResponseHook = timedBidResponseHook('currency', function addB
   }
 
   // used for analytics
-  // The function converts with the rates in use when it is called, and carries
-  // the terms of those in use now. Rates that arrive later can name other terms,
-  // which the receivers it was handed to were never checked for, so it doesn't
-  // convert with them, as it doesn't where a rate is missing.
+  // The function converts with the rates in use when it is called. Each
+  // receiver handed the bid gets its own, which converts only where the
+  // receiver may have what those rates were created under, and throws where it
+  // may not, as for a missing rate. The bid's own, which no receiver is handed,
+  // doesn't convert with rates that name terms the bid's price didn't carry
+  // when it arrived.
   const carried = new Set(ratesTerms());
   bid.getCpmInNewCurrency = function(toCurrency) {
     if (Array.from(ratesTerms()).some((terms) => !carried.has(terms))) {
@@ -334,7 +336,13 @@ export const addBidResponseHook = timedBidResponseHook('currency', function addB
     }
     return (parseFloat(this.cpm) * getCurrencyConversion(this.currency, toCurrency)).toFixed(3);
   };
-  labelDerived(bid, 'getCpmInNewCurrency', carried);
+  ownForEachReceiver(bid, 'getCpmInNewCurrency', (allowed) => function(toCurrency) {
+    const terms = Array.from(ratesTerms());
+    if (terms.length > 0 && !allowed(terms)) {
+      throw new Error('The currency rates in use name terms this receiver may not have');
+    }
+    return (parseFloat(this.cpm) * getCurrencyConversion(this.currency, toCurrency)).toFixed(3);
+  });
 
   // execute immediately if the bid is already in the desired currency
   if (bid.currency === adServerCurrency) {

@@ -928,10 +928,9 @@ function labelTargeting(bidObject: Bid, keys: string[]) {
 }
 
 /**
- * Records the terms of the currency rates on what is computed with them: a
- * converted bid's cpm, and the function that converts it again, so they reach
- * a receiver only where the receiver may have what the rates were created
- * under.
+ * Records the terms of the currency rates on what is computed with them, a
+ * converted bid's cpm and its price buckets, so they reach a receiver only
+ * where the receiver may have what the rates were created under.
  */
 function labelConversion(bidObject: Bid) {
   const setting = termsAnywhere(config.getConfig('currency'), new Set<string>());
@@ -945,9 +944,8 @@ function labelConversion(bidObject: Bid) {
     termsAt(auctionManager.index.getMediaTypes(bidObject)?.[VIDEO], 'context', false).forEach((terms) => cpmTerms.add(terms));
   }
   ['cpm', 'pbLg', 'pbMg', 'pbHg', 'pbAg', 'pbDg', 'pbCg'].forEach((key) => labelDerived(bidObject, key, cpmTerms));
-  if (typeof (bidObject as any).getCpmInNewCurrency === 'function') {
-    labelDerived(bidObject, 'getCpmInNewCurrency', setting);
-  }
+  // getCpmInNewCurrency is each receiver's own, and checks the terms of the
+  // rates and the setting in use each time it is called (modules/currency.ts).
 }
 
 function setupBidTargeting(bidObject: Bid) {

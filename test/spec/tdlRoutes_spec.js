@@ -2718,44 +2718,52 @@ describe('TDL routes between modules', function () {
       });
 
       // getCpmInNewCurrency, handed to analytics with the rates in use as the
-      // bid arrived, and called after labeled rates took their place. It no
-      // longer converts with rates whose terms it wasn't handed on under, for
-      // any receiver, so here it converts in none of the four cases.
+      // bid arrived, and called after labeled rates took their place. Each
+      // receiver's version of the bid has its own, which converts with the
+      // labeled rates only where that receiver is paired for their terms, and
+      // throws where it isn't.
       describe('getCpmInNewCurrency, handed on before labeled rates take the place of the rates in use, and called after', function () {
-        [...WITHHELD, BOTH].forEach((outcome) => {
-          it(`gives analytics:tdlRouteAnalytics no conversion with the labeled rates where ${outcome}`, async function () {
-            const terms = tdlVerify(sandbox, 'analytics:tdlRouteAnalytics', outcome, ['tdlRouteA']);
-            const url = `https://rates.example/late-${count}.json`;
-            let handedFn = null;
-            const adapter = adapterManager.getAnalyticsAdapter('tdlRouteAnalytics').adapter;
-            const track = adapter.track;
-            adapter.track = (event) => {
-              if (event.eventType === EVENTS.BID_RESPONSE && typeof event.args?.getCpmInNewCurrency === 'function') {
-                handedFn = event.args.getCpmInNewCurrency.bind(event.args);
-              }
-              track(event);
-            };
-            resetCurrency();
-            // The rates file isn't there for the first auction, so the default
-            // rates are in use as the bid arrives. It is there for the second.
-            const currency = { adServerCurrency: 'USD', conversionRateFile: url, defaultRates: { USD: { EUR: 0.8 } } };
-            await auctionWith({ meta: plainMeta, settings: { currency } });
-            expect(handedFn).to.not.equal(null);
-            const first = handedFn;
-            expect(first('EUR')).to.equal('0.800');
-            server.respondWith('GET', url, [200, { 'Content-Type': 'application/json' }, JSON.stringify({ conversions: { USD: { EUR: 0.5 } }, ext: { tdl: [terms] } })]);
-            await auctionWith({ settings: { currency } });
-            expect(server.requests.filter((request) => request.url === url).map((request) => request.status)).to.include(200);
-            handedFn = first;
-            let converted;
-            try {
-              converted = handedFn('EUR');
-            } catch (e) {
-              // A function that can't convert gives nothing.
+        route('analytics:tdlRouteAnalytics', async (terms) => {
+          const url = `https://rates.example/late-${count}.json`;
+          let handedFn = null;
+          let adId = null;
+          const adapter = adapterManager.getAnalyticsAdapter('tdlRouteAnalytics').adapter;
+          const track = adapter.track;
+          adapter.track = (event) => {
+            if (event.eventType === EVENTS.BID_RESPONSE && typeof event.args?.getCpmInNewCurrency === 'function' && handedFn == null) {
+              handedFn = event.args.getCpmInNewCurrency.bind(event.args);
+              adId = event.args.adId;
             }
-            expect(converted).to.not.equal('0.500');
-          });
-        });
+            track(event);
+          };
+          resetCurrency();
+          // The rates file isn't there for the first auction, so the default
+          // rates are in use as the bid arrives. It is there for the second.
+          const currency = { adServerCurrency: 'USD', conversionRateFile: url, defaultRates: { USD: { EUR: 0.8 } } };
+          await auctionWith({ meta: plainMeta, settings: { currency } });
+          expect(handedFn).to.not.equal(null);
+          const bid = auctionManager.getBidsReceived().find((received) => received.adId === adId);
+          expect(bid).to.not.equal(undefined);
+          // A receiver no one pairs for anything, handed the same bid.
+          const unpaired = () => tdlControl.versionFor(MODULE_TYPE_ANALYTICS, 'tdlRouteUnpaired', bid).getCpmInNewCurrency('EUR');
+          // Rates that name no terms convert for every receiver.
+          expect(handedFn('EUR')).to.equal('0.800');
+          expect(unpaired()).to.equal('0.800');
+          server.respondWith('GET', url, [200, { 'Content-Type': 'application/json' }, JSON.stringify({ conversions: { USD: { EUR: 0.5 } }, ext: { tdl: [terms] } })]);
+          await auctionWith({ settings: { currency } });
+          expect(server.requests.filter((request) => request.url === url).map((request) => request.status)).to.include(200);
+          // The unpaired receiver's throws, as for a missing rate.
+          expect(unpaired).to.throw();
+          let converted;
+          try {
+            converted = handedFn('EUR');
+          } catch (e) {
+            converted = null;
+          }
+          // Where it converts, it converts with the labeled rates.
+          expect([null, '0.500']).to.include(converted);
+          return converted === '0.500';
+        }, ['tdlRouteA']);
       });
 
       // A floor matched on the GPT slot read from a labeled ortb2Imp.
@@ -2836,6 +2844,38 @@ describe('TDL routes between modules', function () {
             expect(rendered.adId).to.equal(bid.adId);
             expect(rendered.cpm).to.equal(undefined);
           });
+        });
+      });
+    });
+
+    // The sixth round.
+    describe('the sixth round', function () {
+      afterEach(function () {
+        extraBids = [];
+        resetCurrency();
+      });
+
+      // A format item labeled on its own, inside a labeled ortb2Imp.banner, as
+      // core copies the format into the media types. A bidder paired for the
+      // banner but not for the item gets the other items, and the sizes made
+      // from them.
+      describe('a format copied out of a labeled ortb2Imp.banner, item by item', function () {
+        route('tdlRouteA', async (terms) => {
+          const open = `${terms}-open`;
+          dictionary.TDL_DICTIONARY[open] = { [PUBLISHER]: ['tdlRouteA', 'tdlRouteB'] };
+          await auctionWith({ adUnits: [plainUnit({ mediaTypes: { banner: {} }, ortb2Imp: { banner: { ext: { tdl: [open] }, format: [{ w: 300, h: 250 }, { w: 728, h: 90, ext: { tdl: [terms] } }] } } })] });
+          // Where the check can decide, both bidders are paired for the banner.
+          const decided = refererDetection.getRefererInfo().domain != null;
+          // The format core copied into the media types, and the sizes made
+          // from it.
+          const seen = (code) => {
+            const bid = handedRaw[code][0].bids[0];
+            return JSON.stringify([bid.mediaTypes?.banner?.format ?? [], bid.mediaTypes?.banner?.sizes ?? [], bid.sizes ?? []]);
+          };
+          expect(seen('tdlRouteB').includes('300')).to.equal(decided);
+          expect(seen('tdlRouteB')).to.not.include('728');
+          expect(seen('tdlRouteA').includes('300')).to.equal(decided);
+          return seen('tdlRouteA').includes('728');
         });
       });
     });

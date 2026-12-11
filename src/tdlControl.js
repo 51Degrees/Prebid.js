@@ -1,5 +1,5 @@
 import adapterManager, { versionCallbacksWith } from './adapterManager.js';
-import { carryLabel, childAt, derivedKeysOf, derivedTermsIn, derivedTermsOf, labelDerived, realOf, termsAt, termsOf, termsWithin } from './tdlDerived.js';
+import { carryLabel, childAt, derivedKeysOf, derivedTermsIn, derivedTermsOf, isStandIn, labelDerived, ownedByEachReceiver, realOf, termsAt, termsOf, termsWithin } from './tdlDerived.js';
 import { versionNativeRequestsWith } from './native.js';
 import { versionAdServerTargetingWith } from './targeting.js';
 import { config } from './config.js';
@@ -132,6 +132,19 @@ function hostOf(url) {
 // Every terms document named anywhere in a part of a bid request.
 const termsIn = termsWithin;
 
+// The value a derived value's stand-in stands for. A pass reads the stand-in,
+// which names the terms the value was derived under, and where the receiver
+// may have those it reads the value too, so an element inside a value copied
+// whole out of a labeled element, such as one item of a format, keeps its own
+// terms. A getter that throws gives nothing.
+function below(standIn) {
+  try {
+    return realOf(standIn);
+  } catch (e) {
+    return undefined;
+  }
+}
+
 /**
  * Removes from a part of a bid request every element that names terms the
  * receiver may not have, with everything the element holds, and every value
@@ -184,6 +197,9 @@ function holdsWithheld(node, allowed, seen = new Set()) {
   }
   seen.add(node);
   if (isWithheld(node, allowed)) {
+    return true;
+  }
+  if (isStandIn(node) && holdsWithheld(below(node), allowed, seen)) {
     return true;
   }
   return Object.getOwnPropertyNames(node).some((key) => holdsWithheld(childAt(node, key, read), allowed, seen));
@@ -272,6 +288,9 @@ export function view(data, allowed) {
     }
     children.set(node, found);
     found.forEach(([, value]) => visit(value, node));
+    if (isStandIn(node)) {
+      visit(below(node), node);
+    }
   };
   visit(data, null);
   if (withheld.has(data)) {
@@ -293,12 +312,19 @@ export function view(data, allowed) {
 
   // Each copy is made empty first and filled afterwards, so that a reference
   // back to an object that holds it leads to that object's copy.
+  // A stand-in is never handed on, so it has no copy. The value it stands for
+  // is copied in its place where it holds a left out element.
   const copies = new Map();
   copied.forEach((node) => {
-    copies.set(node, Array.isArray(node) ? [] : Object.create(Object.getPrototypeOf(node)));
+    if (!isStandIn(node)) {
+      copies.set(node, Array.isArray(node) ? [] : Object.create(Object.getPrototypeOf(node)));
+    }
   });
   copied.forEach((node) => {
     const copy = copies.get(node);
+    if (copy === undefined) {
+      return;
+    }
     if (Array.isArray(node)) {
       children.get(node).forEach(([, item]) => {
         if (!withheld.has(item)) {
@@ -309,13 +335,15 @@ export function view(data, allowed) {
     }
     children.get(node).forEach(([key, value]) => {
       // A left out element is left out even where it was also copied, because it
-      // holds a left out element of its own, so this check comes first.
-      if (withheld.has(value)) {
+      // holds a left out element of its own, so this check comes first. A derived
+      // value that is itself a left out element is left out too.
+      const real = isStandIn(value) ? below(value) : value;
+      if (withheld.has(value) || withheld.has(real)) {
         return;
       }
       const descriptor = Object.getOwnPropertyDescriptor(node, key);
-      if (copies.has(value)) {
-        Object.defineProperty(copy, key, { value: copies.get(value), enumerable: descriptor.enumerable, writable: true, configurable: true });
+      if (copies.has(real)) {
+        Object.defineProperty(copy, key, { value: copies.get(real), enumerable: descriptor.enumerable, writable: true, configurable: true });
       } else {
         Object.defineProperty(copy, key, descriptor);
       }
@@ -411,6 +439,35 @@ function termsKey(terms) {
   return terms.slice().sort().join('\n');
 }
 
+// Puts in a receiver's copy of an object the values the receiver gets its own
+// of, such as a bid's getCpmInNewCurrency, each made for the receiver.
+function giveOwn(node, copy, allowed) {
+  const owned = allowed == null ? null : ownedByEachReceiver(node);
+  if (owned == null) {
+    return;
+  }
+  owned.forEach((make, key) => {
+    const descriptor = Object.getOwnPropertyDescriptor(copy, key);
+    if (descriptor !== undefined) {
+      Object.defineProperty(copy, key, { value: make(allowed), enumerable: descriptor.enumerable, writable: true, configurable: true });
+    }
+  });
+}
+
+// The objects a receiver's version copies because it gets its own value in
+// them, apart from those it leaves out.
+const ownedIn = (analysis, withheld, allowed) => allowed == null ? [] : analysis.bound.filter((node) => !withheld.has(node));
+
+// Marks each object a receiver gets its own value in as copied, and its holders.
+function seedOwned(owned, copied, pending) {
+  owned.forEach((node) => {
+    if (!copied.has(node)) {
+      copied.add(node);
+      pending.push(node);
+    }
+  });
+}
+
 // The key used for an element whose terms cannot be read, which no receiver may
 // have. A null byte cannot be part of a real key.
 const UNREADABLE_KEY = '\u0000';
@@ -459,6 +516,8 @@ function analyze(data) {
   const labeled = [];
   const termSets = [];
   const indexByKey = new Map();
+  const reals = new Map();
+  const bound = [];
   const visit = (node, holder) => {
     if (node == null || typeof node !== 'object') {
       return;
@@ -472,6 +531,9 @@ function analyze(data) {
       return;
     }
     holders.set(node, [holder]);
+    if (!isList && ownedByEachReceiver(node) != null) {
+      bound.push(node);
+    }
     if (!isList) {
       const read = labeledTerms(node);
       if (read.labeled && !read.readable) {
@@ -495,9 +557,15 @@ function analyze(data) {
     }
     children.set(node, found);
     found.forEach(([, value]) => visit(value, node));
+    // The value a derived value's stand-in stands for is read too, as it is.
+    if (isStandIn(node)) {
+      const real = below(node);
+      reals.set(node, real);
+      visit(real, node);
+    }
   };
   visit(data, null);
-  return { children, holders, labeled, termSets };
+  return { children, holders, labeled, termSets, reals, bound };
 }
 
 /**
@@ -555,6 +623,15 @@ function matches(data, analysis) {
     for (let i = 0; i < keys.length; i++) {
       visit(childAt(node, keys[i], readProperty));
     }
+    // A stand-in still stands for the value the pass read below it.
+    if (isStandIn(node)) {
+      const real = below(node);
+      if (real !== analysis.reals.get(node)) {
+        current = false;
+        return;
+      }
+      visit(real);
+    }
   };
   visit(data);
   return current;
@@ -577,6 +654,7 @@ function surveyLabels(data) {
   const termSets = [];
   const indexByKey = new Map();
   const seen = new Set();
+  const bound = [];
   const visit = (node) => {
     if (node == null || typeof node !== 'object' || seen.has(node)) {
       return;
@@ -588,6 +666,9 @@ function surveyLabels(data) {
     }
     if (!isPlainObject(node)) {
       return;
+    }
+    if (ownedByEachReceiver(node) != null) {
+      bound.push(node);
     }
     const read = labeledTerms(node);
     if (read.labeled && !read.readable) {
@@ -603,9 +684,12 @@ function surveyLabels(data) {
       labeled.push({ node, key });
     }
     Object.getOwnPropertyNames(node).forEach((k) => visit(childAt(node, k, readProperty)));
+    if (isStandIn(node)) {
+      visit(below(node));
+    }
   };
   visit(data);
-  return { labeled, termSets };
+  return { labeled, termSets, bound };
 }
 
 /**
@@ -623,8 +707,9 @@ function surveyLabels(data) {
  * @param {Set} withheld the lists and objects the receiver may not have
  * @returns {*} the data, the receiver's copy of it, or undefined
  */
-function buildVersion(data, analysis, withheld) {
-  if (withheld.size === 0) {
+function buildVersion(data, analysis, withheld, allowed) {
+  const owned = ownedIn(analysis, withheld, allowed);
+  if (withheld.size === 0 && owned.length === 0) {
     return data;
   }
   if (withheld.has(data)) {
@@ -633,9 +718,10 @@ function buildVersion(data, analysis, withheld) {
   const { children, holders } = analysis;
 
   // A list or object is copied where it holds a left out element, or holds
-  // something that is copied.
+  // something that is copied, and where the receiver gets its own value in it.
   const copied = new Set();
   const pending = Array.from(withheld);
+  seedOwned(owned, copied, pending);
   while (pending.length > 0) {
     holders.get(pending.pop()).forEach((holder) => {
       if (holder != null && !copied.has(holder)) {
@@ -647,12 +733,19 @@ function buildVersion(data, analysis, withheld) {
 
   // Each copy is made empty first and filled afterwards, so that a reference
   // back to an object that holds it leads to that object's copy.
+  // A stand-in is never handed on, so it has no copy. The value it stands for
+  // is copied in its place where it holds a left out element.
   const copies = new Map();
   copied.forEach((node) => {
-    copies.set(node, Array.isArray(node) ? [] : Object.create(Object.getPrototypeOf(node)));
+    if (!isStandIn(node)) {
+      copies.set(node, Array.isArray(node) ? [] : Object.create(Object.getPrototypeOf(node)));
+    }
   });
   copied.forEach((node) => {
     const copy = copies.get(node);
+    if (copy === undefined) {
+      return;
+    }
     if (Array.isArray(node)) {
       children.get(node).forEach(([, item]) => {
         if (!withheld.has(item)) {
@@ -663,13 +756,15 @@ function buildVersion(data, analysis, withheld) {
     }
     children.get(node).forEach(([key, value]) => {
       // A left out element is left out even where it was also copied, because it
-      // holds a left out element of its own, so this check comes first.
-      if (withheld.has(value)) {
+      // holds a left out element of its own, so this check comes first. A derived
+      // value that is itself a left out element is left out too.
+      const real = isStandIn(value) ? below(value) : value;
+      if (withheld.has(value) || withheld.has(real)) {
         return;
       }
       const descriptor = Object.getOwnPropertyDescriptor(node, key);
-      if (copies.has(value)) {
-        Object.defineProperty(copy, key, { value: copies.get(value), enumerable: descriptor.enumerable, writable: true, configurable: true });
+      if (copies.has(real)) {
+        Object.defineProperty(copy, key, { value: copies.get(real), enumerable: descriptor.enumerable, writable: true, configurable: true });
       } else {
         Object.defineProperty(copy, key, descriptor);
       }
@@ -679,6 +774,7 @@ function buildVersion(data, analysis, withheld) {
     Object.getOwnPropertySymbols(node).forEach((symbol) => {
       Object.defineProperty(copy, symbol, Object.getOwnPropertyDescriptor(node, symbol));
     });
+    giveOwn(node, copy, allowed);
   });
   return copies.get(data);
 }
@@ -704,7 +800,7 @@ function buildVersion(data, analysis, withheld) {
  *        it. A copy an open scope holds is never reused.
  * @returns {Object} the version and what the merge back needs
  */
-function buildVersionWithHoles(data, analysis, withheld, stable) {
+function buildVersionWithHoles(data, analysis, withheld, stable, allowed) {
   const fresh = (node) => Array.isArray(node) ? [] : Object.create(Object.getPrototypeOf(node));
   const empty = (node) => {
     if (stable == null) {
@@ -725,7 +821,8 @@ function buildVersionWithHoles(data, analysis, withheld, stable) {
     stable.copies.set(node, copy);
     return copy;
   };
-  if (withheld.size === 0) {
+  const owned = ownedIn(analysis, withheld, allowed);
+  if (withheld.size === 0 && owned.length === 0) {
     return { version: data, holes: null, built: null, copyToReal: null, copiedReals: null, rootHidden: false };
   }
   if (withheld.has(data)) {
@@ -737,9 +834,10 @@ function buildVersionWithHoles(data, analysis, withheld, stable) {
   const { children, holders } = analysis;
 
   // A list or object is copied where it holds a left out element, or holds
-  // something that is copied.
+  // something that is copied, and where the receiver gets its own value in it.
   const copied = new Set();
   const pending = Array.from(withheld);
+  seedOwned(owned, copied, pending);
   while (pending.length > 0) {
     holders.get(pending.pop()).forEach((holder) => {
       if (holder != null && !copied.has(holder)) {
@@ -752,6 +850,9 @@ function buildVersionWithHoles(data, analysis, withheld, stable) {
   const copies = new Map();
   const copyToReal = new Map();
   copied.forEach((node) => {
+    if (isStandIn(node)) {
+      return;
+    }
     const copy = empty(node);
     copies.set(node, copy);
     copyToReal.set(copy, node);
@@ -765,6 +866,9 @@ function buildVersionWithHoles(data, analysis, withheld, stable) {
   const built = new Map();
   copied.forEach((node) => {
     const copy = copies.get(node);
+    if (copy === undefined) {
+      return;
+    }
     if (Array.isArray(node)) {
       const items = [];
       children.get(node).forEach(([, item]) => {
@@ -784,13 +888,14 @@ function buildVersionWithHoles(data, analysis, withheld, stable) {
     children.get(node).forEach(([key, value]) => {
       // A left out element is left out even where it was also copied, because it
       // holds a left out element of its own, so this check comes first.
-      if (withheld.has(value)) {
+      const real = isStandIn(value) ? below(value) : value;
+      if (withheld.has(value) || withheld.has(real)) {
         keys[key] = realOf(value);
         return;
       }
       const descriptor = Object.getOwnPropertyDescriptor(node, key);
-      if (copies.has(value)) {
-        Object.defineProperty(copy, key, { value: copies.get(value), enumerable: descriptor.enumerable, writable: true, configurable: true });
+      if (copies.has(real)) {
+        Object.defineProperty(copy, key, { value: copies.get(real), enumerable: descriptor.enumerable, writable: true, configurable: true });
       } else {
         Object.defineProperty(copy, key, descriptor);
       }
@@ -800,6 +905,7 @@ function buildVersionWithHoles(data, analysis, withheld, stable) {
     Object.getOwnPropertySymbols(node).forEach((symbol) => {
       Object.defineProperty(copy, symbol, Object.getOwnPropertyDescriptor(node, symbol));
     });
+    giveOwn(node, copy, allowed);
     if (Object.keys(keys).length > 0) {
       holes.set(node, { keys });
     }
@@ -1407,11 +1513,11 @@ export function tdlControlFactory({
       // pass and its check are not run. The survey is taken at every call, so an
       // element a receiver added to shared data mid hand-off is seen.
       const survey = surveyLabels(data);
-      if (survey.labeled.length === 0) {
+      if (survey.labeled.length === 0 && survey.bound.length === 0) {
         return data;
       }
       const signature = survey.termSets.map((set) => allowed(set.terms) ? '1' : '0').join(',');
-      if (!signature.includes('0') && !survey.labeled.some((element) => element.key === UNREADABLE_KEY)) {
+      if (survey.bound.length === 0 && !signature.includes('0') && !survey.labeled.some((element) => element.key === UNREADABLE_KEY)) {
         return data;
       }
       // The group is left out something, so there is a copied version worth keeping
@@ -1424,14 +1530,17 @@ export function tdlControlFactory({
     // One receiver of each group's signature over the hand-off's terms stands in
     // for the group, so one version is built and shared.
     const signature = analysis.termSets.map((set) => allowed(set.terms) ? '1' : '0').join(',');
-    if (!handoff.versions.has(signature)) {
+    // Where the data holds a value each receiver gets its own of, each receiver
+    // gets a version of its own.
+    const key = analysis.bound.length > 0 ? `${signature}\u0001${receiverCode(moduleType, moduleName)}` : signature;
+    if (!handoff.versions.has(key)) {
       // A group that may have every set of terms, and that is held back from no
       // element whose terms cannot be read, gets the data itself with nothing
       // copied.
-      const withholdsNothing = !signature.includes('0') &&
+      const withholdsNothing = analysis.bound.length === 0 && !signature.includes('0') &&
         !analysis.labeled.some((element) => element.setIndex === -1);
       if (withholdsNothing) {
-        handoff.versions.set(signature, data);
+        handoff.versions.set(key, data);
       } else {
         const withheld = new Set();
         analysis.labeled.forEach(({ node, setIndex }) => {
@@ -1439,10 +1548,10 @@ export function tdlControlFactory({
             withheld.add(node);
           }
         });
-        handoff.versions.set(signature, buildVersion(data, analysis, withheld));
+        handoff.versions.set(key, buildVersion(data, analysis, withheld, allowed));
       }
     }
-    return handoff.versions.get(signature);
+    return handoff.versions.get(key);
   }
 
   /**
@@ -1488,7 +1597,7 @@ export function tdlControlFactory({
       }
     });
     const stable = stableFor(moduleType, moduleName);
-    const scope = buildVersionWithHoles(data, analysis, withheld, stable);
+    const scope = buildVersionWithHoles(data, analysis, withheld, stable, allowed);
     const held = scope.copyToReal == null ? [] : Array.from(scope.copyToReal.keys());
     held.forEach((copy) => stable.open.add(copy));
     return {
