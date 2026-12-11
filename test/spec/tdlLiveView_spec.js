@@ -3,7 +3,8 @@
 import { expect } from 'chai';
 import { tdlControlFactory } from 'src/tdlControl.js';
 import { termsOf, labelDerived } from 'src/tdlDerived.js';
-import { coreObjectOf, isLiveView } from 'src/tdlLiveView.js';
+import { coreObjectOf, isLiveView, liveViews } from 'src/tdlLiveView.js';
+import { mergeDeep } from 'src/utils.js';
 
 const T = 'https://terms.example/view.txt';
 const rule = () => tdlControlFactory({ dictionary: { [T]: { 'publisher.example': ['paired'] } }, pageDomain: () => 'publisher.example' });
@@ -55,5 +56,52 @@ describe('TDL, a receiver\'s live view', function () {
     expect(v.a).to.equal(undefined);
     expect(Object.keys(v)).to.eql(['b']);
     expect(r.liveScopeFor('bidder', 'paired', data).version.a).to.equal('derived');
+  });
+
+  describe('an element labeled in place after the view was made', function () {
+    const OTHER = 'https://terms.example/view-other.txt';
+    const allowed = (terms) => terms.every((t) => t === T);
+    const has = (value, text) => JSON.stringify(value).includes(text);
+
+    it('hides what a view kept of the element reads', function () {
+      const data = { device: { ua: 'ua', ext: {} } };
+      const v = liveViews(allowed).viewOf(data);
+      const kept = v.device;
+      mergeDeep(data, { device: { tdl: [OTHER], ext: { vendorDeviceId: 'secret' } } });
+      expect(v.device).to.equal(undefined);
+      expect(has(kept, 'secret')).to.equal(false);
+      expect(Object.keys(kept)).to.eql([]);
+      expect(kept.ua).to.equal(undefined);
+    });
+
+    it('hides what a view kept below the element reads', function () {
+      const data = { user: { data: [{ name: 'p', segment: [{ id: 's1' }] }] } };
+      const v = liveViews(allowed).viewOf(data);
+      const segments = v.user.data[0].segment;
+      mergeDeep(data.user.data[0], { tdl: [OTHER] });
+      data.user.data[0].segment.push({ id: 'later' });
+      expect(v.user.data.length).to.equal(0);
+      expect(segments.length).to.equal(0);
+      expect(has(segments, 'later')).to.equal(false);
+    });
+
+    it('takes no write through such a view', function () {
+      const data = { device: { ua: 'ua' } };
+      const v = liveViews(allowed).viewOf(data);
+      const kept = v.device;
+      data.device.tdl = [OTHER];
+      kept.ua = 'mine';
+      delete kept.tdl;
+      expect(data.device).to.eql({ ua: 'ua', tdl: [OTHER] });
+    });
+
+    it('still reads an element paired for the receiver', function () {
+      const data = { device: { ua: 'ua' } };
+      const v = liveViews(allowed).viewOf(data);
+      const kept = v.device;
+      data.device.tdl = [T];
+      expect(kept.ua).to.equal('ua');
+      expect(coreObjectOf(kept)).to.equal(data.device);
+    });
   });
 });

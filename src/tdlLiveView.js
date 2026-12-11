@@ -133,15 +133,29 @@ export function liveViews(allowed) {
     }
   };
 
+  // Whether a view's object, or an element on its path from the object the
+  // receiver was handed, is now an element the receiver may not have, as where
+  // core labels it in place after the view was made. Such a view reads as
+  // empty and takes no write.
+  const cut = (state) => {
+    for (let at = state; at !== null; at = at.up) {
+      if (withheld(at.real)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
   // What the receiver reads at `key` of core's object: nothing where it is a
   // value derived from terms the receiver may not have or an element it may
   // not have, its own value where it gets one, and otherwise the value, as a
   // view where it is a list or object.
   const hidden = {};
-  // The receiver's view of a value read from core's data, made where it is a
-  // list or object, or `hidden` where it is an element the receiver may not
-  // have. A view made before is found first.
-  const viewedHere = (value) => {
+  // The receiver's view of a value read from core's data through the view
+  // whose state is `up`, made where it is a list or object, or `hidden` where
+  // it is an element the receiver may not have. A view made before is found
+  // first.
+  const viewedHere = (value, up) => {
     if (value === null || typeof value !== 'object') {
       return value;
     }
@@ -152,7 +166,7 @@ export function liveViews(allowed) {
     if (made !== undefined) {
       return made;
     }
-    return isContainer(value) ? viewOf(value) : value;
+    return isContainer(value) ? viewOf(value, up) : value;
   };
   // Whether the value at `key` of core's object was derived from terms the
   // receiver may not have.
@@ -160,7 +174,8 @@ export function liveViews(allowed) {
     const standIn = childAt(source, key, notDerived);
     return standIn !== NOT_DERIVED && withheld(standIn);
   };
-  const childOf = (real, source, key, own) => {
+  const childOf = (state, key) => {
+    const { real, source, own } = state;
     if (typeof key === 'symbol') {
       return Reflect.get(real, key);
     }
@@ -170,7 +185,7 @@ export function liveViews(allowed) {
     if (derivedHidden(source, key)) {
       return hidden;
     }
-    return viewedHere(read(real, key));
+    return viewedHere(read(real, key), state);
   };
   // Whether the receiver may not read `key` of core's object, with no view made.
   const hiddenAt = (real, source, key, own) => {
@@ -318,15 +333,21 @@ export function liveViews(allowed) {
   // Proxy and one target.
   const objectHandler = {
     get(target, key) {
-      const { real, source, own } = target.s;
+      const state = target.s;
       if (key === REAL) {
-        return real;
+        return state.real;
       }
-      const value = childOf(real, source, key, own);
+      if (cut(state)) {
+        return undefined;
+      }
+      const value = childOf(state, key);
       return value === hidden ? undefined : value;
     },
     set(target, key, value) {
       const { real, own } = target.s;
+      if (cut(target.s)) {
+        return true;
+      }
       if (own != null && own.has(key)) {
         own.delete(key);
       }
@@ -334,14 +355,14 @@ export function liveViews(allowed) {
     },
     has(target, key) {
       const { real, source, own } = target.s;
-      if (!Reflect.has(real, key)) {
+      if (cut(target.s) || !Reflect.has(real, key)) {
         return false;
       }
       return typeof key === 'symbol' || !Object.prototype.hasOwnProperty.call(real, key) || !hiddenAt(real, source, key, own);
     },
     deleteProperty(target, key) {
       const { real, source, own } = target.s;
-      if (typeof key !== 'symbol' && hiddenAt(real, source, key, own)) {
+      if (cut(target.s) || (typeof key !== 'symbol' && hiddenAt(real, source, key, own))) {
         return true;
       }
       if (own != null) {
@@ -351,6 +372,9 @@ export function liveViews(allowed) {
     },
     ownKeys(target) {
       const { real, source, own } = target.s;
+      if (cut(target.s)) {
+        return [];
+      }
       const keys = Reflect.ownKeys(real);
       const shown = [];
       for (let i = 0; i < keys.length; i++) {
@@ -362,8 +386,11 @@ export function liveViews(allowed) {
       return shown;
     },
     getOwnPropertyDescriptor(target, key) {
-      const { real, source, own } = target.s;
-      const descriptor = Reflect.getOwnPropertyDescriptor(real, key);
+      const state = target.s;
+      if (cut(state)) {
+        return undefined;
+      }
+      const descriptor = Reflect.getOwnPropertyDescriptor(state.real, key);
       if (descriptor === undefined) {
         return undefined;
       }
@@ -371,7 +398,7 @@ export function liveViews(allowed) {
       if (typeof key === 'symbol') {
         return descriptor;
       }
-      const value = childOf(real, source, key, own);
+      const value = childOf(state, key);
       if (value === hidden) {
         return undefined;
       }
@@ -379,7 +406,7 @@ export function liveViews(allowed) {
     },
     defineProperty(target, key, descriptor) {
       const { real, source, own } = target.s;
-      if (typeof key !== 'symbol' && hiddenAt(real, source, key, own)) {
+      if (cut(target.s) || (typeof key !== 'symbol' && hiddenAt(real, source, key, own))) {
         return true;
       }
       const given = Object.assign({}, descriptor);
@@ -418,26 +445,33 @@ export function liveViews(allowed) {
   };
   const listHandler = {
     get(target, key) {
-      const real = target.s.real;
+      const state = target.s;
+      const real = state.real;
       if (key === REAL) {
         return real;
       }
-      if (key === 'length') {
-        return lengthOf(real, visible(real));
-      }
       const index = asIndex(key);
-      if (index === -1) {
+      if (index === -1 && key !== 'length') {
         return Reflect.get(real, key);
+      }
+      if (cut(state)) {
+        return index === -1 ? 0 : undefined;
+      }
+      if (index === -1) {
+        return lengthOf(real, visible(real));
       }
       const places = visible(real);
       if (index >= lengthOf(real, places)) {
         return undefined;
       }
-      const value = viewedHere(real[placeOf(real, places, index)]);
+      const value = viewedHere(real[placeOf(real, places, index)], state);
       return value === hidden ? undefined : value;
     },
     set(target, key, value) {
       const real = target.s.real;
+      if (cut(target.s)) {
+        return true;
+      }
       if (key === 'length') {
         return setLength(real, value);
       }
@@ -455,12 +489,18 @@ export function liveViews(allowed) {
       if (index === -1) {
         return Reflect.has(real, key);
       }
+      if (cut(target.s)) {
+        return false;
+      }
       const places = visible(real);
       return index < lengthOf(real, places) && placeOf(real, places, index) in real;
     },
     deleteProperty(target, key) {
       const real = target.s.real;
       const index = asIndex(key);
+      if (cut(target.s)) {
+        return true;
+      }
       if (index === -1) {
         return Reflect.deleteProperty(real, key);
       }
@@ -472,6 +512,9 @@ export function liveViews(allowed) {
     },
     ownKeys(target) {
       const real = target.s.real;
+      if (cut(target.s)) {
+        return ['length'];
+      }
       const places = visible(real);
       const keys = [];
       const length = lengthOf(real, places);
@@ -489,9 +532,14 @@ export function liveViews(allowed) {
       return keys;
     },
     getOwnPropertyDescriptor(target, key) {
-      const real = target.s.real;
+      const state = target.s;
+      const real = state.real;
+      const gone = cut(state);
       if (key === 'length') {
-        return { value: lengthOf(real, visible(real)), writable: true, enumerable: false, configurable: false };
+        return { value: gone ? 0 : lengthOf(real, visible(real)), writable: true, enumerable: false, configurable: false };
+      }
+      if (gone) {
+        return undefined;
       }
       const index = asIndex(key);
       if (index === -1) {
@@ -506,11 +554,14 @@ export function liveViews(allowed) {
       if (index >= lengthOf(real, places) || !(at in real)) {
         return undefined;
       }
-      const value = viewedHere(real[at]);
+      const value = viewedHere(real[at], state);
       return { value: value === hidden ? undefined : value, writable: true, enumerable: true, configurable: true };
     },
     defineProperty(target, key, descriptor) {
       const real = target.s.real;
+      if (cut(target.s)) {
+        return true;
+      }
       if (key === 'length') {
         return 'value' in descriptor ? setLength(real, descriptor.value) : true;
       }
@@ -538,9 +589,11 @@ export function liveViews(allowed) {
    * have, and otherwise the receiver's one view of it.
    *
    * @param {*} data core's data, or a view of it
+   * @param {Object} [up] the state of the view `data` was read through, for a
+   *        view made below the one the receiver was handed
    * @returns {*}
    */
-  function viewOf(data) {
+  function viewOf(data, up = null) {
     const real = coreObjectOf(data);
     if (!isContainer(real)) {
       return real;
@@ -551,7 +604,7 @@ export function liveViews(allowed) {
     let view = views.get(real);
     if (view === undefined) {
       const list = Array.isArray(real);
-      const state = { real, source: labelsOfProxy.get(real) ?? real, own: list ? null : ownValues(real) };
+      const state = { real, source: labelsOfProxy.get(real) ?? real, own: list ? null : ownValues(real), up };
       // The target holds the view's state, which the view never reports, and
       // is a list for a list, so the view is one.
       let target;
@@ -567,5 +620,5 @@ export function liveViews(allowed) {
     return view;
   }
 
-  return { viewOf, resolve };
+  return { viewOf: (data) => viewOf(data), resolve };
 }
