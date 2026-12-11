@@ -2637,9 +2637,9 @@ describe('TDL routes between modules', function () {
           });
           targeting.setTargetingForGPT('slot');
           const keys = Object.keys(slot.targeting).sort();
-          // The top bid keeps the targeting that isn't made from its price.
-          expect(keys).to.include('hb_bidder_tdlRouteA');
-          expect(keys).to.include('hb_adid_tdlRouteA');
+          // The top bid was chosen from the bidder's two by price, so its own
+          // keys carry the same terms as the rank.
+          expect(keys.includes('hb_adid_tdlRouteA')).to.equal(keys.some((key) => key.endsWith('_tdlm2')));
           return keys.some((key) => key.endsWith('_tdlm2'));
         }, ['tdlRouteA']);
       });
@@ -2848,9 +2848,14 @@ describe('TDL routes between modules', function () {
       });
     });
 
-    // The sixth round.
+    // The sixth round: a format copied out of a labeled banner, item by item,
+    // and the winner of an ad unit chosen by comparing prices.
     describe('the sixth round', function () {
+      beforeEach(function () {
+        enableGpt();
+      });
       afterEach(function () {
+        disableGpt();
         extraBids = [];
         resetCurrency();
       });
@@ -2877,6 +2882,42 @@ describe('TDL routes between modules', function () {
           expect(seen('tdlRouteA').includes('300')).to.equal(decided);
           return seen('tdlRouteA').includes('728');
         });
+      });
+
+      // A bidder's two bids, converted under labeled rates. The one that wins
+      // the ad unit is chosen by comparing their prices, so the top-level keys
+      // carry the terms of both, and so do the bidder's own keys.
+      describe('the winner of an ad unit, chosen by comparing prices converted under labeled rates, on the page\'s GPT ad slots', function () {
+        route('adserver:gam', async (terms) => {
+          const slot = makeSlot({ code: 'slot', divId: 'slot' });
+          resetCurrency();
+          bidCurrency = 'EUR';
+          extraBids = [{ cpm: 2 }];
+          await auctionWith({
+            meta: plainMeta,
+            adUnits: [plainUnit({ bids: [{ bidder: 'tdlRouteA', params: {} }] })],
+            settings: {
+              currency: { adServerCurrency: 'USD', rates: { USD: { EUR: 0.5 } }, ext: { tdl: [terms] } },
+              multibid: [],
+            },
+          });
+          targeting.setTargetingForGPT('slot');
+          const keys = Object.keys(slot.targeting).sort();
+          const winnerKeys = ['hb_adid', 'hb_bidder', 'hb_format', 'hb_pb', 'hb_size'];
+          const bidderKeys = winnerKeys.map((key) => `${key}_tdlRouteA`);
+          const arrived = winnerKeys.filter((key) => keys.includes(key));
+          // The top-level keys and the bidder's own keys arrive together, whole,
+          // or not at all.
+          expect([0, winnerKeys.length]).to.include(arrived.length);
+          expect(bidderKeys.filter((key) => keys.includes(key)).length).to.equal(arrived.length);
+          if (arrived.length === 0) {
+            // What the unpaired slot gets.
+            expect(keys).to.deep.equal(['hb_ver']);
+          } else {
+            expect(slot.targeting.hb_pb).to.deep.equal(['4.00']);
+          }
+          return arrived.length > 0;
+        }, ['tdlRouteA']);
       });
     });
   });

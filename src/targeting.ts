@@ -91,6 +91,56 @@ function labelFromBids(flatTargeting, bids) {
   });
 }
 
+// The terms of a bid's price as it is compared with others to choose one: those
+// of its cpm and of its desirability.
+const priceTerms = (bid) => [...derivedTermsOf(bid, 'cpm'), ...derivedTermsOf(bid, 'desirability')];
+
+/**
+ * Labels the targeting of each bid chosen by comparing prices with the terms of
+ * every price compared, so it is left out for a receiver that may not have
+ * them. The ad unit's top-level keys come from the bid that won against every
+ * other bid on the ad unit. A bidder's own keys come from its bid that won
+ * against its other bids there, and from a bid kept against other bidders'
+ * where a bid limit keeps only some.
+ *
+ * @param flatTargeting the targeting by ad unit, labeled in place
+ * @param pool the bids compared, before any was chosen
+ * @param winners the bid that won each ad unit
+ * @param included the bids whose own keys were added
+ * @param bidLimit the bid limit, by ad unit or for all
+ */
+function labelFromComparison(flatTargeting, pool, winners, included, bidLimit) {
+  const ownerOf = (bid) => bid.originalBidder ?? bid.bidderCode;
+  const comparedOn = (code) => pool.filter((bid) => bid.adUnitCode === code);
+  const termsOfAll = (bids) => Array.from(new Set<string>(bids.flatMap(priceTerms)));
+  const label = (values, keys, terms) => {
+    if (terms.length === 0) return;
+    keys.forEach((key) => {
+      if (values[key] != null) labelDerived(values, key, terms);
+    });
+  };
+  winners.forEach((winner) => {
+    const values = flatTargeting[winner.adUnitCode];
+    const compared = comparedOn(winner.adUnitCode);
+    if (values == null || winner.adserverTargeting == null || compared.length < 2) return;
+    const keys = Object.keys(winner.adserverTargeting).flatMap((key) => [
+      key.substring(0, MAX_DFP_KEYLENGTH),
+      ...(key === TARGETING_KEYS.DEAL ? [`${key}_${winner.bidderCode}`.substring(0, MAX_DFP_KEYLENGTH)] : []),
+    ]);
+    label(values, keys, termsOfAll(compared));
+  });
+  included.forEach((bid) => {
+    const values = flatTargeting[bid.adUnitCode];
+    if (values == null || bid.adserverTargeting == null) return;
+    const compared = comparedOn(bid.adUnitCode);
+    const own = compared.filter((other) => ownerOf(other) === ownerOf(bid));
+    const limit = typeof bidLimit === 'object' ? bidLimit?.[bid.adUnitCode] : bidLimit;
+    const limited = limit > 0 && new Set(compared.map(ownerOf)).size > limit;
+    const terms = termsOfAll([...(own.length > 1 ? own : []), ...(limited ? compared : [])]);
+    label(values, Object.keys(bid.adserverTargeting).map((key) => `${key}_${bid.bidderCode}`.substring(0, MAX_DFP_KEYLENGTH)), terms);
+  });
+}
+
 const CFG_ALLOW_TARGETING_KEYS = `targetingControls.allowTargetingKeys`;
 const CFG_ADD_TARGETING_KEYS = `targetingControls.addTargetingKeys`;
 const TARGETING_KEY_CONFIGURATION_ERROR_MSG = `Only one of "${CFG_ALLOW_TARGETING_KEYS}" or "${CFG_ADD_TARGETING_KEYS}" can be set`;
@@ -603,7 +653,7 @@ export function newTargeting(auctionManager) {
       updatePBTargetingKeys(adUnitCode);
     });
 
-    return { targeting: targetingLevels, targetedAdIdsByAdUnit };
+    return { targeting: targetingLevels, targetedAdIdsByAdUnit, winners, includedBids };
   }
 
   /**
@@ -617,12 +667,14 @@ export function newTargeting(auctionManager) {
    * @param [winSorter = highestDesirabilityFirst] - sorter method
    */
   function computeAllTargeting(adUnitCode?: AdUnitCode | AdUnitCode[], bidLimit?: number, bidsReceived?: Bid[], winReducer = getHighestDesirability, winSorter = highestDesirabilityFirst): { flatTargeting: ByAdUnit<TargetingValues>, targetedAdIdsByAdUnit: ByAdUnit<Set<string>> } {
-    bidsReceived ||= getBidsReceived(winReducer, winSorter);
+    // The bids compared, before any was chosen, for the labels of the bids chosen.
+    const pool = bidsReceived ?? getUsableBids();
+    bidsReceived ||= getHighestCpmBidsFromBidPool(pool, winReducer, undefined, undefined, winSorter);
     const adUnitCodes = getAdUnitCodes(adUnitCode);
     const adUnitBidLimit = getAdUnitBidLimitMap(adUnitCodes, bidLimit);
     const { customKeysByUnit, filteredBids } = getfilteredBidsAndCustomKeys(adUnitCodes, bidsReceived);
     const bidsSorted = getHighestCpmBidsFromBidPool(filteredBids, winReducer, adUnitBidLimit, undefined, winSorter);
-    let { targeting, targetedAdIdsByAdUnit } = getTargetingLevels(bidsSorted, customKeysByUnit, adUnitCodes, winReducer, winSorter);
+    let { targeting, targetedAdIdsByAdUnit, winners, includedBids } = getTargetingLevels(bidsSorted, customKeysByUnit, adUnitCodes, winReducer, winSorter);
 
     const defaultKeys = Object.keys(Object.assign({}, DEFAULT_TARGETING_KEYS));
     let allowedKeys = config.getConfig(CFG_ALLOW_TARGETING_KEYS);
@@ -659,6 +711,7 @@ export function newTargeting(auctionManager) {
       }
     });
     labelFromBids(flatTargeting, filteredBids);
+    labelFromComparison(flatTargeting, pool, winners, includedBids, adUnitBidLimit);
 
     return { flatTargeting, targetedAdIdsByAdUnit };
   }
@@ -826,7 +879,13 @@ export function newTargeting(auctionManager) {
   }
 
   function getBidsReceived(winReducer = getOldestHighestCpmBid, winSorter = undefined, bidEligibility: (bid: Bid) => boolean = () => true) {
-    const bidsReceived = auctionManager.getBidsReceived().reduce((bids, bid) => {
+    return getHighestCpmBidsFromBidPool(getUsableBids(bidEligibility), winReducer, undefined, undefined, winSorter);
+  }
+
+  // The bids received that targeting may use, before one is chosen for each
+  // bidder on each ad unit.
+  function getUsableBids(bidEligibility: (bid: Bid) => boolean = () => true) {
+    return auctionManager.getBidsReceived().reduce((bids, bid) => {
       const bidCacheEnabled = config.getConfig('useBidCache');
       const filterFunction = config.getConfig('bidCacheFilterFunction');
       const isBidFromLastAuction = latestAuctionForAdUnit[bid.adUnitCode] === bid.auctionId;
@@ -841,8 +900,6 @@ export function newTargeting(auctionManager) {
 
       return bids;
     }, []);
-
-    return getHighestCpmBidsFromBidPool(bidsReceived, winReducer, undefined, undefined, winSorter);
   }
 
   /**
