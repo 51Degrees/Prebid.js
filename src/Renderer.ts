@@ -279,6 +279,18 @@ export function renderedBidFor(renderer: unknown, bid: any) {
   return renderedVersion(bid, renderer != null && typeof renderer === 'object' && fromBidders.has(renderer) && !fromPublisher.has(renderer)) ?? {};
 }
 
+// The write scope a renderer is handed the bid it renders in, which core sets
+// at load, see `src/tdlControl.js`. Without the rule it is handed the bid.
+type RenderedScope = { version: any, mergeBack: () => void };
+let renderedScope: (bid: any, fromBidder: boolean) => RenderedScope = (bid) => ({ version: bid, mergeBack() {} });
+
+/**
+ * Sets the write scope a renderer is handed the bid it renders in.
+ */
+export function scopeRenderedBidsWith(scope: (bid: any, fromBidder: boolean) => RenderedScope) {
+  renderedScope = scope;
+}
+
 /**
  * Render the bid returned by the adapter
  * @param renderer Renderer object installed by adapter
@@ -286,16 +298,33 @@ export function renderedBidFor(renderer: unknown, bid: any) {
  * @param doc context document of bid
  */
 export function executeRenderer(renderer: Renderer, bid: any, doc?: Document): Promise<void> {
-  const handed = renderedBidFor(renderer, bid);
-  let docContext = null;
-  if (renderer.config && renderer.config.documentResolver) {
-    docContext = renderer.config.documentResolver(handed, document, doc);// a user provided callback, which should return a Document, and expect the parameters; bid, sourceDocument, renderDocument
+  // The renderer is handed the bid itself where it may have all of it, as
+  // without the rule. Where it is handed a copy, what it writes to the parts it
+  // can see is taken back into the bid as the call returns, and again once the
+  // render has run, for a render queued until the renderer's script loads.
+  const scope = renderedScope(bid, renderer != null && typeof renderer === 'object' && fromBidders.has(renderer) && !fromPublisher.has(renderer));
+  const handed = scope.version ?? {};
+  let rendered;
+  try {
+    let docContext = null;
+    if (renderer.config && renderer.config.documentResolver) {
+      docContext = renderer.config.documentResolver(handed, document, doc);// a user provided callback, which should return a Document, and expect the parameters; bid, sourceDocument, renderDocument
+    }
+    if (!docContext) {
+      docContext = document;
+    }
+    renderer.documentContext = docContext;
+    rendered = renderer.render(handed, renderer.documentContext);
+  } finally {
+    scope.mergeBack();
   }
-  if (!docContext) {
-    docContext = document;
-  }
-  renderer.documentContext = docContext;
-  return PbPromise.resolve(renderer.render(handed, renderer.documentContext));
+  return PbPromise.resolve(rendered).then((result) => {
+    scope.mergeBack();
+    return result;
+  }, (error) => {
+    scope.mergeBack();
+    throw error;
+  });
 }
 
 function isRendererPreferredFromAdUnit(adUnitCode: AdUnitCode) {

@@ -1210,11 +1210,34 @@ export function bidderVersionOf<T>(bidder: string, value: T): T {
   return callbackVersion(bidder, value) as T;
 }
 
+// How a bidder's callback is handed its parameter and how what it writes there
+// is taken back: the bidder's own write scope under the TDL rule, which core
+// sets at load. Without the rule the callback is handed the parameter itself.
+type CallbackScope = { version: unknown, mergeBack: () => void };
+let callbackScope: (bidder: string, param: unknown) => CallbackScope = (bidder, param) => ({ version: param, mergeBack() {} });
+
+/**
+ * Sets the write scope a bidder's callbacks are handed their parameter in, see
+ * `src/tdlControl.js`.
+ */
+export function scopeCallbacksWith(scope: (bidder: string, param: unknown) => CallbackScope) {
+  callbackScope = scope;
+}
+
+// A callback is handed the parameter itself where the bidder may have all of
+// it, as without the rule. Where it is handed a copy, what it writes to the
+// parts it can see before it returns is taken back into the parameter, as a
+// bidder that fills its price macro in the creative in onBidWon expects.
 function tryCallBidderMethod(bidder, method, param) {
   if (param?.source !== S2S.SRC) {
     const target = getBidderMethod(bidder, method);
     if (target != null) {
-      invokeBidderMethod(bidder, method, ...target, callbackVersion(bidder, param));
+      const scope = callbackScope(bidder, param);
+      try {
+        invokeBidderMethod(bidder, method, ...target, scope.version);
+      } finally {
+        scope.mergeBack();
+      }
     }
   }
 }

@@ -118,21 +118,29 @@ export function derivedTermsIn(node) {
 // kept by the object that holds it and its key, with what makes a receiver's
 // own from whether the receiver may have what was created under some terms.
 const perReceiver = new WeakMap();
+// Whether a receiver needs its own value, by object and then key.
+const ownNeeds = new WeakMap();
 // Whether any object holds one, so a pass skips looking where the page has none.
 let binding = false;
 
 /**
- * Records that each receiver handed `container` gets its own value at `key`,
- * made by `make`, in place of the value there. A receiver's version of data
- * that holds `container` then always copies it, to hold that value.
+ * Records that a receiver handed `container` gets its own value at `key`,
+ * made by `make`, in place of the value there, where `needs` says the value
+ * there would give it what it may not have, or hold back what it may. A
+ * receiver's version of data that holds `container` copies it then, to hold
+ * that value, and only then. Any other receiver gets `container` itself, as it
+ * would without the rule.
  *
  * @param {Object} container the object that holds the value
  * @param {string} key the value's key
  * @param {function(function(string[]): boolean): *} make makes a receiver's own
  *        value from whether the receiver may have what was created under some
  *        terms
+ * @param {function(function(string[]): boolean): boolean} [needs] whether a
+ *        receiver needs its own value, from the same, read at each hand-off.
+ *        Where it isn't given, every receiver does.
  */
-export function ownForEachReceiver(container, key, make) {
+export function ownForEachReceiver(container, key, make, needs = () => true) {
   if (container == null || typeof container !== 'object' || typeof make !== 'function') {
     return;
   }
@@ -140,7 +148,32 @@ export function ownForEachReceiver(container, key, make) {
     perReceiver.set(container, new Map());
   }
   perReceiver.get(container).set(key, make);
+  if (!ownNeeds.has(container)) {
+    ownNeeds.set(container, new Map());
+  }
+  ownNeeds.get(container).set(key, needs);
   binding = true;
+}
+
+/**
+ * Whether a receiver needs its own value of any key of `container` that each
+ * receiver can get its own of.
+ *
+ * @param {*} container the object
+ * @param {function(string[]): boolean} allowed whether the receiver may have
+ *        what was created under some terms
+ * @returns {boolean}
+ */
+export function ownNeededBy(container, allowed) {
+  const owned = ownedByEachReceiver(container);
+  if (owned == null) {
+    return false;
+  }
+  const needs = ownNeeds.get(container);
+  return Array.from(owned.keys()).some((key) => {
+    const check = needs?.get(key);
+    return typeof check !== 'function' || check(allowed) !== false;
+  });
 }
 
 /**

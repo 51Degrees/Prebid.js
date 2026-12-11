@@ -171,6 +171,42 @@ registerBidder({
     .map((method) => [method, (handed) => { called[method] = JSON.stringify(handed); }])),
 });
 
+// A bidder that bids, and whose callbacks write to what core hands them, as a
+// bidder fills its price macro in the creative in onBidWon (deltaprojects) or
+// marks a bid it has reported. Each callback records what it was handed.
+const WRITES = 'tdlRouteWrites';
+const wrote = {};
+let writesMeta = null;
+let writesRenderer = null;
+registerBidder({
+  code: WRITES,
+  isBidRequestValid: () => true,
+  buildRequests: (bids) => (writesMeta != null ? [{ method: 'POST', url: 'https://bidder-w.example/bid', data: '{}', bids }] : []),
+  interpretResponse: (response, request) => request.bids.map((bid) => ({
+    requestId: bid.bidId,
+    cpm: 1,
+    currency: 'USD',
+    width: 300,
+    height: 250,
+    ad: '<div>price=${AUCTION_PRICE:B64}</div>',
+    ttl: 60,
+    creativeId: 'creative',
+    netRevenue: true,
+    mediaType: 'banner',
+    meta: writesMeta,
+    ...(writesRenderer != null ? { renderer: writesRenderer } : {}),
+  })),
+  ...Object.fromEntries(['onBidWon', 'onTimeout', 'onSetTargeting', 'onBidderError', 'onBidBillable', 'onBidViewable', 'onAdRenderSucceeded', 'onIntervention']
+    .map((method) => [method, (handed) => {
+      wrote[method] = handed;
+      const target = Array.isArray(handed) ? handed[0] : (handed.bidderRequest ?? handed.bid ?? handed);
+      target.written = method;
+      if (method === 'onBidWon') {
+        handed.ad = handed.ad.replace('${AUCTION_PRICE:B64}', 'won');
+      }
+    }])),
+});
+
 // The global as a module keeps it from load, as the build binds it (the
 // plugin puts exactly this call in place of the module's getGlobal import).
 const keeper = bindReads({ components: [['bidder', 'keeper']] });
@@ -1052,6 +1088,222 @@ describe('TDL routes between modules', function () {
           expect(called[method]).to.be.a('string');
           return called[method].includes('labeled.example');
         });
+      });
+    });
+  });
+
+  // Writes a bidder callback, a renderer or an RTD event handler makes to what
+  // it is handed. Upstream hands each the object core holds, so a write lands
+  // where core and the creative read it, as deltaprojects and mgid fill their
+  // price macro in the creative in onBidWon, and geoedge, humansecurity and
+  // symitri change the creative in onBidResponseEvent. With nothing labeled,
+  // each is handed the object itself, also a bid the currency module
+  // converted. With labeled data, a receiver handed a copy has its writes to
+  // what it can see taken back into the object, and gets nothing labeled it
+  // isn't paired for.
+  describe('writes to what a bidder callback, a renderer or an RTD event handler is handed', function () {
+    let unit = 0;
+    const plainMeta = () => ({ advertiserDomains: ['plain.example'], mediaType: 'banner' });
+    const labeledMeta = (terms) => labeled(terms, { advertiserDomains: ['labeled.example'], mediaType: 'banner' });
+    afterEach(function () {
+      writesMeta = null;
+      writesRenderer = null;
+      resetCurrency();
+    });
+    // A whole auction with Prebid.js's own modules on, the currency module
+    // among them, the bidder answering with one bid with the meta given.
+    // Answers the bid core holds.
+    async function auctionFor(meta, { adUnit = {} } = {}) {
+      writesMeta = meta;
+      server.respondWith('POST', 'https://bidder-w.example/bid', [200, { 'Content-Type': 'application/json' }, '{}']);
+      config.setConfig(MODULES_ON);
+      const code = `writes${++unit}`;
+      const adUnits = [{ code, mediaTypes: { banner: { sizes: [[300, 250]] } }, bids: [{ bidder: WRITES, params: {} }], ...adUnit }];
+      const done = new Promise((resolve) => getGlobal().requestBids({ adUnits, timeout: 1000, bidsBackHandler: resolve }));
+      for (let i = 0; i < 20; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        server.respond();
+      }
+      await done;
+      writesMeta = null;
+      const bid = auctionManager.getBidsReceived().find((received) => received.adUnitCode === code);
+      expect(bid, 'the bid').to.not.equal(undefined);
+      expect(typeof bid.getCpmInNewCurrency).to.equal('function');
+      return bid;
+    }
+    // Each callback, what upstream hands it (`real`) and what it was handed.
+    const CALLBACKS = {
+      onBidWon: (bid) => {
+        adapterManager.callBidWonBidder(WRITES, bid, []);
+        return { real: bid, handed: wrote.onBidWon };
+      },
+      onSetTargeting: (bid) => {
+        adapterManager.callSetTargetingBidder(WRITES, bid);
+        return { real: bid, handed: wrote.onSetTargeting };
+      },
+      onBidViewable: (bid) => {
+        adapterManager.callBidViewableBidder(WRITES, bid);
+        return { real: bid, handed: wrote.onBidViewable };
+      },
+      onBidBillable: (bid) => {
+        adapterManager.triggerBilling(bid);
+        return { real: bid, handed: wrote.onBidBillable };
+      },
+      onAdRenderSucceeded: (bid) => {
+        adapterManager.callAdRenderSucceededBidder(WRITES, bid);
+        return { real: bid, handed: wrote.onAdRenderSucceeded };
+      },
+      onIntervention: (bid) => {
+        adapterManager.callOnInterventionBidder(WRITES, bid, { reason: 'test' });
+        return { real: bid, handed: wrote.onIntervention?.bid };
+      },
+      onTimeout: (bid, terms) => {
+        const timedOut = { bidder: WRITES, adUnitCode: bid.adUnitCode, ortb2: { user: { ext: { eids: [terms ? eidOf(terms, 'labeled.example') : { source: 'plain.example', uids: [{ id: 'p' }] }] } } } };
+        adapterManager.callTimedOutBidders([], [timedOut], 1000);
+        return { real: timedOut, handed: wrote.onTimeout?.[0] };
+      },
+      onBidderError: (bid, terms) => {
+        const bidderRequest = { bidderCode: WRITES, ortb2: { user: { ext: { eids: [terms ? eidOf(terms, 'labeled.example') : { source: 'plain.example', uids: [{ id: 'p' }] }] } } } };
+        adapterManager.callBidderError(WRITES, { status: 500 }, bidderRequest);
+        return { real: bidderRequest, handed: wrote.onBidderError?.bidderRequest };
+      },
+    };
+    const landed = (method, real) => {
+      expect(real.written, `${method} wrote`).to.equal(method);
+      if (method === 'onBidWon') {
+        expect(real.ad).to.equal('<div>price=won</div>');
+      }
+    };
+    Object.entries(CALLBACKS).forEach(([method, call]) => {
+      describe(`the bidder's ${method}`, function () {
+        it('is handed the object itself where nothing is labeled, and its write lands', async function () {
+          const bid = await auctionFor(plainMeta());
+          Object.keys(wrote).forEach((key) => delete wrote[key]);
+          const { real, handed } = call(bid);
+          expect(handed === real, 'the object itself').to.equal(true);
+          landed(method, real);
+        });
+        route(WRITES, async (terms) => {
+          const bid = await auctionFor(labeledMeta(terms));
+          Object.keys(wrote).forEach((key) => delete wrote[key]);
+          const { real, handed } = call(bid, terms);
+          expect(handed, 'handed').to.be.an('object');
+          landed(method, real);
+          // The labeled element stays in the object core holds.
+          expect(JSON.stringify(real)).to.include('labeled.example');
+          return JSON.stringify(handed).includes('labeled.example');
+        });
+      });
+    });
+
+    // A renderer the bidder supplied on its bid is handed the bidder's version.
+    describe('a renderer the bidder supplied', function () {
+      let given;
+      const renderer = () => ({
+        renderNow: true,
+        config: {},
+        render: (bid) => {
+          given = bid;
+          bid.rendererWrote = true;
+        },
+      });
+      const render = async (bid) => {
+        given = null;
+        doRender({ renderFn: () => {}, resizeFn: () => {}, bidResponse: bid, options: {}, doc: document });
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        expect(given, 'rendered').to.not.equal(null);
+      };
+      it('is handed the bid itself where nothing is labeled, and its write lands', async function () {
+        writesRenderer = renderer();
+        const bid = await auctionFor(plainMeta());
+        await render(bid);
+        expect(given === bid, 'the bid itself').to.equal(true);
+        expect(bid.rendererWrote).to.equal(true);
+      });
+      route(WRITES, async (terms) => {
+        writesRenderer = renderer();
+        const bid = await auctionFor(labeledMeta(terms));
+        await render(bid);
+        expect(bid.rendererWrote).to.equal(true);
+        expect(JSON.stringify(bid.meta)).to.include('labeled.example');
+        return JSON.stringify(given).includes('labeled.example');
+      });
+    });
+
+    // A renderer from the ad unit isn't one receiver's, so it is handed the bid
+    // with every labeled element left out.
+    describe('a renderer from the ad unit', function () {
+      let given;
+      const adUnit = () => ({
+        renderer: {
+          render: (bid) => {
+            given = bid;
+            bid.rendererWrote = true;
+          },
+        },
+      });
+      const render = async (bid) => {
+        given = null;
+        doRender({ renderFn: () => {}, resizeFn: () => {}, bidResponse: bid, options: {}, doc: document });
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        expect(given, 'rendered').to.not.equal(null);
+      };
+      it('is handed the bid itself where nothing is labeled, and its write lands', async function () {
+        const bid = await auctionFor(plainMeta(), { adUnit: adUnit() });
+        await render(bid);
+        expect(given === bid, 'the bid itself').to.equal(true);
+        expect(bid.rendererWrote).to.equal(true);
+      });
+      [...WITHHELD, BOTH].forEach((outcome) => {
+        it(`is handed nothing labeled, and its write lands, where ${outcome}`, async function () {
+          const terms = tdlVerify(sandbox, WRITES, outcome);
+          const bid = await auctionFor(labeledMeta(terms), { adUnit: adUnit() });
+          await render(bid);
+          expect(bid.rendererWrote).to.equal(true);
+          expect(JSON.stringify(bid.meta)).to.include('labeled.example');
+          expect(JSON.stringify(given)).to.not.include('labeled.example');
+        });
+      });
+    });
+
+    // An RTD submodule's onBidResponseEvent that wraps the creative, as
+    // geoedge, humansecurity and symitri do.
+    describe('an RTD submodule\'s onBidResponseEvent', function () {
+      let given;
+      const probe = {
+        name: 'tdlRouteWrap',
+        init: () => true,
+        onBidResponseEvent: (bid) => {
+          if (bid?.bidderCode === WRITES) {
+            given = bid;
+            bid.ad = `<div class="wrapped">${bid.ad}</div>`;
+          }
+        },
+      };
+      before(function () {
+        rtdModule.attachRealTimeDataProvider(probe);
+      });
+      after(function () {
+        rtdModule.detachRealTimeDataProvider(probe);
+      });
+      const start = () => {
+        given = null;
+        config.setConfig({ realTimeData: { auctionDelay: 0, dataProviders: [{ name: 'tdlRouteWrap', waitForIt: false }] } });
+        rtdModule.init(config);
+      };
+      it('is handed the bid itself where nothing is labeled, and its write lands', async function () {
+        start();
+        const bid = await auctionFor(plainMeta());
+        expect(given === bid, 'the bid itself').to.equal(true);
+        expect(bid.ad).to.equal('<div class="wrapped"><div>price=${AUCTION_PRICE:B64}</div></div>');
+      });
+      route('rtd:tdlRouteWrap', async (terms) => {
+        start();
+        const bid = await auctionFor(labeledMeta(terms));
+        expect(given, 'handed').to.not.equal(null);
+        expect(bid.ad).to.equal('<div class="wrapped"><div>price=${AUCTION_PRICE:B64}</div></div>');
+        expect(JSON.stringify(bid.meta)).to.include('labeled.example');
+        return JSON.stringify(given).includes('labeled.example');
       });
     });
   });
@@ -2719,20 +2971,25 @@ describe('TDL routes between modules', function () {
       });
 
       // getCpmInNewCurrency, handed to analytics with the rates in use as the
-      // bid arrived, and called after labeled rates took their place. Each
-      // receiver's version of the bid has its own, which converts with the
-      // labeled rates only where that receiver is paired for their terms, and
-      // throws where it isn't.
+      // bid arrived, which named no terms, and called after labeled rates took
+      // their place. With nothing labeled at hand-off, each receiver was handed
+      // the bid itself, as without the rule, so the function it holds is the
+      // bid's own, which doesn't convert with rates naming terms the price
+      // didn't carry. It throws then for every receiver, paired or not, so it
+      // gives no one a price it may not have. A receiver handed the bid after
+      // the labeled rates took their place gets its own, which converts with
+      // them only where that receiver is paired for their terms, and throws
+      // where it isn't.
       describe('getCpmInNewCurrency, handed on before labeled rates take the place of the rates in use, and called after', function () {
         route('analytics:tdlRouteAnalytics', async (terms) => {
           const url = `https://rates.example/late-${count}.json`;
-          let handedFn = null;
+          let handed = null;
           let adId = null;
           const adapter = adapterManager.getAnalyticsAdapter('tdlRouteAnalytics').adapter;
           const track = adapter.track;
           adapter.track = (event) => {
-            if (event.eventType === EVENTS.BID_RESPONSE && typeof event.args?.getCpmInNewCurrency === 'function' && handedFn == null) {
-              handedFn = event.args.getCpmInNewCurrency.bind(event.args);
+            if (event.eventType === EVENTS.BID_RESPONSE && typeof event.args?.getCpmInNewCurrency === 'function' && handed == null) {
+              handed = event.args;
               adId = event.args.adId;
             }
             track(event);
@@ -2742,26 +2999,33 @@ describe('TDL routes between modules', function () {
           // rates are in use as the bid arrives. It is there for the second.
           const currency = { adServerCurrency: 'USD', conversionRateFile: url, defaultRates: { USD: { EUR: 0.8 } } };
           await auctionWith({ meta: plainMeta, settings: { currency } });
-          expect(handedFn).to.not.equal(null);
+          expect(handed).to.not.equal(null);
           const bid = auctionManager.getBidsReceived().find((received) => received.adId === adId);
           expect(bid).to.not.equal(undefined);
+          // Nothing labeled at hand-off, so the adapter was handed the bid
+          // itself, which the analytics library spreads with its labels, and
+          // the function it holds is the bid's own.
+          expect(handed.getCpmInNewCurrency).to.equal(bid.getCpmInNewCurrency);
           // A receiver no one pairs for anything, handed the same bid.
           const unpaired = () => tdlControl.versionFor(MODULE_TYPE_ANALYTICS, 'tdlRouteUnpaired', bid).getCpmInNewCurrency('EUR');
           // Rates that name no terms convert for every receiver.
-          expect(handedFn('EUR')).to.equal('0.800');
+          expect(handed.getCpmInNewCurrency('EUR')).to.equal('0.800');
           expect(unpaired()).to.equal('0.800');
           server.respondWith('GET', url, [200, { 'Content-Type': 'application/json' }, JSON.stringify({ conversions: { USD: { EUR: 0.5 } }, ext: { tdl: [terms] } })]);
           await auctionWith({ settings: { currency } });
           expect(server.requests.filter((request) => request.url === url).map((request) => request.status)).to.include(200);
-          // The unpaired receiver's throws, as for a missing rate.
+          // The unpaired receiver's throws, as for a missing rate, and so does
+          // the bid's own, handed while nothing was labeled.
           expect(unpaired).to.throw();
+          expect(() => handed.getCpmInNewCurrency('EUR')).to.throw();
+          // Handed now, the adapter's own converts with the labeled rates where
+          // it is paired for their terms.
           let converted;
           try {
-            converted = handedFn('EUR');
+            converted = tdlControl.versionFor(MODULE_TYPE_ANALYTICS, 'tdlRouteAnalytics', bid).getCpmInNewCurrency('EUR');
           } catch (e) {
             converted = null;
           }
-          // Where it converts, it converts with the labeled rates.
           expect([null, '0.500']).to.include(converted);
           return converted === '0.500';
         }, ['tdlRouteA']);

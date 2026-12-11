@@ -1,5 +1,5 @@
-import adapterManager, { versionCallbacksWith } from './adapterManager.js';
-import { carryLabel, childAt, derivedKeysOf, derivedTermsIn, derivedTermsOf, isStandIn, labelDerived, ownedByEachReceiver, realOf, termsAt, termsOf, termsWithin } from './tdlDerived.js';
+import adapterManager, { scopeCallbacksWith, versionCallbacksWith } from './adapterManager.js';
+import { carryLabel, childAt, derivedKeysOf, derivedTermsIn, derivedTermsOf, isStandIn, labelDerived, ownedByEachReceiver, ownNeededBy, realOf, termsAt, termsOf, termsWithin } from './tdlDerived.js';
 import { versionNativeRequestsWith } from './native.js';
 import { versionAdServerTargetingWith } from './targeting.js';
 import { config } from './config.js';
@@ -8,7 +8,7 @@ import { deepClone, isPlainObject, mergeDeep } from './utils.js';
 import { MODULE_TYPE_BIDDER } from './activities/modules.js';
 import { TDL_DICTIONARY } from './tdlDictionary.js';
 import { versionCacheWith } from './videoCache.js';
-import { versionRenderedBidsWith } from './Renderer.js';
+import { scopeRenderedBidsWith, versionRenderedBidsWith } from './Renderer.js';
 
 // The code a receiver is listed under in the dictionary. A bidder is listed under
 // its plain code, as the bidder handling and the dictionary use it, while every
@@ -454,9 +454,11 @@ function giveOwn(node, copy, allowed) {
   });
 }
 
-// The objects a receiver's version copies because it gets its own value in
-// them, apart from those it leaves out.
-const ownedIn = (analysis, withheld, allowed) => allowed == null ? [] : analysis.bound.filter((node) => !withheld.has(node));
+// The objects a receiver's version copies because it needs its own value in
+// them, apart from those it leaves out. One whose value would give the
+// receiver nothing it may not have, and hold back nothing it may, isn't
+// copied for it.
+const ownedIn = (analysis, withheld, allowed) => allowed == null ? [] : analysis.bound.filter((node) => !withheld.has(node) && ownNeededBy(node, allowed));
 
 // Marks each object a receiver gets its own value in as copied, and its holders.
 function seedOwned(owned, copied, pending) {
@@ -1512,12 +1514,15 @@ export function tdlControlFactory({
       // there is no copy to share, so the data is answered as it is and the heavier
       // pass and its check are not run. The survey is taken at every call, so an
       // element a receiver added to shared data mid hand-off is seen.
+      // A receiver that needs no value of its own, as where nothing is labeled,
+      // gets the data itself, as it would without the rule.
       const survey = surveyLabels(data);
-      if (survey.labeled.length === 0 && survey.bound.length === 0) {
+      const ownNeeded = survey.bound.some((node) => ownNeededBy(node, allowed));
+      if (survey.labeled.length === 0 && !ownNeeded) {
         return data;
       }
       const signature = survey.termSets.map((set) => allowed(set.terms) ? '1' : '0').join(',');
-      if (survey.bound.length === 0 && !signature.includes('0') && !survey.labeled.some((element) => element.key === UNREADABLE_KEY)) {
+      if (!ownNeeded && !signature.includes('0') && !survey.labeled.some((element) => element.key === UNREADABLE_KEY)) {
         return data;
       }
       // The group is left out something, so there is a copied version worth keeping
@@ -1530,14 +1535,15 @@ export function tdlControlFactory({
     // One receiver of each group's signature over the hand-off's terms stands in
     // for the group, so one version is built and shared.
     const signature = analysis.termSets.map((set) => allowed(set.terms) ? '1' : '0').join(',');
-    // Where the data holds a value each receiver gets its own of, each receiver
-    // gets a version of its own.
-    const key = analysis.bound.length > 0 ? `${signature}\u0001${receiverCode(moduleType, moduleName)}` : signature;
+    // Where the receiver needs its own value of something the data holds, it
+    // gets a version of its own. Whether it does is read at each hand-off.
+    const ownNeeded = analysis.bound.some((node) => ownNeededBy(node, allowed));
+    const key = ownNeeded ? `${signature}\u0001${receiverCode(moduleType, moduleName)}` : signature;
     if (!handoff.versions.has(key)) {
-      // A group that may have every set of terms, and that is held back from no
-      // element whose terms cannot be read, gets the data itself with nothing
-      // copied.
-      const withholdsNothing = analysis.bound.length === 0 && !signature.includes('0') &&
+      // A group that may have every set of terms, that is held back from no
+      // element whose terms cannot be read, and that needs no value of its own,
+      // gets the data itself with nothing copied.
+      const withholdsNothing = !ownNeeded && !signature.includes('0') &&
         !analysis.labeled.some((element) => element.setIndex === -1);
       if (withholdsNothing) {
         handoff.versions.set(key, data);
@@ -1548,7 +1554,9 @@ export function tdlControlFactory({
             withheld.add(node);
           }
         });
-        handoff.versions.set(key, buildVersion(data, analysis, withheld, allowed));
+        // A version shared by a group gets no receiver's own value, so a copy
+        // holds the value of the data there.
+        handoff.versions.set(key, buildVersion(data, analysis, withheld, ownNeeded ? allowed : null));
       }
     }
     return handoff.versions.get(key);
@@ -1644,8 +1652,12 @@ export { labelDerived, termsOf };
 
 export const tdlControl = { viewFor: installed.viewFor, versionFor: installed.versionFor, writeScopeFor: installed.writeScopeFor, hostsMayHave: installed.hostsMayHave };
 
-// A bidder's callbacks, such as onBidWon, are handed the bidder's own version.
+// A bidder's callbacks, such as onBidWon, are handed the bidder's own version
+// in a write scope, so what the callback writes to the parts it can see is
+// taken back into the parameter under the write rule. What core reads for a
+// bidder, such as the price for its creative, is the bidder's own version.
 versionCallbacksWith((bidder, param) => tdlControl.versionFor(MODULE_TYPE_BIDDER, bidder, param));
+scopeCallbacksWith((bidder, param) => tdlControl.writeScopeFor(MODULE_TYPE_BIDDER, bidder, param));
 // A creative's native response is built from its bidder's version of the ad
 // unit's request.
 versionNativeRequestsWith((bidder, value) => tdlControl.versionFor(MODULE_TYPE_BIDDER, bidder, value));
@@ -1659,3 +1671,8 @@ versionCacheWith((host, value) => tdlControl.versionFor(CACHE, host, value));
 versionRenderedBidsWith((bid, fromBidder) => fromBidder
   ? tdlControl.versionFor(MODULE_TYPE_BIDDER, bid?.bidderCode ?? bid?.bidder, bid)
   : tdlControl.versionFor(NO_RECEIVER, 'renderer', bid));
+// The renderer is handed that version in a write scope, so what it writes to
+// the parts it can see is taken back into the bid under the write rule.
+scopeRenderedBidsWith((bid, fromBidder) => fromBidder
+  ? tdlControl.writeScopeFor(MODULE_TYPE_BIDDER, bid?.bidderCode ?? bid?.bidder, bid)
+  : tdlControl.writeScopeFor(NO_RECEIVER, 'renderer', bid));

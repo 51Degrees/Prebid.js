@@ -323,12 +323,14 @@ export const addBidResponseHook = timedBidResponseHook('currency', function addB
   }
 
   // used for analytics
-  // The function converts with the rates in use when it is called. Each
-  // receiver handed the bid gets its own, which converts only where the
-  // receiver may have what those rates were created under, and throws where it
-  // may not, as for a missing rate. The bid's own, which no receiver is handed,
-  // doesn't convert with rates that name terms the bid's price didn't carry
-  // when it arrived.
+  // The function converts with the rates in use when it is called. The bid's
+  // own doesn't convert with rates that name terms the bid's price didn't
+  // carry when it arrived. A receiver handed the bid gets it, as without the
+  // rule, where at hand-off it does just what the receiver's own would: where no rates
+  // name terms, or the receiver may have every terms the price carried and the
+  // rates name no others. Any other receiver gets its own, which converts only
+  // where the receiver may have what the rates in use were created under, and
+  // throws where it may not, as for a missing rate.
   const carried = new Set(ratesTerms());
   bid.getCpmInNewCurrency = function(toCurrency) {
     if (Array.from(ratesTerms()).some((terms) => !carried.has(terms))) {
@@ -342,7 +344,7 @@ export const addBidResponseHook = timedBidResponseHook('currency', function addB
       throw new Error('The currency rates in use name terms this receiver may not have');
     }
     return (parseFloat(this.cpm) * getCurrencyConversion(this.currency, toCurrency)).toFixed(3);
-  });
+  }, (allowed) => Array.from(ratesTerms()).some((terms) => !carried.has(terms)) || (carried.size > 0 && !allowed(Array.from(carried))));
 
   // execute immediately if the bid is already in the desired currency
   if (bid.currency === adServerCurrency) {

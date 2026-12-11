@@ -88,20 +88,24 @@ const setEventsListeners = (function () {
         events.on(ev as any, (args) => {
           preprocess && (preprocess as any)(args);
           subModules.forEach(sm => {
+            // Each submodule gets its own version of the payload, under the
+            // receiver code `rtd:<name>`. Where nothing in it names terms the
+            // submodule may not have, that is the payload itself, so what the
+            // submodule changes reaches the real data, as without the rule.
+            // Otherwise each list and object on the way to a left out element is a
+            // copy, and what the submodule writes to the parts it can see before
+            // the handler returns is taken back into the real data under the
+            // write rule, as a provider that wraps a bid's creative expects.
+            if (!sm[handler as string]) {
+              return;
+            }
+            const scope = tdlControl.writeScopeFor(MODULE_TYPE_RTD, sm.name, args);
             try {
-              // Each submodule gets its group's version of the payload, under the
-              // receiver code `rtd:<name>`. Submodules that may have the same
-              // elements share one version, built once for the event. Where nothing
-              // in it names terms the submodule may not have, that is the payload
-              // itself, so what the submodule changes reaches the real data.
-              // Otherwise each list and object on the way to a left out element is a
-              // copy, and changes the submodule makes to a copy stay in its own
-              // version. Lists and objects off that way are the real ones, and
-              // changes to them reach the real data.
-              sm[handler as string] && sm[handler as string](
-                tdlControl.versionFor(MODULE_TYPE_RTD, sm.name, args), sm.config, _userConsent);
+              sm[handler as string](scope.version, sm.config, _userConsent);
             } catch (e) {
               logError(`RTD provider '${sm.name}': error in '${handler}':`, e);
+            } finally {
+              scope.mergeBack();
             }
           });
         });
