@@ -3302,4 +3302,78 @@ describe('TDL routes between modules', function () {
       });
     });
   });
+
+  // Once a labeled element has been seen on the page, the analytics library
+  // hands each adapter a copy of its version taken as the event is handed
+  // over. An adapter that keeps what it was handed and reads it later sees
+  // the payload as it was then, and nothing core or another module writes to
+  // it afterwards. A labeled element is in the event here, so one has been
+  // seen in each case.
+  describe('analytics events, handed as a copy taken at hand-off', function () {
+    let kept;
+    beforeEach(function () {
+      kept = [];
+      const adapter = new AnalyticsAdapter({ url: 'https://analytics.example/endpoint', analyticsType: 'endpoint' });
+      adapter.track = (event) => kept.push(event);
+      adapterManager.registerAnalyticsAdapter({ adapter, code: 'tdlRouteKeeper' });
+      adapterManager.enableAnalytics({ provider: 'tdlRouteKeeper', includeEvents: [EVENTS.BID_RESPONSE] });
+    });
+    afterEach(function () {
+      adapterManager.getAnalyticsAdapter('tdlRouteKeeper')?.adapter.disableAnalytics();
+      delete adapterManager.analyticsRegistry.tdlRouteKeeper;
+    });
+    route('analytics:tdlRouteKeeper', async (terms) => {
+      const payload = { adId: `kept-${count}`, bidderCode: 'appnexus', meta: labeled(terms, { advertiserDomains: ['labeled.example'] }), ext: {} };
+      events.emit(EVENTS.BID_RESPONSE, payload);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      // A write to the payload after the hand-off, as a module would make.
+      payload.ext.later = labeled(terms, { id: 'late.example' });
+      payload.meta.advertiserDomains.push('late.example');
+      const mine = kept.filter((event) => event.args?.adId === `kept-${count}`);
+      // eslint-disable-next-line no-console
+      console.log(`TDL-KEPT terms=${terms} ${JSON.stringify({ handed: mine.length, sameObject: mine[0]?.args === payload, holdsLate: JSON.stringify(mine[0]?.args ?? {}).includes('late.example'), holdsLabeled: JSON.stringify(mine[0]?.args ?? {}).includes('labeled.example') })}`);
+      expect(mine.length).to.equal(1);
+      expect(mine[0].args).to.not.equal(payload);
+      expect(JSON.stringify(mine[0].args)).to.not.include('late.example');
+      return JSON.stringify(mine[0].args).includes('labeled.example');
+    });
+  });
+
+  // The generic adapter with a batchSize above 1 keeps events and hands them
+  // on later. userId's adUnitEidsHook writes userIdAsEids onto the auction's
+  // ad units after the BEFORE_REQUEST_BIDS event is handed over, and the
+  // paired bidder's eids hold the labeled one. The batch is read after the
+  // auction.
+  describe('the generic analytics adapter, batched, with userId writing userIdAsEids after BEFORE_REQUEST_BIDS', function () {
+    afterEach(function () {
+      adapterManager.getAnalyticsAdapter('generic')?.adapter.disableAnalytics();
+    });
+    route('analytics:generic', async (terms) => {
+      const batches = [];
+      adapterManager.enableAnalytics({ provider: 'generic', options: { handler: (batch) => batches.push(batch), batchSize: 50, batchDelay: 100 } });
+      // The adapter is handed the events of earlier auctions as it is
+      // enabled, which it sends first, so they are let go before this auction.
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      batches.length = 0;
+      await wholeAuction(terms);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(batches.length).to.be.greaterThan(0);
+      expect(batches.some((batch) => batch.length > 1)).to.equal(true);
+      // The hook wrote the labeled eid onto the auction's own ad units,
+      // wherever the check could decide, as tdlRouteA is paired there.
+      const auction = auctionManager.getAuctions().find((one) => one.getAuctionId() === auctionManager.getLastAuctionId());
+      const real = auction.getAdUnits()[0].bids.find((bid) => bid.bidder === 'tdlRouteA');
+      const decided = Object.keys(dictionary.TDL_DICTIONARY).length > 0;
+      expect(JSON.stringify(real.userIdAsEids ?? []).includes('labeled.example')).to.equal(decided);
+      const tracked = [].concat(...batches);
+      const before = tracked.filter((event) => event.eventType === EVENTS.BEFORE_REQUEST_BIDS);
+      // eslint-disable-next-line no-console
+      console.log(`TDL-BATCH terms=${terms} ${JSON.stringify({ decided, beforeRequestBids: before.length, beforeHoldsUserIdAsEids: JSON.stringify(before).includes('userIdAsEids'), beforeHoldsLabeled: JSON.stringify(before).includes('labeled.example'), batchHoldsLabeled: JSON.stringify(tracked).includes('labeled.example') })}`);
+      expect(before.length).to.equal(1);
+      // Handed over before the hook ran, the event holds no userIdAsEids in
+      // any case.
+      expect(JSON.stringify(before)).to.not.include('userIdAsEids');
+      return JSON.stringify(tracked).includes('labeled.example');
+    }, ['tdlRouteA']);
+  });
 });

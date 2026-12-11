@@ -1,14 +1,58 @@
 import { EVENTS } from '../../src/constants.js';
 import { noCredsAjax as ajax } from '../../src/ajax.js';
-import { logError, logMessage } from '../../src/utils.js';
+import { deepClone, isPlainObject, logError, logMessage } from '../../src/utils.js';
 import * as events from '../../src/events.js';
 import { config } from '../../src/config.js';
 import { tdlScope } from '../../src/tdlScope.js';
-import { carryLabels } from '../../src/tdlDerived.js';
+import { carryLabels, labeledSeen } from '../../src/tdlDerived.js';
 import { MODULE_TYPE_ANALYTICS } from '../../src/activities/modules.js';
 
+// A deep copy of an adapter's version of an event, as it is when the event is
+// handed over, so what core or another module writes to the payload later
+// doesn't reach an adapter that keeps it. It is core's deepClone, which copies
+// lists and the enumerable properties of objects and keeps the terms of
+// derived values, with the properties a version holds that aren't enumerable,
+// such as a bid's userIdAsEids, put back as they read now.
+function copyAtHandOff(value) {
+  const copied = deepClone(value);
+  putBackHidden(value, copied, new Set());
+  return copied;
+}
+
+function putBackHidden(from, to, seen) {
+  if (from == null || typeof from !== 'object' || to == null || typeof to !== 'object' || seen.has(from)) {
+    return;
+  }
+  seen.add(from);
+  if (Array.isArray(from)) {
+    from.forEach((item, index) => putBackHidden(item, to[index], seen));
+    return;
+  }
+  if (!isPlainObject(from)) {
+    return;
+  }
+  const keys = Object.keys(from);
+  const names = Object.getOwnPropertyNames(from);
+  if (names.length !== keys.length) {
+    names.forEach((key) => {
+      if (Object.getOwnPropertyDescriptor(from, key).enumerable) {
+        return;
+      }
+      let item;
+      try {
+        item = from[key];
+      } catch (e) {
+        return;
+      }
+      Object.defineProperty(to, key, { value: deepClone(item), enumerable: false, writable: true, configurable: true });
+    });
+  }
+  keys.forEach((key) => putBackHidden(from[key], to[key], seen));
+}
+
 export const _internal = {
-  ajax
+  ajax,
+  copyAtHandOff,
 };
 const ENDPOINT = 'endpoint';
 const BUNDLE = 'bundle';
@@ -265,31 +309,58 @@ export default function AnalyticsAdapter<PROVIDER extends AnalyticsProvider>(opt
     return reads;
   }
 
+  // The adapter's group's version of the payload, without the elements that
+  // name terms it may not have, and of the labels, as some are made from
+  // labeled data. Adapters that may have the same elements share one version,
+  // built once for the event. A payload that is itself such an element is not
+  // handed over at all.
+  function versionsOf(adapter, args): { skip?: boolean; labels?: Record<string, unknown>; args?: any } {
+    let seen = readsOf(adapter).versionOf(args);
+    if (seen === undefined && args !== undefined) {
+      return { skip: true };
+    }
+    const ownLabels = readsOf(adapter).versionOf(allLabels) ?? {};
+    if (Object.keys(ownLabels).length > 0) {
+      seen = {
+        [LABELS_KEY]: ownLabels,
+        ...seen,
+      };
+    }
+    return { labels: ownLabels, args: seen };
+  }
+
   function _enqueue({ eventType, args, sequence }) {
     if (sequence != null && (lastQueuedEvent == null || sequence > lastQueuedEvent)) {
       lastQueuedEvent = sequence;
+    }
+    // Once a labeled element has been seen on the page, the adapter is handed a
+    // copy of its version taken now, as the event is handed over, which shares
+    // no list or plain object with core. That holds even where nothing in the
+    // event is withheld from the adapter, as a labeled element may be written
+    // into the payload later. Until then the version is taken after the
+    // debounce, as the payload is then, and it's the payload itself where
+    // nothing in it is withheld.
+    // Where the version or its copy can't be taken, as for a payload that refers
+    // back to itself, the adapter isn't handed the event, and an error is logged.
+    let handed = null;
+    try {
+      handed = labeledSeen() ? versionsOf(this, args) : null;
+      if (handed != null && !handed.skip) {
+        const copied = copyAtHandOff({ labels: handed.labels, args: handed.args });
+        handed.labels = copied.labels;
+        handed.args = copied.args;
+      }
+    } catch (e) {
+      logError(`${provider} analytics: ${eventType} not handed over, as its copy could not be taken`, e);
+      return;
     }
     queue.push(() => {
       if (lastTrackedEvent == null || sequence > lastTrackedEvent) {
         lastTrackedEvent = sequence;
       }
-      // The adapter gets its group's version of the payload, without the elements
-      // that name terms it may not have. Adapters that may have the same elements
-      // share one version, built once for the event. The version is taken as the
-      // event is handed to `track`, after the debounce, so it reflects the payload
-      // as it is then. A payload that is itself such an element is not handed over
-      // at all.
-      let seen = readsOf(this).versionOf(args);
-      if (seen === undefined && args !== undefined) {
+      const { skip, labels: ownLabels, args: seen } = handed ?? versionsOf(this, args);
+      if (skip) {
         return;
-      }
-      // The labels too, as some are made from labeled data.
-      const ownLabels = readsOf(this).versionOf(allLabels) ?? {};
-      if (Object.keys(ownLabels).length > 0) {
-        seen = {
-          [LABELS_KEY]: ownLabels,
-          ...seen,
-        };
       }
       this.track({ eventType, labels: ownLabels, args: seen });
     });

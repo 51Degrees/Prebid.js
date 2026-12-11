@@ -4,6 +4,7 @@ import { clearEvents } from 'src/events.js';
 import { EVENTS } from 'src/constants.js';
 import { config } from 'src/config.js';
 import adapterManager from 'src/adapterManager.js';
+import * as utils from 'src/utils.js';
 import { deepClone } from 'src/utils.js';
 import { tdlControl, tdlControlFactory } from 'src/tdlControl.js';
 import AnalyticsAdapter, { setDebounceDelay } from '../../libraries/analyticsAdapter/AnalyticsAdapter.js';
@@ -138,7 +139,8 @@ describe('Analytics adapters, TDL control', () => {
         const pairedArgs = argsOf(paired, eventType);
         const unpairedArgs = argsOf(unpaired, eventType);
         kept(pairedArgs);
-        expect(pairedArgs).to.equal(shared);
+        expect(pairedArgs).to.not.equal(shared);
+        expect(pairedArgs).to.eql(shared);
         withheld(unpairedArgs);
         expect(unpairedArgs).to.not.equal(shared);
         expect(shared).to.eql(before);
@@ -155,7 +157,7 @@ describe('Analytics adapters, TDL control', () => {
         expect(shared).to.eql(before);
       });
 
-      it('hands a payload that names no terms to every adapter as the very same object', () => {
+      it('hands a payload that names no terms to every adapter in full', () => {
         const paired = enabledAdapter('paired');
         const unpaired = enabledAdapter('unpaired');
         const shared = payload();
@@ -165,8 +167,8 @@ describe('Analytics adapters, TDL control', () => {
           shared.adUnits[0].ortb2Imp.ext.data.segments = [{ id: 'seg-2' }];
         }
         events.emit(eventType, shared);
-        expect(argsOf(paired, eventType)).to.equal(shared);
-        expect(argsOf(unpaired, eventType)).to.equal(shared);
+        expect(argsOf(paired, eventType)).to.eql(shared);
+        expect(argsOf(unpaired, eventType)).to.eql(shared);
       });
     });
   });
@@ -196,7 +198,7 @@ describe('Analytics adapters, TDL control', () => {
     const unpaired = enabledAdapter('unpaired');
     const shared = { ...bidderRequest(), tdl: [TERMS] };
     events.emit(EVENTS.BID_REQUESTED, shared);
-    expect(argsOf(paired, EVENTS.BID_REQUESTED)).to.equal(shared);
+    expect(argsOf(paired, EVENTS.BID_REQUESTED)).to.eql(shared);
     expect(unpaired.track.getCalls().filter((call) => call.args[0].eventType === EVENTS.BID_REQUESTED)).to.have.length(0);
   });
 
@@ -246,6 +248,20 @@ describe('Analytics adapters, TDL control', () => {
     });
   });
 
+  it('hands an adapter no event whose copy can\'t be taken, as one that refers back to itself, and logs an error', () => {
+    const paired = enabledAdapter('paired');
+    const logged = sandbox.stub(utils, 'logError');
+    // A labeled element seen first, so events are copied as they are handed over.
+    events.emit(EVENTS.BID_REQUESTED, bidderRequest());
+    const looped = bidderRequest();
+    looped.ortb2.site.self = looped;
+    events.emit(EVENTS.BIDDER_DONE, looped);
+    events.emit(EVENTS.AUCTION_END, { ...auctionProperties(), auctionStatus: 'completed', auctionEnd: 1 });
+    const handed = paired.track.getCalls().map((call) => call.args[0].eventType);
+    expect(handed).to.eql([EVENTS.BID_REQUESTED, EVENTS.AUCTION_END]);
+    sinon.assert.calledWithMatch(logged, sinon.match(/bidderDone not handed over/));
+  });
+
   describe('with a debounce', () => {
     let clock;
     beforeEach(() => {
@@ -257,7 +273,7 @@ describe('Analytics adapters, TDL control', () => {
       setDebounceDelay(0);
     });
 
-    it('takes the view when the event is handed to track, so an element added while queued is withheld', () => {
+    it('takes the copy when the event is handed over, so an element added while queued reaches no adapter', () => {
       const paired = enabledAdapter('paired');
       const unpaired = enabledAdapter('unpaired');
       const shared = bidderRequest();
@@ -267,7 +283,7 @@ describe('Analytics adapters, TDL control', () => {
       sinon.assert.notCalled(unpaired.track);
       clock.tick(200);
       expect(argsOf(unpaired, EVENTS.BID_REQUESTED).ortb2.user.eids).to.eql([plainEid()]);
-      expect(argsOf(paired, EVENTS.BID_REQUESTED).ortb2.user.eids).to.eql([plainEid(), labeledEid()]);
+      expect(argsOf(paired, EVENTS.BID_REQUESTED).ortb2.user.eids).to.eql([plainEid()]);
     });
   });
 });
