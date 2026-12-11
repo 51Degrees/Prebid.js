@@ -119,4 +119,18 @@ describe('TDL, a receiver\'s live view', function () {
       expect(data.list.find((item) => item.id === 'X').m).to.equal(M);
     });
   });
+
+  describe('an object the receiver puts in place of one holding a left out element', function () {
+    const OTHER = 'https://terms.example/view-other.txt';
+    const allowed = (terms) => terms.every((t) => t === T);
+
+    it('keeps the left out element at its key over the receiver\'s value', function () {
+      const D = { tdl: [OTHER], ua: 'theirs' };
+      const data = { ortb2: { device: D, site: { page: 'p' } } };
+      const v = liveViews(allowed).viewOf(data);
+      v.ortb2 = { site: { page: 'q' }, device: { ua: 'mine' } };
+      expect(data.ortb2.device).to.equal(D);
+      expect(data.ortb2.site.page).to.equal('q');
+    });
+  });
 });

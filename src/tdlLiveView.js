@@ -267,9 +267,9 @@ export function liveViews(allowed) {
       const standIn = childAt(labelsOfProxy.get(old) ?? old, key, notDerived);
       const was = read(old, key);
       if ((standIn !== NOT_DERIVED && withheld(standIn)) || withheld(was)) {
-        if (!Object.prototype.hasOwnProperty.call(into, key)) {
-          into[key] = old[key];
-        }
+        // A left out element stays at its key, over what the receiver put
+        // there, as a write at that key is dropped.
+        into[key] = old[key];
         return;
       }
       if (isContainer(was) && Object.prototype.hasOwnProperty.call(into, key) && into[key] !== was) {
