@@ -404,9 +404,14 @@ export function newBidder<B extends BidderCode>(spec: BidderSpec<B>) {
             bid.meta = bidResponse.meta || Object.assign({}, bidResponse[bidRequest.bidder]);
             bid.deferBilling = bidRequest.deferBilling;
             bid.deferRendering = bid.deferBilling && (bidResponse.deferRendering ?? typeof spec.onBidBillable !== 'function');
-            // A renderer the bidder supplied is handed its version of the bid.
-            markBidderRenderer(bidResponse.renderer);
-            markBidderRenderer(bidResponse.safeRenderer);
+            // A renderer the bidder supplied is handed its version of the bid,
+            // unless it is one of the publisher's the bidder was handed.
+            const publisherOwn = [bidRequest, auctionManager.index.getAdUnit(bidRequest)]
+              .flatMap((source: any) => [source, ...Object.values(source?.mediaTypes ?? {})])
+              .flatMap((source: any) => [source?.renderer, source?.safeRenderer])
+              .filter((renderer) => renderer != null);
+            markBidderRenderer(bidResponse.renderer, publisherOwn);
+            markBidderRenderer(bidResponse.safeRenderer, publisherOwn);
             const prebidBid: Bid = Object.assign(createBid(bidRequest), bid, pick(bidRequest, Object.keys(TIDS)));
             // The values copied from the bid keep the terms they carried, and the
             // tids taken from the request those they carried there.

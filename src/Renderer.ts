@@ -207,15 +207,33 @@ export function isRendererRequired(renderer: Pick<Renderer, 'url' | 'renderNow'>
 
 // The renderers bidders supplied on their bids, as core took the bids from them.
 const fromBidders = new WeakSet<object>();
+// The publisher's renderers, those core built from the publisher's renderer
+// definitions.
+const fromPublisher = new WeakSet<object>();
+
+/**
+ * Notes a renderer as the publisher's, as core builds one from the publisher's
+ * definition, so it never counts as a bidder's.
+ */
+export function markPublisherRenderer(renderer: unknown) {
+  if (renderer != null && typeof renderer === 'object') {
+    fromPublisher.add(renderer);
+  }
+}
 
 /**
  * Notes a renderer as one its bidder supplied, so it is handed its bidder's
  * version of the bid. Any other renderer, such as one from the ad unit or the
  * publisher's settings, isn't one receiver's, so it is handed the bid with
- * every labeled element left out.
+ * every labeled element left out. That holds where a bidder hands the
+ * publisher's own renderer back on its bid too.
+ *
+ * @param renderer the renderer on the bid
+ * @param publisherOwn the publisher's renderers the bidder was handed, from the
+ *        ad unit and its media types
  */
-export function markBidderRenderer(renderer: unknown) {
-  if (renderer != null && typeof renderer === 'object') {
+export function markBidderRenderer(renderer: unknown, publisherOwn: unknown[] = []) {
+  if (renderer != null && typeof renderer === 'object' && !fromPublisher.has(renderer) && !publisherOwn.includes(renderer)) {
     fromBidders.add(renderer);
   }
 }
@@ -235,7 +253,7 @@ export function versionRenderedBidsWith(version: (bid: any, fromBidder: boolean)
  * The version of `bid` that `renderer` is handed.
  */
 export function renderedBidFor(renderer: unknown, bid: any) {
-  return renderedVersion(bid, renderer != null && typeof renderer === 'object' && fromBidders.has(renderer)) ?? {};
+  return renderedVersion(bid, renderer != null && typeof renderer === 'object' && fromBidders.has(renderer) && !fromPublisher.has(renderer)) ?? {};
 }
 
 /**

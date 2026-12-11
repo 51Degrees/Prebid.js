@@ -1,5 +1,5 @@
 import adapterManager, { versionCallbacksWith } from './adapterManager.js';
-import { carryLabel, childAt, derivedKeysOf, derivedTermsIn, derivedTermsOf, labelDerived, realOf, termsOf, termsWithin } from './tdlDerived.js';
+import { carryLabel, childAt, derivedKeysOf, derivedTermsIn, derivedTermsOf, labelDerived, realOf, termsAt, termsOf, termsWithin } from './tdlDerived.js';
 import { versionNativeRequestsWith } from './native.js';
 import { versionAdServerTargetingWith } from './targeting.js';
 import { config } from './config.js';
@@ -1225,6 +1225,8 @@ export function tdlControlFactory({
           const sizes = formatSizes(seen.banner.format);
           if (sizes.length > 0) {
             seen.banner.sizes = sizes;
+            // The sizes carry the terms of the items they come from.
+            labelDerived(seen.banner, 'sizes', termsAt(seen.banner, 'format'));
           }
         }
         copy.mediaTypes = seen ?? {};
@@ -1243,6 +1245,7 @@ export function tdlControlFactory({
         delete copy.sizes;
       } else if (now !== mediaTypes[type][key]) {
         copy.sizes = now;
+        carryLabel(copy.mediaTypes[type], key, copy, 'sizes');
       } else if (sizesTerms.length > 0) {
         if (allowed(sizesTerms)) {
           labelDerived(copy, 'sizes', sizesTerms);

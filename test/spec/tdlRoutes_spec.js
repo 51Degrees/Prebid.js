@@ -128,6 +128,8 @@ let bidRenderer = null;
 // further bid it gives for a request.
 let bidExtra = null;
 let extraBids = [];
+// Whether the first bidder hands back, on its bid, the renderer of the request.
+let rendererFromRequest = false;
 ['tdlRouteA', 'tdlRouteB'].forEach((code) => registerBidder({
   code,
   isBidRequestValid: () => true,
@@ -151,6 +153,7 @@ let extraBids = [];
     mediaType: 'banner',
     meta: bidMeta,
     ...(bidRenderer != null ? { renderer: bidRenderer } : {}),
+    ...(rendererFromRequest ? { renderer: bid.renderer } : {}),
     ...(bidExtra ?? {}),
     ...extra,
   }))),
@@ -2765,6 +2768,63 @@ describe('TDL routes between modules', function () {
           expect(handedRaw.tdlRouteB.length).to.equal(1);
           expect(sizesOf('tdlRouteB')).to.not.include('728');
           return sizesOf('tdlRouteA').includes('728');
+        });
+      });
+    });
+
+    // The fifth round, from a reread of leaks-4.
+    describe('the reread of leaks-4', function () {
+      afterEach(function () {
+        rendererFromRequest = false;
+        bidRenderer = null;
+        resetCurrency();
+      });
+      const unpaired = (terms) => `${terms}-unpaired`;
+
+      // A bidder's view of the media types rebuilds the banner sizes from the
+      // format items it may have, which a module after it gets on BID_REQUESTED.
+      describe('banner sizes rebuilt for a bidder from a labeled format item, on BID_REQUESTED', function () {
+        route('analytics:tdlRouteAnalytics', async (terms) => {
+          await auctionWith({ adUnits: [plainUnit({ mediaTypes: { banner: {} }, ortb2Imp: { banner: { format: [{ w: 300, h: 250, ext: { tdl: [terms] } }, { w: 728, h: 90, ext: { tdl: [unpaired(terms)] } }] } }, bids: [{ bidder: 'tdlRouteA', params: {} }] })] });
+          const requested = eventsOf(EVENTS.BID_REQUESTED).map((event) => JSON.parse(event).args).filter((args) => args.bidderCode === 'tdlRouteA');
+          expect(requested.length).to.equal(1);
+          const bid = requested[0].bids[0];
+          const items = JSON.stringify([bid.ortb2Imp?.banner?.format ?? [], bid.mediaTypes?.banner?.format ?? []]);
+          const sizes = JSON.stringify([bid.mediaTypes?.banner?.sizes ?? [], bid.sizes ?? []]);
+          // The size from the item no one is paired for never arrives.
+          expect(sizes).to.not.include('728,90');
+          // The size from the labeled item arrives only with the item itself.
+          expect(sizes.includes('300,250')).to.equal(items.includes('300'));
+          return sizes.includes('300,250');
+        }, ['tdlRouteA']);
+      });
+
+      // A bidder that hands back the request's renderer, which is the ad
+      // unit's, on its bid. The renderer is still the publisher's, so it never
+      // gets a value labeled or derived from labeled data, whatever is paired.
+      describe('the ad unit\'s renderer handed back by a bidder on its bid, the price converted under labeled rates', function () {
+        [...WITHHELD, BOTH].forEach((outcome) => {
+          it(`is handed the bid without the converted price where ${outcome}`, async function () {
+            const terms = tdlVerify(sandbox, 'tdlRouteA', outcome);
+            let rendered = null;
+            rendererFromRequest = true;
+            bidCurrency = 'EUR';
+            await auctionWith({
+              meta: plainMeta,
+              // A backup renderer, so core takes the one on the bid rather than
+              // installing the ad unit's in its place.
+              adUnits: [plainUnit({ renderer: { backupOnly: true, renderNow: true, config: {}, render: (given) => { rendered = given; } }, bids: [{ bidder: 'tdlRouteA', params: {} }] })],
+              settings: { currency: { adServerCurrency: 'USD', rates: { USD: { EUR: 0.5 } }, ext: { tdl: [terms] } } },
+            });
+            const bid = auctionManager.getBidsReceived().find((received) => received.auctionId === auctionManager.getLastAuctionId());
+            expect(bid?.cpm).to.equal(2);
+            expect(bid.renderer).to.not.equal(undefined);
+            doRender({ renderFn: () => {}, resizeFn: () => {}, bidResponse: bid, options: {}, doc: document });
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            expect(rendered).to.not.equal(null);
+            expect(rendered.adId).to.equal(bid.adId);
+            expect(rendered.cpm).to.equal(undefined);
+          });
         });
       });
     });

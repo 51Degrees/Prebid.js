@@ -13,7 +13,7 @@ import {
 import { getPriceBucketString } from './cpmBucketManager.js';
 import { isNativeResponse, setNativeResponseProperties } from './native.js';
 import { handleVideoBidCaching } from './videoCache.js';
-import { Renderer } from './Renderer.js';
+import { markPublisherRenderer, Renderer } from './Renderer.js';
 import { config } from './config.js';
 import { userSync } from './userSync.js';
 import { hook, ignoreCallbackArg } from './hook.js';
@@ -853,6 +853,8 @@ export function getPreparedBidForAuction(bid: Partial<Bid>, { index = auctionMan
         requiresVastUrl: renderDef.requiresVastUrl
       });
       renderer.setRender(renderDef.render);
+      // Built from the publisher's definition, it is the publisher's.
+      markPublisherRenderer(renderer);
       return renderer;
     }
   });
