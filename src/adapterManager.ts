@@ -1218,6 +1218,28 @@ export function bidderVersionOf<T>(bidder: string, value: T): T {
   return callbackVersion(bidder, value) as T;
 }
 
+// What a bidder's isBidRequestValid and buildRequests are handed in place of
+// core's bid requests: the bidder's live view under the TDL rule, which core
+// sets at load, so a bidder that keeps them reads its own version whenever it
+// reads. Without the rule they are handed core's own.
+let liveVersion: (bidder: string, value: unknown) => unknown = (bidder, value) => value;
+
+/**
+ * Sets how a bidder's isBidRequestValid and buildRequests are handed core's
+ * bid requests, see `src/tdlControl.js`.
+ */
+export function liveBidRequestsWith(version: (bidder: string, value: unknown) => unknown) {
+  liveVersion = version;
+}
+
+/**
+ * The bidder's live view of core's `value`, as isBidRequestValid and
+ * buildRequests are handed it.
+ */
+export function bidderLiveViewOf<T>(bidder: string, value: T): T {
+  return liveVersion(bidder, value) as T;
+}
+
 // How a bidder's callback is handed its parameter and how what it writes there
 // is taken back: the bidder's own write scope under the TDL rule, which core
 // sets at load. Without the rule the callback is handed the parameter itself.

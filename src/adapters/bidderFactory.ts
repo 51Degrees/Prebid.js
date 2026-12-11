@@ -1,5 +1,6 @@
 import Adapter from '../adapter.js';
 import adapterManager, {
+  bidderLiveViewOf,
   bidderVersionOf,
   type BidderRequest,
   type BidRequest,
@@ -7,6 +8,7 @@ import adapterManager, {
 } from '../adapterManager.js';
 import { config } from '../config.js';
 import { assignLabels, carryLabel, labelDerived, termsWithin } from '../tdlDerived.js';
+import { labelsReadFrom } from '../tdlLiveView.js';
 import { BannerBid, Bid, BidResponse, createBid } from '../bidfactory.js';
 import { markBidderRenderer } from '../Renderer.js';
 import { type UserSync, userSync } from '../userSync.js';
@@ -242,6 +244,8 @@ function makeTidGuard({ bidderCode }) {
   }
   function privateAccessProxy(target, handler) {
     const proxy = new Proxy(target, handler);
+    // A bidder's live view of the proxy reads the labels recorded on the target.
+    labelsReadFrom(proxy, target);
     // always allow methods (such as getFloor) private access to TIDs
     Object.entries(target)
       .filter(([_, v]) => typeof v === 'function')
@@ -351,7 +355,7 @@ export function newBidder<B extends BidderCode>(spec: BidderSpec<B>) {
       }
 
       const validBidRequests = adapterMetrics(bidderRequest)
-        .measureTime('validate', () => bidderRequest.bids.filter((br) => filterAndWarn(tidGuard.bidRequest(br))));
+        .measureTime('validate', () => bidderRequest.bids.filter((br) => filterAndWarn(bidderLiveViewOf(spec.code, tidGuard.bidRequest(br)))));
 
       if (validBidRequests.length === 0) {
         afterAllResponses();
@@ -504,7 +508,12 @@ export const processBidderRequests = hook('async', function<B extends BidderCode
   const metrics = adapterMetrics(bidderRequest);
   onCompletion = metrics.startTiming('total').stopBefore(onCompletion);
   const tidGuard = guardTids(bidderRequest);
-  let requests = metrics.measureTime('buildRequests', () => spec.buildRequests(bids.map(tidGuard.bidRequest), tidGuard.bidderRequest(bidderRequest))) as AdapterRequest[];
+  // Once a labeled element has been seen on the page, the bidder is handed its
+  // live view of each request, which leaves out whenever it is read what the
+  // bidder may not have, so a bidder that keeps them never reads an element
+  // written there later that it isn't paired for.
+  const live = (request) => bidderLiveViewOf(spec.code, request);
+  let requests = metrics.measureTime('buildRequests', () => spec.buildRequests(bids.map((bid) => live(tidGuard.bidRequest(bid))), live(tidGuard.bidderRequest(bidderRequest)))) as AdapterRequest[];
   if (!Array.isArray(requests)) {
     requests = [requests];
   }

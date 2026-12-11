@@ -1,6 +1,7 @@
-import adapterManager, { scopeCallbacksWith, versionCallbacksWith } from './adapterManager.js';
+import adapterManager, { liveBidRequestsWith, scopeCallbacksWith, versionCallbacksWith } from './adapterManager.js';
 import { carryLabel, childAt, derivedKeysOf, derivedTermsIn, derivedTermsOf, isStandIn, labelDerived, labeledSeen, ownedByEachReceiver, ownNeededBy, realOf, termsAt, termsOf, termsWithin } from './tdlDerived.js';
 import { versionNativeRequestsWith } from './native.js';
+import { liveViews } from './tdlLiveView.js';
 import { scopeAdServerTargetingWith, versionAdServerTargetingWith } from './targeting.js';
 import { config } from './config.js';
 import { getRefererInfo } from './refererDetection.js';
@@ -1767,6 +1768,78 @@ export function tdlControlFactory({
     return writeScopeFor(moduleType, moduleName, data, labeledSeen);
   }
 
+  // Each receiver's live views, made when the receiver is first handed one.
+  const liveViewsByReceiver = new Map();
+  function liveViewsFor(moduleType, moduleName) {
+    const key = `${moduleType}\u0000${moduleName}`;
+    if (!liveViewsByReceiver.has(key)) {
+      liveViewsByReceiver.set(key, liveViews(allowedFor(moduleType, moduleName)));
+    }
+    return liveViewsByReceiver.get(key);
+  }
+
+  /**
+   * A module's live view of data it is handed and may keep, in place of a copy.
+   * Once a labeled element has been seen on the page, in the data itself or
+   * before, the module is handed a Proxy over the data that applies its
+   * version at each read, so an element it may not have is left out whenever
+   * it is read, one written after the hand-off too, and a write it may make
+   * reaches the data at once under the write rule, whenever it is made. Until
+   * then it is handed what `before` gives, as it was before.
+   *
+   * @param {string} moduleType the type of module, a `MODULE_TYPE_*` constant
+   * @param {string} moduleName the module's code or name
+   * @param {*} data the data core is about to hand the module
+   * @param {function(string, string, *): {version: *, mergeBack: function(): void}} [before]
+   *        the scope the module is handed until a label has been seen,
+   *        `writeScopeFor` where it isn't given
+   * @returns {{version: *, mergeBack: function(): void}}
+   */
+  function liveScopeFor(moduleType, moduleName, data, before = writeScopeFor) {
+    if (data == null || typeof data !== 'object') {
+      return { version: data, mergeBack() {} };
+    }
+    if (!labeledSeen()) {
+      const scope = before(moduleType, moduleName, data);
+      // The pass `before` takes may read the first label, so it is asked again.
+      if (!labeledSeen()) {
+        return scope;
+      }
+      scope.mergeBack();
+    }
+    return { version: liveViewsFor(moduleType, moduleName).viewOf(data), mergeBack() {} };
+  }
+
+  /**
+   * The receiver's live view of `data` where a label has been seen, and the
+   * data itself otherwise, for a hand-off that is handed the data itself
+   * until then.
+   *
+   * @param {string} moduleType the type of module, a `MODULE_TYPE_*` constant
+   * @param {string} moduleName the module's code or name
+   * @param {*} data the data
+   * @returns {*}
+   */
+  function liveViewFor(moduleType, moduleName, data) {
+    return labeledSeen() ? liveViewsFor(moduleType, moduleName).viewOf(data) : data;
+  }
+
+  /**
+   * What a module's write of `value` in place of core's `old` puts in core's
+   * data, where the module was handed live views: core's object for a view, and
+   * a value the module made with every view in it turned into core's object and
+   * the left out elements of `old` kept in it.
+   *
+   * @param {string} moduleType the type of module, a `MODULE_TYPE_*` constant
+   * @param {string} moduleName the module's code or name
+   * @param {*} value what the module wrote or passed on
+   * @param {*} old core's value it takes the place of
+   * @returns {*}
+   */
+  function liveResolveFor(moduleType, moduleName, value, old) {
+    return liveViewsFor(moduleType, moduleName).resolve(value, old);
+  }
+
   /**
    * Whether every host a Prebid Server configuration sends to may have what was
    * created under the terms. A configuration that names no host fails closed.
@@ -1780,7 +1853,7 @@ export function tdlControlFactory({
     return hosts.length > 0 && hosts.every((host) => host != null && permits(`s2s:${host}`, terms));
   }
 
-  return { applyToRequest, applyToImps, viewFor, versionFor, writeScopeFor, keptScopeFor, hostsMayHave };
+  return { applyToRequest, applyToImps, viewFor, versionFor, writeScopeFor, keptScopeFor, liveScopeFor, liveViewFor, liveResolveFor, hostsMayHave };
 }
 
 // Core puts the rule in force for every auction at load, so it covers every
@@ -1800,7 +1873,7 @@ adapterManager.makeBidRequests.after(installed.applyToImps);
  */
 export { labelDerived, termsOf };
 
-export const tdlControl = { viewFor: installed.viewFor, versionFor: installed.versionFor, writeScopeFor: installed.writeScopeFor, keptScopeFor: installed.keptScopeFor, hostsMayHave: installed.hostsMayHave };
+export const tdlControl = { viewFor: installed.viewFor, versionFor: installed.versionFor, writeScopeFor: installed.writeScopeFor, keptScopeFor: installed.keptScopeFor, liveScopeFor: installed.liveScopeFor, liveViewFor: installed.liveViewFor, liveResolveFor: installed.liveResolveFor, hostsMayHave: installed.hostsMayHave };
 
 // A bidder's callbacks, such as onBidWon, are handed the bidder's own version
 // in a write scope, so what the callback writes to the parts it can see is
@@ -1810,6 +1883,10 @@ export const tdlControl = { viewFor: installed.viewFor, versionFor: installed.ve
 // for its creative, is the bidder's own version.
 versionCallbacksWith((bidder, param) => tdlControl.versionFor(MODULE_TYPE_BIDDER, bidder, param));
 scopeCallbacksWith((bidder, param) => tdlControl.keptScopeFor(MODULE_TYPE_BIDDER, bidder, param));
+// A bidder's isBidRequestValid and buildRequests are handed its live view of
+// core's bid requests once a labeled element has been seen on the page, so a
+// bidder that keeps them reads its own version whenever it reads.
+liveBidRequestsWith((bidder, value) => tdlControl.liveViewFor(MODULE_TYPE_BIDDER, bidder, value));
 // A creative's native response is built from its bidder's version of the ad
 // unit's request.
 versionNativeRequestsWith((bidder, value) => tdlControl.versionFor(MODULE_TYPE_BIDDER, bidder, value));

@@ -98,16 +98,18 @@ const setEventsListeners = (function () {
             // Otherwise each list and object on the way to a left out element is a
             // copy. Once a labeled element has been seen on the page, a bid or a
             // bidder request is the submodule's own copy, so a submodule that
-            // keeps it sees nothing written to it later. The auction's events
-            // aren't, as a copy of a whole auction costs far more. What the
-            // submodule writes to the parts it can see before the handler
-            // returns is taken back into the real data under the write rule, as
-            // a provider that wraps a bid's creative expects.
+            // keeps it sees nothing written to it later. An auction is the
+            // submodule's live view of it, which costs far less than a copy of a
+            // whole auction and leaves out whenever it is read what the
+            // submodule may not have. What the submodule writes to the parts it
+            // can see is taken back into the real data under the write rule, as
+            // a provider that wraps a bid's creative expects, from a copy as the
+            // handler returns and from a view as it writes.
             if (!sm[handler as string]) {
               return;
             }
             const scope = AUCTION_EVENTS.includes(ev)
-              ? tdlControl.writeScopeFor(MODULE_TYPE_RTD, sm.name, args)
+              ? tdlControl.liveScopeFor(MODULE_TYPE_RTD, sm.name, args)
               : tdlControl.keptScopeFor(MODULE_TYPE_RTD, sm.name, args);
             try {
               sm[handler as string](scope.version, sm.config, _userConsent);
@@ -380,7 +382,12 @@ export function getAdUnitTargeting(auction) {
       // Each submodule reads its group's version of the auction, under the receiver
       // code `rtd:<name>`, and the targeting it answers goes on the real ad units
       // below. Submodules that may have the same elements share one version.
-      const seen = tdlControl.versionFor(MODULE_TYPE_RTD, relevantSubModules[i].name, auction);
+      // Once a labeled element has been seen on the page, it is the submodule's
+      // live view of the auction, so a submodule that keeps it reads its own
+      // version whenever it reads.
+      const name = relevantSubModules[i].name;
+      const seen = tdlControl.liveScopeFor(MODULE_TYPE_RTD, name, auction, (moduleType, moduleName, data) =>
+        ({ version: tdlControl.versionFor(moduleType, moduleName, data), mergeBack() {} })).version;
       smTargeting = relevantSubModules[i].getTargetingData(adUnitCodes, relevantSubModules[i].config, _userConsent, seen);
     } catch (e) {
       // This runs as the AUCTION_END preprocess, outside the try/catch that guards the event

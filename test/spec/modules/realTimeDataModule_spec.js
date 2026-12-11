@@ -16,6 +16,7 @@ import { MODULE_TYPE_RTD } from '../../../src/activities/modules.js';
 import { registerActivityControl } from '../../../src/activities/rules.js';
 import { ACTIVITY_ENRICH_UFPD, ACTIVITY_TRANSMIT_EIDS } from '../../../src/activities/activities.js';
 import { tdlControl, tdlControlFactory } from '../../../src/tdlControl.js';
+import { coreObjectOf, isLiveView } from '../../../src/tdlLiveView.js';
 
 describe('Real time module', function () {
   let eventHandlers;
@@ -1106,6 +1107,7 @@ describe('Real time module', function () {
       tdlSandbox.stub(tdlControl, 'versionFor').callsFake(rule.versionFor);
       tdlSandbox.stub(tdlControl, 'writeScopeFor').callsFake(rule.writeScopeFor);
       tdlSandbox.stub(tdlControl, 'keptScopeFor').callsFake(rule.keptScopeFor);
+      tdlSandbox.stub(tdlControl, 'liveScopeFor').callsFake(rule.liveScopeFor);
       paired = provider('paired');
       unpaired = provider('unpaired');
       [paired, unpaired].forEach((sm) => rtdModule.attachRealTimeDataProvider(sm));
@@ -1124,8 +1126,8 @@ describe('Real time module', function () {
 
     // A labeled element is seen in each event's first test, so from then on
     // each submodule is handed its own copy of a bid or a bidder request,
-    // which nothing written to the payload later reaches. The auction's events
-    // are handed as before, as a copy of a whole auction costs far more.
+    // which nothing written to the payload later reaches, and its live view of
+    // an auction, which leaves out whenever it is read what it may not have.
     const AUCTION_EVENTS = [EVENTS.AUCTION_INIT, EVENTS.AUCTION_END];
     describe('event hooks', () => {
       Object.entries(HOOKS).forEach(([event, hook]) => {
@@ -1135,33 +1137,35 @@ describe('Real time module', function () {
           const tagged = labeled('labeled.example');
           const args = { auctionId: 'a', ortb2: { user: { eids: [eid, tagged] } } };
           mockEmitEvent(event, args);
-          if (kept) {
-            expect(paired.seen[hook]).to.not.equal(args);
-            expect(paired.seen[hook]).to.eql(args);
-          } else {
-            expect(paired.seen[hook]).to.equal(args);
-          }
+          expect(paired.seen[hook]).to.not.equal(args);
+          expect(paired.seen[hook]).to.eql(args);
           expect(unpaired.seen[hook]).to.not.equal(args);
           expect(unpaired.seen[hook].ortb2.user.eids).to.eql([eid]);
-          if (kept) {
-            expect(unpaired.seen[hook].ortb2.user.eids[0]).to.not.equal(eid);
-          } else {
-            expect(unpaired.seen[hook].ortb2.user.eids[0]).to.equal(eid);
-          }
+          expect(unpaired.seen[hook].ortb2.user.eids[0]).to.not.equal(eid);
           expect(args.ortb2.user.eids).to.eql([eid, tagged]);
+          if (!kept) {
+            // A live view of core's payload, which leaves out a labeled element
+            // written after the hand-off.
+            expect(isLiveView(paired.seen[hook])).to.equal(true);
+            expect(coreObjectOf(paired.seen[hook])).to.equal(args);
+            expect(coreObjectOf(unpaired.seen[hook].ortb2.user.eids[0])).to.equal(eid);
+            const later = labeled('later.example');
+            args.ortb2.user.eids.push(later);
+            expect(unpaired.seen[hook].ortb2.user.eids).to.eql([eid]);
+            expect(paired.seen[hook].ortb2.user.eids).to.eql([eid, tagged, later]);
+          }
         });
 
-        it(`'${hook}' gives every submodule ${kept ? 'its own copy of' : 'the very same'} payload when nothing names terms`, () => {
+        it(`'${hook}' gives every submodule ${kept ? 'its own copy of' : 'its live view of'} the payload when nothing names terms`, () => {
           const args = { auctionId: 'a', ortb2: { user: { eids: [plain('plain.example')] } } };
           mockEmitEvent(event, args);
-          if (kept) {
-            expect(paired.seen[hook]).to.not.equal(args);
-            expect(unpaired.seen[hook]).to.not.equal(args);
-            expect(paired.seen[hook]).to.eql(args);
-            expect(unpaired.seen[hook]).to.eql(args);
-          } else {
-            expect(paired.seen[hook]).to.equal(args);
-            expect(unpaired.seen[hook]).to.equal(args);
+          expect(paired.seen[hook]).to.not.equal(args);
+          expect(unpaired.seen[hook]).to.not.equal(args);
+          expect(paired.seen[hook]).to.eql(args);
+          expect(unpaired.seen[hook]).to.eql(args);
+          if (!kept) {
+            expect(coreObjectOf(paired.seen[hook])).to.equal(args);
+            expect(coreObjectOf(unpaired.seen[hook])).to.equal(args);
           }
         });
       });
@@ -1219,7 +1223,9 @@ describe('Real time module', function () {
         };
         const adUnits = auction.adUnits;
         const result = rtdModule.getAdUnitTargeting(auction);
-        expect(auctions.paired).to.equal(auction);
+        // Once a label has been seen, each is a live view of core's auction.
+        expect(coreObjectOf(auctions.paired)).to.equal(auction);
+        expect(auctions.paired.adUnits[0].ortb2Imp.ext.data.segment).to.eql([seg]);
         expect(auctions.unpaired).to.not.equal(auction);
         expect(auctions.unpaired.adUnits[0].ortb2Imp.ext.data.segment).to.eql([]);
         expect(auction.adUnits[0].ortb2Imp.ext.data.segment).to.eql([seg]);
@@ -1227,11 +1233,13 @@ describe('Real time module', function () {
         expect(auction.adUnits[0].adserverTargeting).to.eql({ paired: 'yes', unpaired: 'yes' });
       });
 
-      it('gives each submodule the very same auction when nothing names terms', () => {
+      it('gives each submodule its live view of the auction when nothing names terms, once a label has been seen', () => {
         const auction = { adUnitCodes: ['a1'], adUnits: [{ code: 'a1' }] };
         rtdModule.getAdUnitTargeting(auction);
-        expect(auctions.paired).to.equal(auction);
-        expect(auctions.unpaired).to.equal(auction);
+        expect(isLiveView(auctions.paired)).to.equal(true);
+        expect(coreObjectOf(auctions.paired)).to.equal(auction);
+        expect(coreObjectOf(auctions.unpaired)).to.equal(auction);
+        expect(auctions.unpaired).to.eql(auction);
       });
     });
   });

@@ -6,6 +6,8 @@ import * as events from './events.js';
 import { getGlobal } from './prebidGlobal.js';
 import { targeting } from './targeting.js';
 import { NO_RECEIVER, tdlControl } from './tdlControl.js';
+import { labeledSeen } from './tdlDerived.js';
+import { processBidderRequests } from './adapters/bidderFactory.js';
 import { tdlScope } from './tdlScope.js';
 
 /**
@@ -281,11 +283,57 @@ function promisedVersion(moduleType, moduleName, promise, kept) {
   return { handed, back };
 }
 
+// The receiver's side of a promise core hands a hook whose module is handed
+// live views: `handed` resolves to the receiver's view of what core's promise
+// resolves to, and `back` to what the module passes on, with core's object in
+// place of each view.
+function promisedView(moduleType, moduleName, promise) {
+  let real;
+  const handed = promise.then((value) => {
+    real = value;
+    return tdlControl.liveViewFor(moduleType, moduleName, value);
+  });
+  const back = (passed) => Promise.all([handed, passed]).then(([, value]) => tdlControl.liveResolveFor(moduleType, moduleName, value, real));
+  return { handed, back };
+}
+
+// A module's hook function handed the receiver's live views, as `asReceiver`
+// below hands its copies. What the module writes reaches core's data at once,
+// and what it passes on through `next` is core's object for a view, and a
+// value it made with core's object for each view in it and the elements it
+// was not given that were in the value it replaces.
+function asLiveReceiver(moduleType, moduleName, fn, real, args) {
+  const resolve = (value, old) => tdlControl.liveResolveFor(moduleType, moduleName, value, old);
+  return function (next) {
+    const promised = new Map();
+    args.forEach((value, index) => {
+      if (isPromise(value)) {
+        promised.set(index, promisedView(moduleType, moduleName, value));
+      }
+    });
+    const onward = function (...given) {
+      return next.apply(this, given.map((value, index) => promised.has(index) ? promised.get(index).back(value) : resolve(value, real[index])));
+    };
+    onward.bail = (result) => next.bail(resolve(result));
+    const handed = args.map((value, index) => promised.has(index) ? promised.get(index).handed : tdlControl.liveViewFor(moduleType, moduleName, value));
+    return fn.call(this, onward, ...handed);
+  };
+}
+
 function asReceiver(receiver, fn, kept) {
   return function (next, ...args) {
     const [moduleType, moduleName] = receiver();
     const real = Object.assign({}, args);
-    const scope = kept ? tdlControl.keptScopeFor(moduleType, moduleName, real) : tdlControl.writeScopeFor(moduleType, moduleName, real);
+    if (kept === LIVE && labeledSeen()) {
+      return asLiveReceiver(moduleType, moduleName, fn, real, args).call(this, next);
+    }
+    const scope = kept && kept !== LIVE ? tdlControl.keptScopeFor(moduleType, moduleName, real) : tdlControl.writeScopeFor(moduleType, moduleName, real);
+    // The pass may read the first label, so whether one has been seen is asked
+    // again.
+    if (kept === LIVE && labeledSeen()) {
+      scope.mergeBack();
+      return asLiveReceiver(moduleType, moduleName, fn, real, args).call(this, next);
+    }
     const version = scope.version;
     const promised = new Map();
     args.forEach((value, index) => {
@@ -322,6 +370,12 @@ function asReceiver(receiver, fn, kept) {
   };
 }
 
+// How a hook on `target` is handed core's data once a labeled element has been
+// seen on the page: live views (`LIVE`) or the module's own copy (true).
+const LIVE = 'live';
+const keptAs = (target, method) =>
+  (target === adapterManager.makeBidRequests && method === 'after') || target === processBidderRequests ? LIVE : true;
+
 // One wrapper for each hook function of each set of receivers, so a module
 // that later finds its hook with `getHooks({hook})`, to remove it, finds it.
 const hookWrappers = new Map();
@@ -341,14 +395,14 @@ export function bindHooks(receivers) {
   const receiver = receiverOf(receivers);
   const receiversKey = JSON.stringify(receivers);
   if (!hookWrappers.has(receiversKey)) {
-    hookWrappers.set(receiversKey, { wrappers: new WeakMap(), plainWrappers: new WeakMap() });
+    hookWrappers.set(receiversKey, { wrappers: new WeakMap(), plainWrappers: new WeakMap(), liveWrappers: new WeakMap() });
   }
-  const { wrappers, plainWrappers } = hookWrappers.get(receiversKey);
+  const { wrappers, plainWrappers, liveWrappers } = hookWrappers.get(receiversKey);
   const wrap = (fn, kept) => {
     if (typeof fn !== 'function') {
       return fn;
     }
-    const made = kept ? wrappers : plainWrappers;
+    const made = kept === LIVE ? liveWrappers : kept ? wrappers : plainWrappers;
     if (!made.has(fn)) {
       made.set(fn, asReceiver(receiver, fn, kept));
     }
@@ -361,13 +415,14 @@ export function bindHooks(receivers) {
     if (method === 'getHooks') {
       const [options, ...rest] = args;
       const hook = options?.hook;
-      const made = typeof hook === 'function' ? (wrappers.get(hook) ?? plainWrappers.get(hook)) : undefined;
+      const made = typeof hook === 'function' ? (wrappers.get(hook) ?? liveWrappers.get(hook) ?? plainWrappers.get(hook)) : undefined;
       return target.getHooks(made != null ? { ...options, hook: made } : options, ...rest);
     }
     const [fn, ...rest] = args;
     // Once a labeled element has been seen on the page, the hook is handed the
-    // module's own copy, except what makeBidRequests answers, the bidder
-    // requests of a whole auction, whose copy costs far more.
-    return target[method](wrap(fn, !(target === adapterManager.makeBidRequests && method === 'after')), ...rest);
+    // module's own copy, except for what makeBidRequests answers, the bidder
+    // requests of a whole auction, and what processBidderRequests is handed,
+    // where the module's live views cost less.
+    return target[method](wrap(fn, keptAs(target, method)), ...rest);
   };
 }
