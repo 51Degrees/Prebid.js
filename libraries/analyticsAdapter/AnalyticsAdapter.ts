@@ -5,6 +5,7 @@ import * as events from '../../src/events.js';
 import { config } from '../../src/config.js';
 import { tdlScope } from '../../src/tdlScope.js';
 import { carryLabels, labeledSeen } from '../../src/tdlDerived.js';
+import { recordCopy } from '../../src/tdlLiveView.js';
 import { MODULE_TYPE_ANALYTICS } from '../../src/activities/modules.js';
 
 // A deep copy of an adapter's version of an event, as it is when the event is
@@ -12,24 +13,39 @@ import { MODULE_TYPE_ANALYTICS } from '../../src/activities/modules.js';
 // doesn't reach an adapter that keeps it. It is core's deepClone, which copies
 // lists and the enumerable properties of objects and keeps the terms of
 // derived values, with the properties a version holds that aren't enumerable,
-// such as a bid's userIdAsEids, put back as they read now.
+// such as a bid's userIdAsEids, put back as they read now. `value` holds the
+// payload and its labels, and each list and object of the copy down to
+// RECORDED_LEVELS below the payload is recorded against core's, so core maps
+// a copy the adapter hands back, such as a bid to triggerBilling, to its own
+// object.
 function copyAtHandOff(value) {
   const copied = deepClone(value);
-  putBackHidden(value, copied, new Set());
+  completeCopy(value, copied, new Set(), -1);
   return copied;
 }
 
-function putBackHidden(from, to, seen) {
+// How many levels below an event's payload the copy's lists and objects are
+// recorded: the payload's own properties or items, and theirs, so a bid that
+// is the payload, a property of it or an item of one of its lists maps back.
+const RECORDED_LEVELS = 2;
+
+function completeCopy(from, to, seen, level) {
   if (from == null || typeof from !== 'object' || to == null || typeof to !== 'object' || seen.has(from)) {
     return;
   }
   seen.add(from);
   if (Array.isArray(from)) {
-    from.forEach((item, index) => putBackHidden(item, to[index], seen));
+    if (level <= RECORDED_LEVELS) {
+      recordCopy(to, from);
+    }
+    from.forEach((item, index) => completeCopy(item, to[index], seen, level + 1));
     return;
   }
   if (!isPlainObject(from)) {
     return;
+  }
+  if (level <= RECORDED_LEVELS) {
+    recordCopy(to, from);
   }
   const keys = Object.keys(from);
   const names = Object.getOwnPropertyNames(from);
@@ -47,7 +63,7 @@ function putBackHidden(from, to, seen) {
       Object.defineProperty(to, key, { value: deepClone(item), enumerable: false, writable: true, configurable: true });
     });
   }
-  keys.forEach((key) => putBackHidden(from[key], to[key], seen));
+  keys.forEach((key) => completeCopy(from[key], to[key], seen, level + 1));
 }
 
 export const _internal = {
@@ -321,10 +337,12 @@ export default function AnalyticsAdapter<PROVIDER extends AnalyticsProvider>(opt
     }
     const ownLabels = readsOf(adapter).versionOf(allLabels) ?? {};
     if (Object.keys(ownLabels).length > 0) {
+      const version = seen;
       seen = {
         [LABELS_KEY]: ownLabels,
         ...seen,
       };
+      recordCopy(seen, version);
     }
     return { labels: ownLabels, args: seen };
   }

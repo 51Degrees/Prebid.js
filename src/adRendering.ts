@@ -332,7 +332,8 @@ export const userActivation = {
 /** The two detection paths share this one once-per-bid gate. */
 export function reportBidClick(given: Bid, method: BidClickData['method'], assetId?: number | string): boolean {
   // A module's view of a bid, as bidClickTracking hands back the bid it
-  // kept, is reported as core's bid, once.
+  // kept, or an analytics adapter's copy of it, is reported as core's bid,
+  // once.
   const bid = coreObjectOf(given);
   const settings = config.getConfig('bidClickTracking');
   if (settings?.enabled !== true || (bid?.mediaType !== 'banner' && bid?.native == null)) return false;

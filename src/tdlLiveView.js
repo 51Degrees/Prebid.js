@@ -24,10 +24,13 @@ const isContainer = (value) => value !== null && typeof value === 'object' && (A
 // The key a view answers core's object at, which no other object holds.
 const REAL = Symbol('tdlLiveViewReal');
 
+// Core's object that each copy core took for a module stands for.
+const copiedFrom = new WeakMap();
+
 /**
- * Core's own object behind a view, and the value itself otherwise, so a core
- * function a module hands an object back to acts on core's object, as it does
- * without the rule.
+ * Core's own object behind a view, or behind a copy recorded with
+ * `recordCopy`, and the value itself otherwise, so a core function a module
+ * hands an object back to acts on core's object, as it does without the rule.
  *
  * @param {*} value what the module handed back
  * @returns {*} core's object, or the value
@@ -36,7 +39,20 @@ export function coreObjectOf(value) {
   if (value === null || typeof value !== 'object') {
     return value;
   }
-  return viewed(value) ?? value;
+  return viewed(value) ?? copiedFrom.get(value) ?? value;
+}
+
+/**
+ * Records that `copy`, a copy core took of its own `real` to hand a module,
+ * stands for `real`, so `coreObjectOf` maps it back.
+ *
+ * @param {Object} copy the copy
+ * @param {Object} real core's object
+ */
+export function recordCopy(copy, real) {
+  if (copy !== null && typeof copy === 'object' && real !== null && typeof real === 'object' && copy !== real) {
+    copiedFrom.set(copy, coreObjectOf(real));
+  }
 }
 
 // How many levels below an emitted argument views are turned into core's
@@ -44,10 +60,11 @@ export function coreObjectOf(value) {
 const EMIT_MAP_LEVELS = 2;
 
 /**
- * An emitted argument with every view in it, down to `EMIT_MAP_LEVELS` levels
- * of plain objects and lists, turned into core's object. Where it holds one,
- * each list or object on the way to it is copied, so the module's own object
- * is left as it is. Where it holds none, it is the argument itself.
+ * An emitted argument with every view in it, and every copy recorded with
+ * `recordCopy`, down to `EMIT_MAP_LEVELS` levels of plain objects and lists,
+ * turned into core's object. Where it holds one, each list or object on the
+ * way to it is copied, so the module's own object is left as it is. Where it
+ * holds none, it is the argument itself.
  *
  * @param {*} value an emitted argument
  * @param {number} [levels] how many levels below `value` to look

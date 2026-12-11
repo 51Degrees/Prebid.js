@@ -1112,7 +1112,8 @@ const adapterManager = {
   triggerBilling: (() => {
     const BILLED = new WeakSet();
     return (given) => {
-      // A module's view of a bid is billed as core's bid, once.
+      // A module's view of a bid, or an analytics adapter's copy of it, is
+      // billed as core's bid, once.
       const bid = coreObjectOf(given);
       if (!BILLED.has(bid)) {
         BILLED.add(bid);
@@ -1266,7 +1267,8 @@ export function scopeCallbacksWith(scope: (bidder: string, param: unknown) => Ca
 // macro in the creative in onBidWon expects, after it returns too.
 function tryCallBidderMethod(bidder, method, given) {
   // A module's view of core's object, as bidViewabilityIO hands back
-  // the bid it kept, is taken as core's object.
+  // the bid it kept, or an analytics adapter's copy, is taken as core's
+  // object.
   const param = coreObjectOf(given);
   if (param?.source !== S2S.SRC) {
     const target = getBidderMethod(bidder, method);

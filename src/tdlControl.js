@@ -1,7 +1,7 @@
 import adapterManager, { liveBidRequestsWith, scopeCallbacksWith, versionCallbacksWith } from './adapterManager.js';
 import { carryLabel, childAt, derivedKeysOf, derivedTermsIn, derivedTermsOf, isStandIn, labelDerived, labeledSeen, ownedByEachReceiver, ownNeededBy, realOf, termsAt, termsOf, termsWithin } from './tdlDerived.js';
 import { versionNativeRequestsWith } from './native.js';
-import { liveViews } from './tdlLiveView.js';
+import { liveViews, recordCopy } from './tdlLiveView.js';
 import { scopeAdServerTargetingWith, versionAdServerTargetingWith } from './targeting.js';
 import { config } from './config.js';
 import { getRefererInfo } from './refererDetection.js';
@@ -738,10 +738,14 @@ function buildVersion(data, analysis, withheld, allowed) {
   // back to an object that holds it leads to that object's copy.
   // A stand-in is never handed on, so it has no copy. The value it stands for
   // is copied in its place where it holds a left out element.
+  // Each copy is recorded against the container it stands for, so core maps
+  // a copy a module hands back to its own object.
   const copies = new Map();
   copied.forEach((node) => {
     if (!isStandIn(node)) {
-      copies.set(node, Array.isArray(node) ? [] : Object.create(Object.getPrototypeOf(node)));
+      const copy = Array.isArray(node) ? [] : Object.create(Object.getPrototypeOf(node));
+      copies.set(node, copy);
+      recordCopy(copy, node);
     }
   });
   copied.forEach((node) => {

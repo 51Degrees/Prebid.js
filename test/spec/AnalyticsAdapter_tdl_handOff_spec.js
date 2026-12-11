@@ -6,6 +6,11 @@ import adapterManager from 'src/adapterManager.js';
 import { tdlControl, tdlControlFactory } from 'src/tdlControl.js';
 import { labeledSeen, termsOf } from 'src/tdlDerived.js';
 import AnalyticsAdapter, { setDebounceDelay } from '../../libraries/analyticsAdapter/AnalyticsAdapter.js';
+import { registerBidder } from 'src/adapters/bidderFactory.js';
+import { auctionManager } from 'src/auctionManager.js';
+import { reportBidClick, userActivation } from 'src/adRendering.js';
+import { config } from 'src/config.js';
+import { coreObjectOf } from 'src/tdlLiveView.js';
 
 const TERMS = 'https://terms.example/hand-off.txt';
 
@@ -93,6 +98,81 @@ describe('Analytics adapters, the payload as handed over', () => {
           expect(kept[code]).to.eql(adUnits());
         });
       });
+    });
+  });
+
+  // An adapter keeps the bid it is handed, and hands its copy back to core,
+  // as a module that bills, marks a winner or reports a click with it would.
+  describe('once a label has been seen on the page, a copy an adapter hands back to core', () => {
+    const billed = [];
+    const BILLING = 'handOffBilling';
+    let count = 0;
+    before(() => {
+      registerBidder({
+        code: BILLING,
+        isBidRequestValid: () => true,
+        buildRequests: () => [],
+        interpretResponse: () => [],
+        onBidBillable: (bid) => billed.push(bid.adId),
+      });
+    });
+    beforeEach(() => {
+      billed.length = 0;
+      termsOf({ tdl: [TERMS] });
+    });
+    afterEach(() => {
+      config.resetConfig();
+    });
+
+    const bid = (auctionId = 'hand-off') => ({ adId: `hand-off-${++count}`, bidder: BILLING, bidderCode: BILLING, adUnitCode: 'slot', auctionId, mediaType: 'native', native: {}, ortb2: { user: { ext: { eids: [labeledEid()] } } } });
+
+    // What the unpaired adapter keeps of an event, taken at hand-off.
+    async function keptCopy(event, payload) {
+      setDebounceDelay(0);
+      let copy;
+      const adapter = new AnalyticsAdapter({ url: 'https://analytics.example/endpoint', analyticsType: 'endpoint' });
+      adapter.track = (tracked) => {
+        if (tracked.eventType === event) {
+          copy = tracked.args;
+        }
+      };
+      adapters.push(adapter);
+      adapterManager.registerAnalyticsAdapter({ adapter, code: 'keptunpaired' });
+      adapterManager.enableAnalytics({ provider: 'keptunpaired' });
+      events.emit(event, payload);
+      await after(50);
+      return copy;
+    }
+
+    it('triggerBilling bills core\'s bid once', async () => {
+      const real = bid();
+      const copy = (await keptCopy(EVENTS.AD_RENDER_SUCCEEDED, { doc: null, bid: real, adId: real.adId })).bid;
+      expect(copy).to.not.equal(real);
+      expect(JSON.stringify(copy)).to.not.include('labeled.example');
+      expect(coreObjectOf(copy)).to.equal(real);
+      adapterManager.triggerBilling(real);
+      adapterManager.triggerBilling(copy);
+      expect(billed).to.eql([real.adId]);
+    });
+
+    it('addWinningBid adds core\'s bid', async () => {
+      const auctionId = `hand-off-auction-${++count}`;
+      const created = auctionManager.createAuction({ adUnits: [], adUnitCodes: [], auctionId, ortb2Fragments: { global: {}, bidder: {} } });
+      const real = Object.assign(bid(auctionId), { deferBilling: true });
+      const copy = await keptCopy(EVENTS.BID_RESPONSE, real);
+      expect(copy).to.not.equal(real);
+      auctionManager.addWinningBid(copy);
+      expect(created.getWinningBids()[0]).to.equal(real);
+    });
+
+    it('reportBidClick reports core\'s bid once', async () => {
+      config.setConfig({ bidClickTracking: { enabled: true } });
+      sandbox.stub(userActivation, 'hasBeenActive').returns(true);
+      const real = bid();
+      const copy = await keptCopy(EVENTS.BID_WON, real);
+      expect(copy).to.not.equal(real);
+      expect(reportBidClick(copy, 'nativeClick')).to.equal(true);
+      expect(reportBidClick(real, 'nativeClick')).to.equal(false);
     });
   });
 });
