@@ -23,7 +23,7 @@ import { bidderSettings } from './bidderSettings.js';
 import * as events from './events.js';
 import adapterManager, { activityParams, type BidderRequest, type BidRequest } from './adapterManager.js';
 import { EVENTS, GRANULARITY_OPTIONS, JSON_MAPPING, REJECTION_REASON, S2S, TARGETING_KEYS } from './constants.js';
-import { derivedTermsOf, labelDerived, termsOf } from './tdlDerived.js';
+import { derivedTermsIn, derivedTermsOf, labelDerived, termsAt, termsOf, termsWithin } from './tdlDerived.js';
 import { defer, PbPromise } from './utils/promise.js';
 import { type Metrics, useMetrics } from './utils/perfMetrics.js';
 import { adjustCpm } from './utils/cpm.js';
@@ -843,6 +843,9 @@ export function getPreparedBidForAuction(bid: Partial<Bid>, { index = auctionMan
   installRenderer('renderer', bid, adUnit, () => {
     const renderDef = getRendererDef('renderer', bid.renderer == null, bidRequest, bidMediaType, adUnit);
     if (renderDef) {
+      // The renderer core makes from the publisher's definition carries the
+      // terms the definition names.
+      labelDerived(bid, 'renderer', termsWithin(renderDef));
       const renderer = Renderer.install({
         url: renderDef.url,
         config: (renderDef as any).options,
@@ -887,11 +890,13 @@ const TARGETING_SOURCES = {
   [TARGETING_KEYS.DSP]: ['meta'],
 };
 
-// Every terms document named anywhere in `node`.
+// Every terms document named anywhere in `node`, by an element or by a value
+// derived from one.
 function termsAnywhere(node, found: Set<string>, seen = new Set()) {
   if (node == null || typeof node !== 'object' || seen.has(node)) return found;
   seen.add(node);
   termsOf(node).forEach((terms) => found.add(terms));
+  derivedTermsIn(node).forEach((terms) => found.add(terms));
   Object.keys(node).forEach((key) => termsAnywhere(node[key], found, seen));
   return found;
 }
@@ -932,6 +937,11 @@ function labelConversion(bidObject: Bid) {
   // The cpm and the price buckets made from it, with the terms of the rates
   // the currency module converted it with.
   const cpmTerms = new Set<string>([...(converted ? setting : []), ...derivedTermsOf(bidObject, 'cpm')]);
+  // A video bid's price buckets can follow the granularity set for its
+  // context, read from its media types.
+  if (FEATURES.VIDEO && bidObject.mediaType === VIDEO && config.getConfig('mediaTypePriceGranularity') != null) {
+    termsAt(auctionManager.index.getMediaTypes(bidObject)?.[VIDEO], 'context', false).forEach((terms) => cpmTerms.add(terms));
+  }
   ['cpm', 'pbLg', 'pbMg', 'pbHg', 'pbAg', 'pbDg', 'pbCg'].forEach((key) => labelDerived(bidObject, key, cpmTerms));
   if (typeof (bidObject as any).getCpmInNewCurrency === 'function') {
     labelDerived(bidObject, 'getCpmInNewCurrency', setting);
@@ -945,9 +955,13 @@ function setupBidTargeting(bidObject: Bid) {
   }
 
   // use any targeting provided as defaults, otherwise just set from getKeyValueTargetingPairs
+  const supplied = Object.keys(bidObject.adserverTargeting || {});
   bidObject.adserverTargeting = Object.assign(bidObject.adserverTargeting || {}, keyValues);
   labelConversion(bidObject);
   labelTargeting(bidObject, Object.keys(keyValues || {}));
+  // Targeting the bidder supplied on a labeled bid carries the bid's terms.
+  supplied.filter((key) => !Object.prototype.hasOwnProperty.call(keyValues || {}, key))
+    .forEach((key) => labelDerived(bidObject.adserverTargeting, key, termsOf(bidObject)));
 }
 
 export function getMediaTypeGranularity(mediaType, mediaTypes, mediaTypePriceGranularity) {
@@ -1248,6 +1262,12 @@ export function adjustBids(bid, { index = auctionManager.index } = {}) {
   // always set, so that a value set by the adapter itself has no effect
   bid.houseBid = isHouseBid(bid, bidderRequest);
   bid.priority = getPriority(bid, bidderRequest);
+  // These are computed from the price and the deal in the meta, so they carry
+  // the terms those carry.
+  const dealTerms = [...termsOf(bid), ...termsOf(bid.meta), ...termsAt(bid.meta?.deal, 'priority')];
+  labelDerived(bid, 'desirability', [...dealTerms, ...derivedTermsOf(bid, 'cpm'), ...termsWithin(bid.meta)]);
+  labelDerived(bid, 'houseBid', dealTerms);
+  labelDerived(bid, 'priority', dealTerms);
 }
 
 /**

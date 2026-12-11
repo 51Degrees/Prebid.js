@@ -1,10 +1,12 @@
 import { auctionManager } from '../../src/auctionManager.js';
 import { config } from '../../src/config.js';
 import { getHook } from '../../src/hook.js';
+import { labelDerived, termsAt, termsOf, termsWithin } from '../../src/tdlDerived.js';
 import {
   BID_UNAUTHORIZED_VIDEO_REJECTION_REASON,
   type BidResponseFilterConfig,
   checkBidResponse,
+  battrTermsOf,
   configureUnauthorizedVideo,
   resetUnauthorizedVideo
 } from './unauthorizedVideo.js';
@@ -148,13 +150,24 @@ export function addBidResponseHook(next, adUnitCode, bid, reject, index = auctio
     },
   ];
 
+  // A reason found from the request's labeled lists, its media types or the
+  // module's settings carries their terms, as the bid is handed on rejected.
+  const rejectionTerms = [
+    ...termsAt(ortb2, 'bcat'), ...termsAt(ortb2, 'cattax'), ...termsAt(ortb2, 'badv'),
+    ...battrTermsOf(bid, index), ...termsWithin(moduleConfig), ...termsOf(bid.meta),
+    ...termsAt(bidRequest, 'mediaTypes'),
+  ];
+  const rejectWithTerms = (reason) => {
+    labelDerived(bid, 'rejectionReason', rejectionTerms);
+    reject(reason);
+  };
   for (const { includeConfigPass, configLists, requestLists, validate } of blocklistFilters) {
     const reason = findBlocklistRejection(
       blocklistValidationPasses(includeConfigPass, configLists, requestLists),
       validate
     );
     if (reason) {
-      reject(reason);
+      rejectWithTerms(reason);
       return;
     }
   }
@@ -164,9 +177,9 @@ export function addBidResponseHook(next, adUnitCode, bid, reject, index = auctio
     isIbvBannerOnMultiFormatAdUnit(metaMediaType, bidRequest);
   if ((mediaTypesConfig.enforce && (!allowedMediaTypes.includes(metaMediaType) || rejectIbvBannerOnMultiFormat)) ||
     (mediaTypesConfig.blockUnknown && !metaMediaType)) {
-    reject(BID_MEDIA_TYPE_REJECTION_REASON);
+    rejectWithTerms(BID_MEDIA_TYPE_REJECTION_REASON);
   } else if (checkBidResponse(adUnitCode, bid, [attrConfig.battr ?? [], requestBattr])) {
-    reject(BID_UNAUTHORIZED_VIDEO_REJECTION_REASON);
+    rejectWithTerms(BID_UNAUTHORIZED_VIDEO_REJECTION_REASON);
   } else {
     return next(adUnitCode, bid, reject);
   }

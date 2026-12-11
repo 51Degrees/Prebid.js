@@ -6,8 +6,9 @@ import adapterManager, {
   type ClientBidderRequest
 } from '../adapterManager.js';
 import { config } from '../config.js';
-import { labelDerived, termsWithin } from '../tdlDerived.js';
+import { assignLabels, carryLabel, labelDerived, termsWithin } from '../tdlDerived.js';
 import { BannerBid, Bid, BidResponse, createBid } from '../bidfactory.js';
+import { markBidderRenderer } from '../Renderer.js';
 import { type UserSync, userSync } from '../userSync.js';
 import { nativeBidIsValid } from '../native.js';
 import { isValidVideoBid } from '../video.js';
@@ -403,7 +404,14 @@ export function newBidder<B extends BidderCode>(spec: BidderSpec<B>) {
             bid.meta = bidResponse.meta || Object.assign({}, bidResponse[bidRequest.bidder]);
             bid.deferBilling = bidRequest.deferBilling;
             bid.deferRendering = bid.deferBilling && (bidResponse.deferRendering ?? typeof spec.onBidBillable !== 'function');
+            // A renderer the bidder supplied is handed its version of the bid.
+            markBidderRenderer(bidResponse.renderer);
+            markBidderRenderer(bidResponse.safeRenderer);
             const prebidBid: Bid = Object.assign(createBid(bidRequest), bid, pick(bidRequest, Object.keys(TIDS)));
+            // The values copied from the bid keep the terms they carried, and the
+            // tids taken from the request those they carried there.
+            assignLabels(prebidBid, bid);
+            Object.keys(TIDS).forEach((key) => carryLabel(bidRequest, key, prebidBid));
             const responseMediaType = Object.prototype.hasOwnProperty.call(bidResponse, 'mediaType')
               ? bidResponse.mediaType
               : null;

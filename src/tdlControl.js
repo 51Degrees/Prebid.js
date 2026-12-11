@@ -1,5 +1,5 @@
 import adapterManager, { versionCallbacksWith } from './adapterManager.js';
-import { childAt, derivedTermsIn, derivedTermsOf, labelDerived, realOf, termsOf, termsWithin } from './tdlDerived.js';
+import { childAt, conversionTerms, derivedKeysOf, derivedTermsIn, derivedTermsOf, labelDerived, realOf, termsOf, termsWithin } from './tdlDerived.js';
 import { versionNativeRequestsWith } from './native.js';
 import { versionAdServerTargetingWith } from './targeting.js';
 import { config } from './config.js';
@@ -8,6 +8,7 @@ import { deepClone, isPlainObject, mergeDeep } from './utils.js';
 import { MODULE_TYPE_BIDDER } from './activities/modules.js';
 import { TDL_DICTIONARY } from './tdlDictionary.js';
 import { versionCacheWith } from './videoCache.js';
+import { versionRenderedBidsWith } from './Renderer.js';
 
 // The code a receiver is listed under in the dictionary. A bidder is listed under
 // its plain code, as the bidder handling and the dictionary use it, while every
@@ -133,7 +134,8 @@ const termsIn = termsWithin;
 
 /**
  * Removes from a part of a bid request every element that names terms the
- * receiver may not have, with everything the element holds.
+ * receiver may not have, with everything the element holds, and every value
+ * derived from such an element.
  *
  * @param {*} node the part, which is changed in place
  * @param {function(string[]): boolean} allowed whether the receiver may have
@@ -153,7 +155,8 @@ export function prune(node, allowed) {
       return false;
     }
     Object.keys(node).forEach((key) => {
-      if (!prune(node[key], allowed)) {
+      const carried = derivedTermsOf(node, key);
+      if ((carried.length > 0 && !allowed(carried)) || !prune(node[key], allowed)) {
         delete node[key];
       }
     });
@@ -341,11 +344,24 @@ export function view(data, allowed) {
  */
 export function share(shared, receivers) {
   // The receiver's own data is merged last, as core merges it, so that it still
-  // wins over what all receivers shared.
-  const give = (path, part) => receivers.forEach((receiver) => {
-    const copy = deepClone(part);
+  // wins over what all receivers shared. A value derived from a labeled element
+  // (`carried` are its terms) goes only to a receiver that may have it, and
+  // keeps its terms there.
+  const give = (path, part, carried = []) => receivers.forEach((receiver) => {
+    if (carried.length > 0 && !receiver.allowed(carried)) {
+      return;
+    }
+    const copy = part != null && typeof part === 'object' ? deepClone(part) : part;
     if (prune(copy, receiver.allowed) && (!Array.isArray(copy) || copy.length > 0)) {
-      receiver.tree = mergeDeep({}, path.reduceRight((inner, key) => ({ [key]: inner }), copy), receiver.tree);
+      let wrapped = copy;
+      for (let i = path.length - 1; i >= 0; i--) {
+        const outer = { [path[i]]: wrapped };
+        if (i === path.length - 1) {
+          labelDerived(outer, path[i], carried);
+        }
+        wrapped = outer;
+      }
+      receiver.tree = mergeDeep({}, wrapped, receiver.tree);
     }
   });
 
@@ -358,7 +374,11 @@ export function share(shared, receivers) {
   const walk = (node, path) => Object.keys(node).forEach((key) => {
     const value = node[key];
     const here = path.concat(key);
-    if (Array.isArray(value)) {
+    const carried = derivedTermsOf(node, key);
+    if (carried.length > 0) {
+      delete node[key];
+      give(here, value, carried);
+    } else if (Array.isArray(value)) {
       const parts = value.filter((item) => termsIn(item).size > 0);
       if (parts.length > 0) {
         const rest = value.filter((item) => !parts.includes(item));
@@ -782,7 +802,7 @@ function buildVersionWithHoles(data, analysis, withheld, stable) {
     built.set(node, snapshot);
   });
 
-  return { version: copies.get(data), holes, built, copyToReal, copiedReals: new Set(copyToReal.values()), rootHidden: false };
+  return { version: copies.get(data), holes, built, copyToReal, copiedReals: new Set(copyToReal.values()), rootHidden: false, inData: holders };
 }
 
 /**
@@ -809,9 +829,13 @@ function mergeVersionBack(data, scope) {
   }
   const reconciled = new Set();
   const salvaged = new Set();
-  // The real containers the version stands for. A left out element is kept only
-  // in a new value the module made, never in one of these, so it moves nowhere.
+  // Every list and object that was in the data when the version was built, the
+  // real containers the version stands for among them. A left out element is
+  // kept only in a new value the module made, never in one of these, however the
+  // module came to hold it, so it moves nowhere it wasn't.
+  const inData = scope.inData || new Map();
   const reals = new Set(copyToReal.values());
+  const madeByModule = (into) => !reals.has(into) && !inData.has(into);
 
   // The real containers whose copy the module still holds somewhere in the version
   // it left. One moved to another place is reconciled where it now is and keeps its
@@ -871,7 +895,7 @@ function mergeVersionBack(data, scope) {
           if (copyToReal.has(item)) {
             const childReal = copyToReal.get(item);
             const into = target[index];
-            if (sameKind(childReal, into) && !reals.has(into)) {
+            if (sameKind(childReal, into) && madeByModule(into)) {
               salvage(childReal, into);
             }
           }
@@ -894,7 +918,7 @@ function mergeVersionBack(data, scope) {
       if (value != null && typeof value === 'object' && copyToReal.has(value) && isPlainObject(target)) {
         const childReal = copyToReal.get(value);
         const into = readProperty(target, key);
-        if (sameKind(childReal, into) && !reals.has(into)) {
+        if (sameKind(childReal, into) && madeByModule(into)) {
           salvage(childReal, into);
         }
       }
@@ -944,7 +968,7 @@ function mergeVersionBack(data, scope) {
   const keepDropped = (before, into) => {
     if (before != null && typeof before === 'object' && copyToReal.has(before)) {
       const oldReal = copyToReal.get(before);
-      if (!survivors.has(oldReal) && sameKind(oldReal, into) && !reals.has(into)) {
+      if (!survivors.has(oldReal) && sameKind(oldReal, into) && madeByModule(into)) {
         salvage(oldReal, into);
       }
     }
@@ -1156,6 +1180,121 @@ export function tdlControlFactory({
     return next.call(this, adUnits, auctionStart, auctionId, cbTimeout, labels, ortb2Fragments, ...rest);
   }
 
+  // The sizes of the items of a banner format a receiver may have, as core
+  // takes sizes from a format.
+  const formatSizes = (format) => (Array.isArray(format) ? format : [])
+    .filter((item) => isPlainObject(item) && ((item.w != null && item.h != null) || (item.wratio != null && item.hratio != null)))
+    .map(({ w, h, wratio, hratio }) => [w ?? wratio, h ?? hratio]);
+
+  /**
+   * The checks every copy core made of an ad unit gets before it is handed on,
+   * a bid request for one bidder and an ad unit copied for Prebid Server alike,
+   * so the two can't drift apart. The media types get the receiver's view,
+   * without fields core copied from a labeled ortb2Imp and without sizes taken
+   * from a format item the receiver may not have. Each value core copied from
+   * the ad unit that carries terms, such as a tid from a labeled ortb2Imp or the
+   * native request made from labeled native params, stays only where the
+   * receiver may have it, and carries its terms there. A floor is computed from
+   * the floors it is priced with, and converted with the currency rates, so
+   * where they name terms the receiver may not have, the copy gets no floor.
+   *
+   * @param {Object} copy the bid request or the ad unit copy, changed in place
+   * @param {Object} adUnit the ad unit it was copied from
+   * @param {function(string[]): boolean} allowed whether its receiver may have
+   *        what was created under these terms
+   * @param {string[]} [own] keys of the copy that are checked on their own, such
+   *        as the bids of an ad unit copy, each for its own bidder
+   */
+  function applyToCopy(copy, adUnit, allowed, own = []) {
+    const { mediaTypes } = copy;
+    // The terms of the floor, read before anything is left out of floorData.
+    // getFloor converts a floor with the currency rates in use where it is asked
+    // for another currency, so it carries their terms too.
+    const terms = Array.from(new Set([...derivedTermsIn(copy.floorData), ...(floorTerms.get(copy.adUnitId) || floorTerms.get(copy.adUnitCode) || floorTerms.get(copy.code) || []), ...conversionTerms()]));
+    const sizesTerms = Array.from(new Set([...derivedTermsOf(mediaTypes?.banner, 'sizes'), ...derivedTermsOf(mediaTypes?.video, 'playerSize'), ...derivedTermsOf(adUnit, 'sizes')]));
+    if (isPlainObject(mediaTypes)) {
+      const seen = view(mediaTypes, allowed);
+      if (seen !== mediaTypes) {
+        if (mediaTypes.banner?.sizes != null && isPlainObject(seen?.banner) && seen.banner.sizes == null) {
+          // The sizes of the format items the receiver may have, where it has any.
+          const sizes = formatSizes(seen.banner.format);
+          if (sizes.length > 0) {
+            seen.banner.sizes = sizes;
+          }
+        }
+        copy.mediaTypes = seen ?? {};
+      }
+    }
+    // The sizes core copied to the top of the copy follow the media types: gone
+    // where the receiver's view has no banner sizes, the sizes of the format
+    // items it may have where those took their place, and labeled where kept.
+    // Core takes them from the banner sizes, or from the video player size
+    // where there are none.
+    const sizesFrom = mediaTypes?.banner?.sizes != null ? ['banner', 'sizes'] : mediaTypes?.video?.playerSize != null ? ['video', 'playerSize'] : null;
+    if (Object.prototype.hasOwnProperty.call(copy, 'sizes') && sizesFrom != null) {
+      const [type, key] = sizesFrom;
+      const now = copy.mediaTypes?.[type]?.[key];
+      if (now == null) {
+        delete copy.sizes;
+      } else if (now !== mediaTypes[type][key]) {
+        copy.sizes = now;
+      } else if (sizesTerms.length > 0) {
+        if (allowed(sizesTerms)) {
+          labelDerived(copy, 'sizes', sizesTerms);
+        } else {
+          delete copy.sizes;
+        }
+      }
+    }
+    // Every other list and object the copy holds, such as the floorData of a
+    // bid request, gets the receiver's view, without what it may not have. The
+    // ortb2 core merged for the receiver has had the rule already, and the
+    // metrics hold no request data.
+    Object.keys(copy).forEach((key) => {
+      const value = copy[key];
+      if (['mediaTypes', 'ortb2Imp', 'ortb2', 'metrics', ...own].includes(key) || value == null || typeof value !== 'object') {
+        return;
+      }
+      const seen = view(value, allowed);
+      if (seen === undefined) {
+        delete copy[key];
+      } else if (seen !== value) {
+        copy[key] = seen;
+      }
+    });
+    const keys = new Set([...derivedKeysOf(adUnit), ...derivedKeysOf(copy)]);
+    keys.delete('sizes');
+    keys.forEach((key) => {
+      const copied = Array.from(new Set([...derivedTermsOf(adUnit, key), ...derivedTermsOf(copy, key)]));
+      if (copied.length > 0 && Object.prototype.hasOwnProperty.call(copy, key)) {
+        if (!allowed(copied)) {
+          delete copy[key];
+        } else {
+          labelDerived(copy, key, copied);
+        }
+      }
+    });
+    if (typeof copy.getFloor === 'function' && terms.length > 0) {
+      if (!allowed(terms)) {
+        delete copy.getFloor;
+      } else {
+        labelDerived(copy, 'getFloor', terms);
+      }
+    }
+    // Rates can arrive after the request is made, so getFloor checks theirs
+    // each time it is called, and gives no floor where the receiver may not
+    // have what they were created under.
+    if (typeof copy.getFloor === 'function') {
+      const floorOf = copy.getFloor;
+      copy.getFloor = {
+        getFloor(...args) {
+          const rates = conversionTerms();
+          return rates.length > 0 && !allowed(rates) ? {} : floorOf.apply(this, args);
+        },
+      }.getFloor;
+    }
+  }
+
   /**
    * Applies the rule to the data of each impression. A bidder reached from the
    * page has its own copy by now. The ad units copied for Prebid Server still
@@ -1168,42 +1307,8 @@ export function tdlControlFactory({
         if (bid.ortb2Imp) {
           bid.ortb2Imp = pruned(bid.ortb2Imp, allowedForBidder(bid.bidder));
         }
-        // The media types hold fields core copied from the ad unit's ortb2Imp,
-        // which carry its terms, so each bidder gets its own view of them, and
-        // no sizes core took from a format it may not have.
-        if (isPlainObject(bid.mediaTypes)) {
-          const seen = view(bid.mediaTypes, allowedForBidder(bid.bidder));
-          if (seen !== bid.mediaTypes) {
-            if (bid.mediaTypes.banner?.sizes != null && seen?.banner?.sizes == null) {
-              delete bid.sizes;
-            }
-            bid.mediaTypes = seen ?? {};
-          }
-        }
-        // Values core copied from the ad unit that carry terms, such as a tid
-        // from a labeled ortb2Imp, reach the bidder only under them.
         const adUnit = adUnitsById.get(bid.adUnitId) || adUnitsById.get(bid.adUnitCode);
-        ['transactionId', 'nativeOrtbRequest'].forEach((key) => {
-          const copied = derivedTermsOf(adUnit, key);
-          if (copied.length > 0 && Object.prototype.hasOwnProperty.call(bid, key)) {
-            if (!allowedForBidder(bid.bidder)(copied)) {
-              delete bid[key];
-            } else {
-              labelDerived(bid, key, copied);
-            }
-          }
-        });
-        // A floor is computed from the floors it is priced with, so where they
-        // name terms the bidder may not have, the bidder gets no floor, and
-        // anyone handed the bid later gets its floor only under those terms.
-        const terms = Array.from(new Set([...derivedTermsIn(bid.floorData), ...(floorTerms.get(bid.adUnitId) || floorTerms.get(bid.adUnitCode) || [])]));
-        if (typeof bid.getFloor === 'function' && terms.length > 0) {
-          if (!allowedForBidder(bid.bidder)(terms)) {
-            delete bid.getFloor;
-          } else {
-            labelDerived(bid, 'getFloor', terms);
-          }
-        }
+        applyToCopy(bid, adUnit, allowedForBidder(bid.bidder));
       });
       (bidderRequest.adUnitsS2SCopy || []).forEach((adUnit) => {
         const receivers = (adUnit.bids || []).filter((bid) => bid.bidder)
@@ -1212,18 +1317,14 @@ export function tdlControlFactory({
         receivers.filter((receiver) => receiver.tree).forEach((receiver) => {
           receiver.bid.ortb2Imp = receiver.tree;
         });
-        // The copy's tid goes to the Prebid Server adapter for every bidder on
-        // it, so it stays only where each of them, and so each host carrying
-        // them, may have it. A copy with no named bidder names no receiver.
+        // The copy goes to the Prebid Server adapter for every bidder on it, so
+        // what it carries stays only where each of them, and so each host
+        // carrying them, may have it. A copy with no named bidder names no
+        // receiver, so it keeps nothing labeled. Each bid on the copy is checked
+        // for its own bidder too.
         const real = adUnitsById.get(adUnit.adUnitId) || adUnitsById.get(adUnit.code);
-        const copied = Array.from(new Set([...derivedTermsOf(real, 'transactionId'), ...derivedTermsOf(adUnit, 'transactionId')]));
-        if (copied.length > 0 && Object.prototype.hasOwnProperty.call(adUnit, 'transactionId')) {
-          if (receivers.length === 0 || !receivers.every((receiver) => receiver.allowed(copied))) {
-            delete adUnit.transactionId;
-          } else {
-            labelDerived(adUnit, 'transactionId', copied);
-          }
-        }
+        receivers.forEach(({ bid }) => applyToCopy(bid, real, allowedForBidder(bid.bidder)));
+        applyToCopy(adUnit, real, (terms) => receivers.length > 0 && receivers.every((receiver) => receiver.allowed(terms)), ['bids']);
       });
     });
     return next.call(this, bidderRequests);
@@ -1412,3 +1513,9 @@ versionNativeRequestsWith((bidder, value) => tdlControl.versionFor(MODULE_TYPE_B
 // `adserver:ast` for AST, for the targeting core sets on the page's ad slots.
 versionAdServerTargetingWith((server, targetingSet) => tdlControl.versionFor(AD_SERVER[0], server, targetingSet) ?? {});
 versionCacheWith((host, value) => tdlControl.versionFor(CACHE, host, value));
+// A renderer the bidder supplied is handed its bidder's version of the bid, as
+// the creative is. Any other renderer isn't one receiver's, so it is handed the
+// bid with every labeled element left out.
+versionRenderedBidsWith((bid, fromBidder) => fromBidder
+  ? tdlControl.versionFor(MODULE_TYPE_BIDDER, bid?.bidderCode ?? bid?.bidder, bid)
+  : tdlControl.versionFor(NO_RECEIVER, 'renderer', bid));

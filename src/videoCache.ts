@@ -346,8 +346,12 @@ export const updateVast = hook('sync', function (bidResponse: VideoBidResponse |
 
 const assignVastUrlAndCacheId = (bid, vastUrl, videoCacheKey?) => {
   bid.videoCacheKey = videoCacheKey || generateUUID();
+  // The key and the address lead to the stored VAST, so they carry its terms.
+  const terms = [...termsOf(bid), ...derivedTermsOf(bid, 'vastXml')];
+  labelDerived(bid, 'videoCacheKey', terms);
   if (!bid.vastUrl) {
     bid.vastUrl = vastUrl;
+    labelDerived(bid, 'vastUrl', terms);
   }
 };
 

@@ -98,6 +98,98 @@ export function derivedTermsOf(container, key) {
   return Array.from(derived.get(container)?.get(key) || []);
 }
 
+// The keys of `container` that hold a derived value.
+export function derivedKeysOf(container) {
+  return Array.from(derived.get(container)?.keys() || []);
+}
+
+/**
+ * Gives the value copied from `fromKey` of `from` to `toKey` of `to` the terms
+ * it carried there, as a copy of one value by assignment or by a merge.
+ *
+ * @param {Object} from the object the value was read from
+ * @param {string} fromKey its key there
+ * @param {Object} to the object it was copied to
+ * @param {string} [toKey] its key there, `fromKey` where left out
+ */
+export function carryLabel(from, fromKey, to, toKey = fromKey) {
+  if (holding === 0 || from == null || typeof from !== 'object') {
+    return;
+  }
+  const terms = derived.get(from)?.get(fromKey);
+  if (terms != null) {
+    labelDerived(to, toKey, terms);
+  }
+}
+
+/**
+ * The terms a value read at `key` of `container` carries: those it was derived
+ * under, those `container` names itself, and those named anywhere inside the
+ * value. A module that copies the value somewhere else labels the copy with
+ * them.
+ *
+ * @param {Object} container the object the value is read from
+ * @param {string} key the value's key
+ * @param {boolean} [inside] false where the value is copied whole, so the
+ *        elements inside it keep their own terms and aren't counted
+ * @returns {string[]} the terms
+ */
+export function termsAt(container, key, inside = true) {
+  if (container == null || typeof container !== 'object') {
+    return [];
+  }
+  const found = new Set(derived.get(container)?.get(key) || []);
+  termsOf(container).forEach((terms) => found.add(terms));
+  if (inside) {
+    termsWithin(container[key], found);
+  }
+  return Array.from(found);
+}
+
+/**
+ * Carries the terms of the derived values `Object.assign(target, ...sources)`
+ * copied: each value in `target` that one of the sources holds at the same key
+ * keeps the terms it carried there.
+ *
+ * @param {Object} target the object assigned to
+ * @param {...Object} sources the objects assigned from
+ * @returns {Object} the target
+ */
+export function assignLabels(target, ...sources) {
+  if (holding === 0 || target == null || typeof target !== 'object') {
+    return target;
+  }
+  sources.forEach((source) => {
+    (derived.get(source) || new Map()).forEach((terms, key) => {
+      if (Object.prototype.hasOwnProperty.call(target, key) && target[key] === source[key]) {
+        labelDerived(target, key, terms);
+      }
+    });
+  });
+  return target;
+}
+
+// The terms of the currency rates in use, which the currency module sets, so a
+// module that converts a price with them can label what it converts.
+let ratesInUse = () => [];
+
+/**
+ * Sets where the terms of the currency rates in use are read from.
+ *
+ * @param {function(): Iterable<string>} read gives the terms
+ */
+export function setConversionTerms(read) {
+  ratesInUse = read;
+}
+
+/**
+ * The terms of the currency rates in use, which a price converted with them
+ * carries.
+ *
+ * @returns {string[]} the terms
+ */
+export const conversionTerms = () => Array.from(ratesInUse() || []);
+
 /**
  * Gives a deep copy the record of its source: a derived value in `from` is
  * derived in `to`, at the same place, so a copy carries the terms as a copy of

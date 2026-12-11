@@ -5,6 +5,7 @@ import type { DSAResponse } from "./types/ortb/ext/dsa.d.ts";
 import type { EventTrackerResponse } from "./types/ortb/native.d.ts";
 import { Metrics } from "./utils/perfMetrics.ts";
 import { Renderer } from './Renderer.js';
+import { carryLabel } from './tdlDerived.js';
 import { type BID_STATUS } from "./constants.ts";
 import type { DemandChain } from "./types/ortb/ext/dchain.d.ts";
 import type { SafeRendererConfig } from "./adUnits.ts";
@@ -278,5 +279,8 @@ function Bid({ src = 'client', bidder = '', bidId, transactionId, adUnitId, auct
 }
 
 export function createBid(identifiers?: Partial<BidIdentifiers>): Partial<Bid> {
-  return new Bid(identifiers);
+  const bid = new Bid(identifiers);
+  // A tid taken from a labeled ortb2Imp keeps its terms on the bid.
+  carryLabel(identifiers, 'transactionId', bid);
+  return bid;
 }

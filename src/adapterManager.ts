@@ -75,6 +75,7 @@ import { getGlobal } from "./prebidGlobal.ts";
 import { browserSupportsYield, yieldAll } from "./utils/yield.ts";
 import { type MediaType } from "./mediaTypes.ts";
 import { getRendererDef, isRendererAllowed, RENDERER_TYPES } from "./utils/renderers.ts";
+import { carryLabel, labelDerived, termsOf, termsWithin } from './tdlDerived.js';
 
 export { gdprDataHandler, gppDataHandler, uspDataHandler, coppaDataHandler, gcmDataHandler } from './consentHandler.js';
 
@@ -295,6 +296,13 @@ export type AnalyticsAdapter<P extends AnalyticsProvider> = StorageDisclosure & 
   domain?: string;
 };
 
+// A bid request with its rendererSupport labeled with the terms it was decided
+// under.
+function labelled<T extends object>(bidRequest: T, rendererTerms: Set<string>): T {
+  labelDerived(bidRequest, 'rendererSupport', rendererTerms);
+  return bidRequest;
+}
+
 function getBids<SRC extends BidSource, BIDDER extends BidderCode | null>({ bidderCode, auctionId, bidderRequestId, adUnits, src, metrics, getTid }: GetBidsOptions<SRC, BIDDER>): BidRequest<BIDDER>[] {
   return adUnits.reduce((result, adUnit) => {
     const bids = adUnit.bids.filter(bid => bid.bidder === bidderCode);
@@ -316,6 +324,11 @@ function getBids<SRC extends BidSource, BIDDER extends BidderCode | null>({ bidd
           },
           getDefinedParams(adUnit, ADUNIT_BID_PROPERTIES),
         );
+        // A tid taken from the ad unit, such as one a twin ad unit's labeled
+        // ortb2Imp gave, keeps its terms in the request's ortb2Imp.
+        if (tid === adUnit.transactionId) {
+          carryLabel(adUnit, 'transactionId', bid.ortb2Imp.ext, 'tid');
+        }
 
         const mediaTypes = bid.mediaTypes == null ? adUnit.mediaTypes : bid.mediaTypes;
 
@@ -333,7 +346,11 @@ function getBids<SRC extends BidSource, BIDDER extends BidderCode | null>({ bidd
           incrementBidderRequestsCounter(adUnit.code, bidderCode);
         }
 
-        bids.push(Object.assign({}, bid, {
+        // Whether core uses a bidder's renderer depends on the renderers the
+        // publisher set, so it carries their terms.
+        const rendererTerms = termsWithin([adUnit.renderer, adUnit.safeRenderer, (bid as any).renderer, (bid as any).safeRenderer,
+          ...Object.values(mediaTypes || {}).map((def: any) => [def?.renderer, def?.safeRenderer, { ext: { tdl: termsOf(def) } }])]);
+        bids.push(labelled(Object.assign({}, bid, {
           adUnitCode: adUnit.code,
           transactionId: adUnit.transactionId,
           adUnitId: adUnit.adUnitId,
@@ -365,7 +382,7 @@ function getBids<SRC extends BidSource, BIDDER extends BidderCode | null>({ bidd
               ];
             })
           )
-        }));
+        }), rendererTerms));
         return bids;
       }, [])
     );

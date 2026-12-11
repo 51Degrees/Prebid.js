@@ -6,7 +6,7 @@ import makeResponseResolvers from './responses.js';
 
 export function makebidInterceptor({ utils, BANNER, NATIVE, VIDEO, Renderer }) {
   const { deepAccess, deepClone, delayExecution, hasNonSerializableProperty, mergeDeep } = utils;
-  const responseResolvers = makeResponseResolvers({ Renderer, BANNER, NATIVE, VIDEO });
+  const responseResolvers = makeResponseResolvers({ Renderer, BANNER, NATIVE, VIDEO, utils });
   function BidInterceptor(opts = {}) {
     ({ setTimeout: this.setTimeout = window.setTimeout.bind(window) } = opts);
     this.logger = opts.logger;
@@ -165,6 +165,11 @@ export function makebidInterceptor({ utils, BANNER, NATIVE, VIDEO, Renderer }) {
       }
       if (Array.isArray(size)) {
         ([response.width, response.height] = size);
+        // A size taken from labeled media types keeps their terms.
+        const terms = response.mediaType === BANNER
+          ? utils.termsAt?.(bid.mediaTypes?.banner, 'sizes') ?? []
+          : utils.termsAt?.(bid.mediaTypes?.video, 'playerSize') ?? [];
+        ['width', 'height'].forEach((key) => utils.labelDerived?.(response, key, terms));
       }
       return response;
     },

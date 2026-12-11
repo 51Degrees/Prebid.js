@@ -7,13 +7,17 @@ function getSlotDivid(adUnitCode) {
   return slot?.getSlotElementId();
 }
 
-export default function ({ Renderer, BANNER, NATIVE, VIDEO }) {
+export default function ({ Renderer, BANNER, NATIVE, VIDEO, utils = {} }) {
+  // The terms a value made from others carries, where core handed the means.
+  const sizeTerms = (bidResponse) => [...(utils.derivedTermsOf?.(bidResponse, 'width') ?? []), ...(utils.derivedTermsOf?.(bidResponse, 'height') ?? [])];
+  const label = (container, key, terms) => utils.labelDerived?.(container, key, terms);
   return {
     [BANNER]: (bid, bidResponse) => {
       if (!bidResponse.hasOwnProperty('ad') && !bidResponse.hasOwnProperty('adUrl')) {
         let [size, repeat] = (bidResponse.width ?? bidResponse.wratio) < (bidResponse.height ?? bidResponse.hratio) ? [bidResponse.width, 'repeat-y'] : [bidResponse.height, 'repeat-x'];
         size = size == null ? '100%' : `${size}px`;
         bidResponse.ad = `<html><body><div style="display: inline-block; height: ${bidResponse.height == null ? '100%' : bidResponse.height + 'px'}; width: ${bidResponse.width == null ? '100%' : bidResponse.width + 'px'}; background-image: url(https://vcdn.adnxs.com/p/creative-image/27/c0/52/67/27c05267-5a6d-4874-834e-18e218493c32.png); background-size: ${size}; background-repeat: ${repeat}"></div></body></html>`;
+        label(bidResponse, 'ad', sizeTerms(bidResponse));
       }
     },
     [VIDEO]: (bid, bidResponse) => {
@@ -27,10 +31,13 @@ export default function ({ Renderer, BANNER, NATIVE, VIDEO }) {
           const div = doc.createElement('div');
           div.id = `${parentId}-video-player`;
           doc.getElementById(parentId).appendChild(div);
+          // A size that carries terms comes from the bid the renderer is
+          // handed, its version, so the player gets it only where allowed.
+          const sizeOf = (key) => sizeTerms(bidResponse).length > 0 ? bid[key] : bidResponse[key];
           const player = window.jwplayer(div.id).setup({
             debug: true,
-            width: bidResponse.width,
-            height: bidResponse.height,
+            width: sizeOf('width'),
+            height: sizeOf('height'),
             advertising: {
               client: 'vast',
               outstream: true,
@@ -58,6 +65,7 @@ export default function ({ Renderer, BANNER, NATIVE, VIDEO }) {
             assets: bid.nativeOrtbRequest.assets.map(mapDefaultNativeOrtbAsset)
           }
         };
+        label(bidResponse, 'native', utils.termsAt?.(bid, 'nativeOrtbRequest') ?? []);
       }
     }
   };

@@ -5,6 +5,10 @@ import deepAccess from 'dlv/index.js';
 import { isArray, isFn, isPlainObject, isStr } from './utils/objects.js';
 import * as logging from './utils/logging.js';
 import * as debug from './utils/debug.js';
+import { carryLabel, termsOf } from './tdlDerived.js';
+// The record of values derived from labeled data, for code core hands its
+// utilities to, such as the debugging module built on its own.
+export { derivedTermsOf, labelDerived, termsAt } from './tdlDerived.js';
 
 export { deepAccess };
 export { dset as deepSetValue } from 'dset';
@@ -945,9 +949,37 @@ export function mergeDeep(target, ...sources) {
     if (!isPlainObject(source)) {
       continue;
     }
+    const kept = namedTerms(target);
     mergeDeepHelper(target, source);
+    keepTerms(target, kept);
   }
   return target;
+}
+
+// The terms an element names, or none where it names none, read only where it
+// has a `tdl` or an `ext.tdl`.
+function namedTerms(node) {
+  if (!isPlainObject(node) || (node.tdl === undefined && (!isPlainObject(node.ext) || node.ext.tdl === undefined))) {
+    return null;
+  }
+  return termsOf(node);
+}
+
+// Where a merge put an element's terms in place of the ones it named before,
+// as a `tdl` string replaced by another, the element keeps both, since it now
+// holds data created under each.
+function keepTerms(node, kept) {
+  if (kept == null || kept.length === 0) {
+    return;
+  }
+  const now = termsOf(node);
+  const missing = kept.filter((terms) => !now.includes(terms));
+  if (missing.length > 0) {
+    if (!isPlainObject(node.ext)) {
+      node.ext = {};
+    }
+    node.ext.tdl = [].concat(node.ext.tdl ?? [], missing);
+  }
 }
 
 function mergeDeepHelper(target, source) {
@@ -968,7 +1000,9 @@ function mergeDeepHelper(target, source) {
       if (!isPlainObject(target[key])) {
         target[key] = {};
       }
+      const kept = namedTerms(target[key]);
       mergeDeepHelper(target[key], val);
+      keepTerms(target[key], kept);
     } else if (Array.isArray(val)) {
       if (!Array.isArray(target[key])) {
         target[key] = [...val];
@@ -984,6 +1018,8 @@ function mergeDeepHelper(target, source) {
       // direct assignment
       target[key] = val;
     }
+    // A value derived from a labeled element keeps its terms in the merge.
+    carryLabel(source, key, target);
   }
 }
 

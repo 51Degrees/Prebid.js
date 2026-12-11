@@ -205,6 +205,39 @@ export function isRendererRequired(renderer: Pick<Renderer, 'url' | 'renderNow'>
   return !!(renderer && (renderer.url || renderer.renderNow));
 }
 
+// The renderers bidders supplied on their bids, as core took the bids from them.
+const fromBidders = new WeakSet<object>();
+
+/**
+ * Notes a renderer as one its bidder supplied, so it is handed its bidder's
+ * version of the bid. Any other renderer, such as one from the ad unit or the
+ * publisher's settings, isn't one receiver's, so it is handed the bid with
+ * every labeled element left out.
+ */
+export function markBidderRenderer(renderer: unknown) {
+  if (renderer != null && typeof renderer === 'object') {
+    fromBidders.add(renderer);
+  }
+}
+
+// The version of a bid a renderer is handed, which core sets at load, see
+// `src/tdlControl.js`.
+let renderedVersion: (bid: any, fromBidder: boolean) => any = (bid) => bid;
+
+/**
+ * Sets how a renderer is handed the bid it renders.
+ */
+export function versionRenderedBidsWith(version: (bid: any, fromBidder: boolean) => any) {
+  renderedVersion = version;
+}
+
+/**
+ * The version of `bid` that `renderer` is handed.
+ */
+export function renderedBidFor(renderer: unknown, bid: any) {
+  return renderedVersion(bid, renderer != null && typeof renderer === 'object' && fromBidders.has(renderer)) ?? {};
+}
+
 /**
  * Render the bid returned by the adapter
  * @param renderer Renderer object installed by adapter
@@ -212,15 +245,16 @@ export function isRendererRequired(renderer: Pick<Renderer, 'url' | 'renderNow'>
  * @param doc context document of bid
  */
 export function executeRenderer(renderer: Renderer, bid: any, doc?: Document): Promise<void> {
+  const handed = renderedBidFor(renderer, bid);
   let docContext = null;
   if (renderer.config && renderer.config.documentResolver) {
-    docContext = renderer.config.documentResolver(bid, document, doc);// a user provided callback, which should return a Document, and expect the parameters; bid, sourceDocument, renderDocument
+    docContext = renderer.config.documentResolver(handed, document, doc);// a user provided callback, which should return a Document, and expect the parameters; bid, sourceDocument, renderDocument
   }
   if (!docContext) {
     docContext = document;
   }
   renderer.documentContext = docContext;
-  return PbPromise.resolve(renderer.render(bid, renderer.documentContext));
+  return PbPromise.resolve(renderer.render(handed, renderer.documentContext));
 }
 
 function isRendererPreferredFromAdUnit(adUnitCode: AdUnitCode) {

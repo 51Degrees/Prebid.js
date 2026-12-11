@@ -3,6 +3,7 @@ import { EVENTS } from '../../src/constants.js';
 import { config } from '../../src/config.js';
 import { deepSetValue } from '../../src/utils.js';
 import { startAuction } from '../../src/prebid.js';
+import { labelDerived, termsAt } from '../../src/tdlDerived.js';
 export const CONFIG_NS = 'previousAuctionInfo';
 export let previousAuctionInfoEnabled = false;
 let enabledBidders = [];
@@ -96,6 +97,22 @@ export const onAuctionEndHandler = (auctionDetails) => {
               timestamp: auctionDetails.timestamp,
               transactionId: bid.transactionId, // this field gets removed before injecting previous auction info into the bid stream
             };
+
+            // A value copied from a bid or a bid request carries the terms it
+            // carried there, such as a price converted under labeled rates, so
+            // the next auction hands it only to a bidder that may have it.
+            const sources = {
+              highestBidCpm: [highestBidsByAdUnitCode[bid.adUnitCode], 'cpm'],
+              highestBidCurrency: [highestBidsByAdUnitCode[bid.adUnitCode], 'currency'],
+              bidderCpm: [receivedBidsMap[bid.bidId], 'cpm'],
+              bidderOriginalCpm: [receivedBidsMap[bid.bidId], 'originalCpm'],
+              bidderCurrency: [receivedBidsMap[bid.bidId], 'currency'],
+              bidderOriginalCurrency: [receivedBidsMap[bid.bidId], 'originalCurrency'],
+              rejectionReason: [rejectedBidsMap[bid.bidId], 'rejectionReason'],
+              adUnitCode: [bid, 'adUnitCode'],
+              transactionId: [bid, 'transactionId'],
+            };
+            Object.entries(sources).forEach(([key, [from, fromKey]]) => labelDerived(previousAuctionInfoPayload, key, termsAt(from, fromKey)));
 
             if (auctionState[bidderRequest.bidderCode].length >= maxQueueLength) {
               auctionState[bidderRequest.bidderCode].shift();

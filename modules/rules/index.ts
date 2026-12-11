@@ -1,5 +1,5 @@
 import { setLabels } from "../../libraries/analyticsAdapter/AnalyticsAdapter.ts";
-import { labelDerived, termsWithin } from '../../src/tdlDerived.js';
+import { derivedTermsOf, labelDerived, termsWithin } from '../../src/tdlDerived.js';
 import { timeoutQueue } from "../../libraries/timeoutQueue/timeoutQueue.ts";
 import { ACTIVITY_ADD_BID_RESPONSE, ACTIVITY_FETCH_BIDS } from "../../src/activities/activities.js";
 import { MODULE_TYPE_BIDDER } from "../../src/activities/modules.ts";
@@ -417,6 +417,12 @@ export function registerActivities() {
           return false;
         };
 
+        // What the rules decide is found from the rules and what they read, the
+        // request's ortb2, the ad unit and the bid, so it carries their terms.
+        const decidedUnder = [
+          ...termsWithin(rulesConfig), ...termsWithin(moduleConfig), ...termsWithin(params.ortb2),
+          ...termsWithin(params.adUnit), ...termsWithin(params.bid), ...derivedTermsOf(params.bid, 'cpm'),
+        ];
         const results = [];
         let modelGroups = auctionConfigStore.get(auctionId) || [];
         modelGroups = modelGroups.filter(modelGroup => modelGroup.stage === stages[activity]);
@@ -439,7 +445,7 @@ export function registerActivities() {
           .forEach((result) => {
             // The value comes from the rules, set or fetched, with their terms.
             const label = { [auctionId + '-' + result.analyticsKey]: result.args.analyticsValue };
-            labelDerived(label, auctionId + '-' + result.analyticsKey, termsWithin(rulesConfig));
+            labelDerived(label, auctionId + '-' + result.analyticsKey, decidedUnder);
             setLabels(label);
           });
 
@@ -454,6 +460,8 @@ export function registerActivities() {
           });
 
         if (!allow) {
+          // A bid rejected for this is handed on with its reason.
+          labelDerived(params.bid, 'rejectionReason', decidedUnder);
           return { allow, reason: `Bidder ${params.bid?.bidder} excluded by rules module` };
         }
       })

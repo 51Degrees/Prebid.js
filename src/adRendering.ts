@@ -12,7 +12,7 @@ import {
 import * as events from './events.js';
 import { AD_RENDER_FAILED_REASON, BID_STATUS, EVENTS, MESSAGES, PB_LOCATOR } from './constants.js';
 import { config } from './config.js';
-import { executeRenderer, isRendererRequired } from './Renderer.js';
+import { executeRenderer, isRendererRequired, renderedBidFor } from './Renderer.js';
 import { VIDEO } from './mediaTypes.js';
 import { auctionManager } from './auctionManager.js';
 import { getCreativeRenderer } from './creativeRenderers.js';
@@ -414,7 +414,7 @@ function prepareBidForRendering(bidResponse: Bid, options?: RenderOptions): Bid 
   if (safeRenderer) {
     result.safeRenderer = {
       ...safeRenderer,
-      config: typeof safeRenderer?.getConfig === 'function' ? safeRenderer.getConfig(bidResponse) : safeRenderer?.config,
+      config: typeof safeRenderer?.getConfig === 'function' ? safeRenderer.getConfig(renderedBidFor(safeRenderer, bidResponse)) : safeRenderer?.config,
     };
   }
 

@@ -62,7 +62,7 @@ export function versionAdServerTargetingWith(version: (server: string, targeting
  * value made from a labeled element is left out for a receiver that may not
  * have it. A bid's key is matched to the output key that holds its value: the
  * same key, or the key with the bid's code after it, as send-all-bids writes
- * it.
+ * it, each as long as the ad server allows.
  */
 function labelFromBids(flatTargeting, bids) {
   bids.forEach((bid) => {
@@ -72,8 +72,11 @@ function labelFromBids(flatTargeting, bids) {
       const terms = derivedTermsOf(bid.adserverTargeting, key);
       if (terms.length === 0) return;
       const value = String(bid.adserverTargeting[key]);
-      [key, `${key}_${bid.bidderCode}`.substring(0, MAX_DFP_KEYLENGTH)].forEach((out) => {
-        if (values[out] != null && String(values[out]).split(',').includes(value)) {
+      // The output key may be cut to the ad server's length, and a value that
+      // holds a comma or a list is matched as text, so a match is never missed.
+      [key, key.substring(0, MAX_DFP_KEYLENGTH), `${key}_${bid.bidderCode}`.substring(0, MAX_DFP_KEYLENGTH)].forEach((out) => {
+        const now = values[out];
+        if (now != null && (Array.isArray(now) ? now.join(',') : String(now)).includes(value)) {
           labelDerived(values, out, terms);
         }
       });

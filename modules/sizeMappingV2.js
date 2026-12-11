@@ -16,6 +16,7 @@ import {
 } from '../src/utils.js';
 
 import { getHook } from '../src/hook.js';
+import { assignLabels } from '../src/tdlDerived.js';
 import { adUnitSetupChecks } from '../src/prebid.js';
 
 /**
@@ -228,7 +229,7 @@ export function checkAdUnitSetupHook(adUnits) {
       }
     }
 
-    const validatedAdUnit = Object.assign({}, validatedBanner, validatedVideo, validatedNative);
+    const validatedAdUnit = assignLabels(Object.assign({}, validatedBanner, validatedVideo, validatedNative), validatedBanner, validatedVideo, validatedNative);
     validatedAdUnits.push(validatedAdUnit);
   });
   return validatedAdUnits;
@@ -349,7 +350,7 @@ export function getFilteredMediaTypes(mediaTypes) {
     if (sizeConfig) {
       activeSizeBucket[mediaType] = getActiveSizeBucket(sizeConfig, activeViewport);
       const filteredSizeConfig = sizeConfig.filter(config => config.minViewPort === activeSizeBucket[mediaType] && isSizeConfigActivated(mediaType, config));
-      transformedMediaTypes[mediaType] = Object.assign({ filteredSizeConfig }, mediaTypes[mediaType]);
+      transformedMediaTypes[mediaType] = assignLabels(Object.assign({ filteredSizeConfig }, mediaTypes[mediaType]), mediaTypes[mediaType]);
 
       // transform mediaTypes object
       const config = {

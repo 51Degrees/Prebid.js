@@ -31,7 +31,7 @@ import type { Size } from "./types/common.d.ts";
 import type { Ext } from "./types/ortb/common.d.ts";
 import type { BidResponse, NativeBidResponse } from "./bidfactory.ts";
 import type { AdUnit } from "./adUnits.ts";
-import { labelDerived, termsWithin } from './tdlDerived.js';
+import { labelDerived, termsAt, termsOf, termsWithin } from './tdlDerived.js';
 
 type LegacyAssets = Omit<{ [K in keyof (typeof NATIVE_KEYS)]: unknown }, (typeof NATIVE_KEYS_THAT_ARE_NOT_ASSETS)[number]>;
 type LegacyImageAssets = { icon: unknown, image: unknown };
@@ -210,12 +210,16 @@ export function decorateAdUnitsWithNativeParams(adUnits: AdUnit[]) {
       adUnit.nativeParams || adUnit?.mediaTypes?.native;
     if (nativeParams) {
       adUnit.nativeParams = processNativeAdUnitParams(nativeParams);
+      // A template chosen by a labeled native type carries its terms.
+      if (adUnit.nativeParams !== nativeParams) {
+        labelDerived(adUnit, 'nativeParams', termsOf(nativeParams));
+      }
     }
     if (adUnit.nativeParams) {
       adUnit.nativeOrtbRequest = adUnit.nativeParams.ortb || toOrtbNativeRequest(adUnit.nativeParams);
-      if (!adUnit.nativeParams.ortb) {
-        labelDerived(adUnit, 'nativeOrtbRequest', termsWithin(nativeParams));
-      }
+      // The request carries every term in the params it was made from, the
+      // ones outside an ortb request they hold included.
+      labelDerived(adUnit, 'nativeOrtbRequest', termsWithin(nativeParams));
     }
   });
 }
@@ -455,6 +459,7 @@ export function setNativeResponseProperties(bid, adUnit) {
     const val = nativeParams?.[prop];
     if (val) {
       bid.native[prop] = getAssetValue(val);
+      labelDerived(bid.native, prop, termsAt(nativeParams, prop));
     }
   });
 }
