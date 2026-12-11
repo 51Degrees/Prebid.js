@@ -155,7 +155,9 @@ export function addBidResponseHook(next, adUnitCode, bid, reject, index = auctio
   const rejectionTerms = [
     ...termsAt(ortb2, 'bcat'), ...termsAt(ortb2, 'cattax'), ...termsAt(ortb2, 'badv'),
     ...battrTermsOf(bid, index), ...termsWithin(moduleConfig), ...termsOf(bid.meta),
-    ...termsAt(bidRequest, 'mediaTypes'),
+    // The bidder's request holds its view of the media types, which can leave
+    // a labeled one out, so the ad unit's own are read too.
+    ...termsAt(bidRequest, 'mediaTypes'), ...termsAt(index.getAdUnit(bid), 'mediaTypes'),
   ];
   const rejectWithTerms = (reason) => {
     labelDerived(bid, 'rejectionReason', rejectionTerms);

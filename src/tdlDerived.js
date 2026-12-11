@@ -70,6 +70,26 @@ export function labelDerived(container, key, terms) {
   standInsByContainer.get(container).set(key, standIn);
 }
 
+/**
+ * Records that the value at `key` of `container` is no longer derived, as where
+ * a module puts back a value of the receiver's own in place of one it computed.
+ *
+ * @param {Object} container the object that holds the value
+ * @param {string} key the value's key
+ */
+export function clearDerived(container, key) {
+  const byKey = container == null ? null : derived.get(container);
+  if (byKey == null || !byKey.has(key)) {
+    return;
+  }
+  byKey.delete(key);
+  standInsByContainer.get(container)?.delete(key);
+  if (byKey.size === 0) {
+    derived.delete(container);
+    holding -= 1;
+  }
+}
+
 // The child a pass reads at `key` of `node`: the stand-in where the value was
 // derived from a labeled element, and the value itself otherwise.
 export function childAt(node, key, reader) {

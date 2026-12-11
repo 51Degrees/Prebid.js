@@ -68,7 +68,14 @@ function labelFromBids(flatTargeting, bids) {
   bids.forEach((bid) => {
     const values = flatTargeting[bid.adUnitCode];
     if (values == null || bid.adserverTargeting == null) return;
+    // A bid's code can be computed too, as multibid names an extra bid by its
+    // rank, so each key named with the code carries its terms.
+    const codeTerms = derivedTermsOf(bid, 'bidderCode');
     Object.keys(bid.adserverTargeting).forEach((key) => {
+      const named = `${key}_${bid.bidderCode}`.substring(0, MAX_DFP_KEYLENGTH);
+      if (codeTerms.length > 0 && values[named] != null) {
+        labelDerived(values, named, codeTerms);
+      }
       const terms = derivedTermsOf(bid.adserverTargeting, key);
       if (terms.length === 0) return;
       const value = String(bid.adserverTargeting[key]);

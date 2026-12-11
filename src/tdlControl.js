@@ -1,5 +1,5 @@
 import adapterManager, { versionCallbacksWith } from './adapterManager.js';
-import { childAt, conversionTerms, derivedKeysOf, derivedTermsIn, derivedTermsOf, labelDerived, realOf, termsOf, termsWithin } from './tdlDerived.js';
+import { carryLabel, childAt, derivedKeysOf, derivedTermsIn, derivedTermsOf, labelDerived, realOf, termsOf, termsWithin } from './tdlDerived.js';
 import { versionNativeRequestsWith } from './native.js';
 import { versionAdServerTargetingWith } from './targeting.js';
 import { config } from './config.js';
@@ -319,6 +319,8 @@ export function view(data, allowed) {
       } else {
         Object.defineProperty(copy, key, descriptor);
       }
+      // A value derived from a labeled element keeps its terms in the copy.
+      carryLabel(node, key, copy);
     });
     Object.getOwnPropertySymbols(node).forEach((symbol) => {
       Object.defineProperty(copy, symbol, Object.getOwnPropertyDescriptor(node, symbol));
@@ -671,6 +673,8 @@ function buildVersion(data, analysis, withheld) {
       } else {
         Object.defineProperty(copy, key, descriptor);
       }
+      // A value derived from a labeled element keeps its terms in the copy.
+      carryLabel(node, key, copy);
     });
     Object.getOwnPropertySymbols(node).forEach((symbol) => {
       Object.defineProperty(copy, symbol, Object.getOwnPropertyDescriptor(node, symbol));
@@ -790,6 +794,8 @@ function buildVersionWithHoles(data, analysis, withheld, stable) {
       } else {
         Object.defineProperty(copy, key, descriptor);
       }
+      // A value derived from a labeled element keeps its terms in the copy.
+      carryLabel(node, key, copy);
     });
     Object.getOwnPropertySymbols(node).forEach((symbol) => {
       Object.defineProperty(copy, symbol, Object.getOwnPropertyDescriptor(node, symbol));
@@ -1195,8 +1201,9 @@ export function tdlControlFactory({
    * the ad unit that carries terms, such as a tid from a labeled ortb2Imp or the
    * native request made from labeled native params, stays only where the
    * receiver may have it, and carries its terms there. A floor is computed from
-   * the floors it is priced with, and converted with the currency rates, so
-   * where they name terms the receiver may not have, the copy gets no floor.
+   * the floors it is priced with, so where they name terms the receiver may not
+   * have, the copy gets no floor. A floor converted with the currency rates, or
+   * matched on labeled data, is checked as getFloor gives it.
    *
    * @param {Object} copy the bid request or the ad unit copy, changed in place
    * @param {Object} adUnit the ad unit it was copied from
@@ -1208,9 +1215,7 @@ export function tdlControlFactory({
   function applyToCopy(copy, adUnit, allowed, own = []) {
     const { mediaTypes } = copy;
     // The terms of the floor, read before anything is left out of floorData.
-    // getFloor converts a floor with the currency rates in use where it is asked
-    // for another currency, so it carries their terms too.
-    const terms = Array.from(new Set([...derivedTermsIn(copy.floorData), ...(floorTerms.get(copy.adUnitId) || floorTerms.get(copy.adUnitCode) || floorTerms.get(copy.code) || []), ...conversionTerms()]));
+    const terms = Array.from(new Set([...derivedTermsIn(copy.floorData), ...(floorTerms.get(copy.adUnitId) || floorTerms.get(copy.adUnitCode) || floorTerms.get(copy.code) || [])]));
     const sizesTerms = Array.from(new Set([...derivedTermsOf(mediaTypes?.banner, 'sizes'), ...derivedTermsOf(mediaTypes?.video, 'playerSize'), ...derivedTermsOf(adUnit, 'sizes')]));
     if (isPlainObject(mediaTypes)) {
       const seen = view(mediaTypes, allowed);
@@ -1281,15 +1286,19 @@ export function tdlControlFactory({
         labelDerived(copy, 'getFloor', terms);
       }
     }
-    // Rates can arrive after the request is made, so getFloor checks theirs
-    // each time it is called, and gives no floor where the receiver may not
-    // have what they were created under.
+    // A floor can carry terms of its own once it is computed, those of the
+    // currency rates where it was converted to the currency asked for, and those
+    // of the data its rule was matched on. getFloor checks them each time it is
+    // called, since rates can arrive after the request is made, and gives no
+    // floor where the receiver may not have what they were created under. A
+    // floor in the floors' own currency doesn't depend on the rates.
     if (typeof copy.getFloor === 'function') {
       const floorOf = copy.getFloor;
       copy.getFloor = {
         getFloor(...args) {
-          const rates = conversionTerms();
-          return rates.length > 0 && !allowed(rates) ? {} : floorOf.apply(this, args);
+          const floor = floorOf.apply(this, args);
+          const carried = derivedTermsOf(floor, 'floor');
+          return carried.length > 0 && !allowed(carried) ? {} : floor;
         },
       }.getFloor;
     }
@@ -1304,10 +1313,16 @@ export function tdlControlFactory({
   function applyToImps(next, bidderRequests) {
     (bidderRequests || []).forEach((bidderRequest) => {
       (bidderRequest.bids || []).forEach((bid) => {
+        const adUnit = adUnitsById.get(bid.adUnitId) || adUnitsById.get(bid.adUnitCode);
+        // The tid core put in the request's ortb2Imp from the ad unit, such as
+        // one a twin ad unit took from a labeled ortb2Imp, carries its terms.
+        // The ad unit core made the request from was a copy that lost them.
+        if (isPlainObject(bid.ortb2Imp?.ext) && bid.ortb2Imp.ext.tid != null && bid.ortb2Imp.ext.tid === adUnit?.transactionId) {
+          carryLabel(adUnit, 'transactionId', bid.ortb2Imp.ext, 'tid');
+        }
         if (bid.ortb2Imp) {
           bid.ortb2Imp = pruned(bid.ortb2Imp, allowedForBidder(bid.bidder));
         }
-        const adUnit = adUnitsById.get(bid.adUnitId) || adUnitsById.get(bid.adUnitCode);
         applyToCopy(bid, adUnit, allowedForBidder(bid.bidder));
       });
       (bidderRequest.adUnitsS2SCopy || []).forEach((adUnit) => {
@@ -1482,7 +1497,20 @@ export function tdlControlFactory({
     };
   }
 
-  return { applyToRequest, applyToImps, viewFor, versionFor, writeScopeFor };
+  /**
+   * Whether every host a Prebid Server configuration sends to may have what was
+   * created under the terms. A configuration that names no host fails closed.
+   *
+   * @param {Object} s2sConfig the configuration
+   * @param {string[]} terms the terms documents
+   * @returns {boolean}
+   */
+  function hostsMayHave(s2sConfig, terms) {
+    const hosts = endpointsOf(s2sConfig).map(hostOf);
+    return hosts.length > 0 && hosts.every((host) => host != null && permits(`s2s:${host}`, terms));
+  }
+
+  return { applyToRequest, applyToImps, viewFor, versionFor, writeScopeFor, hostsMayHave };
 }
 
 // Core puts the rule in force for every auction at load, so it covers every
@@ -1502,7 +1530,7 @@ adapterManager.makeBidRequests.after(installed.applyToImps);
  */
 export { labelDerived, termsOf };
 
-export const tdlControl = { viewFor: installed.viewFor, versionFor: installed.versionFor, writeScopeFor: installed.writeScopeFor };
+export const tdlControl = { viewFor: installed.viewFor, versionFor: installed.versionFor, writeScopeFor: installed.writeScopeFor, hostsMayHave: installed.hostsMayHave };
 
 // A bidder's callbacks, such as onBidWon, are handed the bidder's own version.
 versionCallbacksWith((bidder, param) => tdlControl.versionFor(MODULE_TYPE_BIDDER, bidder, param));

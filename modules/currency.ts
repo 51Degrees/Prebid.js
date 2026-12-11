@@ -323,10 +323,18 @@ export const addBidResponseHook = timedBidResponseHook('currency', function addB
   }
 
   // used for analytics
+  // The function converts with the rates in use when it is called, and carries
+  // the terms of those in use now. Rates that arrive later can name other terms,
+  // which the receivers it was handed to were never checked for, so it doesn't
+  // convert with them, as it doesn't where a rate is missing.
+  const carried = new Set(ratesTerms());
   bid.getCpmInNewCurrency = function(toCurrency) {
+    if (Array.from(ratesTerms()).some((terms) => !carried.has(terms))) {
+      throw new Error('The currency rates in use name terms this bid\'s price was not handed on under');
+    }
     return (parseFloat(this.cpm) * getCurrencyConversion(this.currency, toCurrency)).toFixed(3);
   };
-  labelDerived(bid, 'getCpmInNewCurrency', ratesTerms());
+  labelDerived(bid, 'getCpmInNewCurrency', carried);
 
   // execute immediately if the bid is already in the desired currency
   if (bid.currency === adServerCurrency) {

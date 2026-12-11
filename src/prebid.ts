@@ -123,6 +123,14 @@ function ortbTerms(adUnit, mediaType: string) {
   return [...termsOf(adUnit?.ortb2Imp), ...termsOf(adUnit?.ortb2Imp?.[mediaType])];
 }
 
+// The terms a list or object copied out of a labeled element carries: the
+// element's, and where it has any, those named inside the value too. The pass
+// that checks a value copied this way reads it whole, never the items inside
+// it, so an item labeled on its own would otherwise go wherever the element may.
+function copiedTerms(terms: string[], value): string[] {
+  return terms.length > 0 ? [...terms, ...termsWithin(value)] : terms;
+}
+
 export function syncOrtb2(adUnit, mediaType) {
   const ortb2Imp = deepAccess(adUnit, `ortb2Imp.${mediaType}`);
   const mediaTypes = deepAccess(adUnit, `mediaTypes.${mediaType}`);
@@ -149,15 +157,15 @@ export function syncOrtb2(adUnit, mediaType) {
       // omitting the params if it's not defined on either of sides
     } else if (mediaTypesFieldValue === undefined) {
       deepSetValue(adUnit, `mediaTypes.${mediaType}.${key}`, ortbFieldValue);
-      labelDerived(adUnit.mediaTypes[mediaType], key, ortbTerms(adUnit, mediaType));
+      labelDerived(adUnit.mediaTypes[mediaType], key, copiedTerms(ortbTerms(adUnit, mediaType), ortbFieldValue));
     } else if (ortbFieldValue === undefined) {
       deepSetValue(adUnit, `ortb2Imp.${mediaType}.${key}`, mediaTypesFieldValue);
       // A field the media types carry terms for keeps them in ortb2Imp.
-      labelDerived(adUnit.ortb2Imp[mediaType], key, termsAt(adUnit.mediaTypes[mediaType], key, false));
+      labelDerived(adUnit.ortb2Imp[mediaType], key, copiedTerms(termsAt(adUnit.mediaTypes[mediaType], key, false), mediaTypesFieldValue));
     } else if (!deepEqual(mediaTypesFieldValue, ortbFieldValue)) {
       logWarn(`adUnit ${adUnit.code}: specifies conflicting ortb2Imp.${mediaType}.${key} and mediaTypes.${mediaType}.${key}, the latter will be ignored`, adUnit);
       deepSetValue(adUnit, `mediaTypes.${mediaType}.${key}`, ortbFieldValue);
-      labelDerived(adUnit.mediaTypes[mediaType], key, ortbTerms(adUnit, mediaType));
+      labelDerived(adUnit.mediaTypes[mediaType], key, copiedTerms(ortbTerms(adUnit, mediaType), ortbFieldValue));
     }
   });
 }
@@ -171,7 +179,7 @@ function validateBannerMediaType(adUnit: AdUnit) {
   if (format != null) {
     deepSetValue(validatedAdUnit, 'ortb2Imp.banner.format', format);
     if (adUnit.ortb2Imp?.banner?.format == null) {
-      labelDerived(validatedAdUnit.ortb2Imp.banner, 'format', termsAt(banner, 'format', false));
+      labelDerived(validatedAdUnit.ortb2Imp.banner, 'format', copiedTerms(termsAt(banner, 'format', false), format));
     }
     banner.format = format;
     try {
@@ -198,7 +206,7 @@ function validateBannerMediaType(adUnit: AdUnit) {
   const terms = ortbTerms(adUnit, 'banner');
   const sizesTerms = [...(adUnit.ortb2Imp?.banner?.format != null ? terms : []), ...termsWithin(format)];
   if (adUnit.ortb2Imp?.banner?.format != null) {
-    labelDerived(banner, 'format', terms);
+    labelDerived(banner, 'format', copiedTerms(terms, format));
   }
   if (expdir != null) {
     deepSetValue(validatedAdUnit, 'ortb2Imp.banner.expdir', expdir);
