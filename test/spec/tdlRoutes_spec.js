@@ -128,7 +128,8 @@ let bidRenderer = null;
 // further bid it gives for a request.
 let bidExtra = null;
 let extraBids = [];
-// Whether the first bidder hands back, on its bid, the renderer of the request.
+// Whether the first bidder hands back, on its bid, the renderer of the request,
+// itself (true) or a spread copy of it ('copy').
 let rendererFromRequest = false;
 ['tdlRouteA', 'tdlRouteB'].forEach((code) => registerBidder({
   code,
@@ -153,7 +154,7 @@ let rendererFromRequest = false;
     mediaType: 'banner',
     meta: bidMeta,
     ...(bidRenderer != null ? { renderer: bidRenderer } : {}),
-    ...(rendererFromRequest ? { renderer: bid.renderer } : {}),
+    ...(rendererFromRequest ? { renderer: rendererFromRequest === 'copy' ? { ...bid.renderer } : bid.renderer } : {}),
     ...(bidExtra ?? {}),
     ...extra,
   }))),
@@ -2959,6 +2960,34 @@ describe('TDL routes between modules', function () {
             expect(reasonFor(category, labeledTypes)).to.equal(BID_CATEGORY_REJECTION_REASON);
             expect(reasonFor(mediaType, plainTypes)).to.equal(BID_MEDIA_TYPE_REJECTION_REASON);
             expect(reasonFor(mediaType, labeledTypes)).to.equal(outcome === BOTH ? BID_MEDIA_TYPE_REJECTION_REASON : undefined);
+          });
+        });
+      });
+
+      // A bidder that hands back a spread copy of the ad unit's renderer. The
+      // copy has the same render function, so it is still the publisher's.
+      describe('a spread copy of the ad unit\'s renderer handed back by a bidder on its bid, the price converted under labeled rates', function () {
+        [...WITHHELD, BOTH].forEach((outcome) => {
+          it(`is handed the bid without the converted price where ${outcome}`, async function () {
+            const terms = tdlVerify(sandbox, 'tdlRouteA', outcome);
+            let rendered = null;
+            rendererFromRequest = 'copy';
+            bidCurrency = 'EUR';
+            const own = { backupOnly: true, renderNow: true, config: {}, render: (given) => { rendered = given; } };
+            await auctionWith({
+              meta: plainMeta,
+              adUnits: [plainUnit({ renderer: own, bids: [{ bidder: 'tdlRouteA', params: {} }] })],
+              settings: { currency: { adServerCurrency: 'USD', rates: { USD: { EUR: 0.5 } }, ext: { tdl: [terms] } } },
+            });
+            const bid = auctionManager.getBidsReceived().find((received) => received.auctionId === auctionManager.getLastAuctionId());
+            expect(bid?.cpm).to.equal(2);
+            expect(bid.renderer).to.not.equal(undefined);
+            expect(bid.renderer).to.not.equal(own);
+            doRender({ renderFn: () => {}, resizeFn: () => {}, bidResponse: bid, options: {}, doc: document });
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            expect(rendered).to.not.equal(null);
+            expect(rendered.adId).to.equal(bid.adId);
+            expect(rendered.cpm).to.equal(undefined);
           });
         });
       });

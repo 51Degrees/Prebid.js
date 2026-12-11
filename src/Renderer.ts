@@ -226,16 +226,39 @@ export function markPublisherRenderer(renderer: unknown) {
  * version of the bid. Any other renderer, such as one from the ad unit or the
  * publisher's settings, isn't one receiver's, so it is handed the bid with
  * every labeled element left out. That holds where a bidder hands the
- * publisher's own renderer back on its bid too.
+ * publisher's own renderer back on its bid too, or a copy with the same url
+ * or render function.
  *
  * @param renderer the renderer on the bid
  * @param publisherOwn the publisher's renderers the bidder was handed, from the
  *        ad unit and its media types
  */
 export function markBidderRenderer(renderer: unknown, publisherOwn: unknown[] = []) {
-  if (renderer != null && typeof renderer === 'object' && !fromPublisher.has(renderer) && !publisherOwn.includes(renderer)) {
+  if (renderer != null && typeof renderer === 'object' && !fromPublisher.has(renderer) && !publisherOwn.some((own) => samePublisherRenderer(renderer, own))) {
     fromBidders.add(renderer);
   }
+}
+
+// The function a renderer or a renderer definition renders with: the one set
+// with setRender on a Renderer, and `render` on a definition.
+function renderFnOf(renderer: any) {
+  if (Object.prototype.hasOwnProperty.call(renderer, '_render')) {
+    return renderer._render;
+  }
+  return renderer instanceof Renderer ? undefined : renderer.render;
+}
+
+// Whether a renderer on a bid is the publisher's: the same object, or one with
+// the same url or the same render function, as a copy of it would have.
+function samePublisherRenderer(renderer: any, own: any) {
+  if (renderer === own) {
+    return true;
+  }
+  if (own == null || typeof own !== 'object') {
+    return false;
+  }
+  const fn = renderFnOf(own);
+  return (own.url != null && renderer.url === own.url) || (typeof fn === 'function' && renderFnOf(renderer) === fn);
 }
 
 // The version of a bid a renderer is handed, which core sets at load, see
