@@ -96,15 +96,13 @@ const setEventsListeners = (function () {
             // submodule may not have, that is the payload itself, so what the
             // submodule changes reaches the real data, as without the rule.
             // Otherwise each list and object on the way to a left out element is a
-            // copy. Once a labeled element has been seen on the page, a bid or a
-            // bidder request is the submodule's own copy, so a submodule that
-            // keeps it sees nothing written to it later. An auction is the
-            // submodule's live view of it, which costs far less than a copy of a
-            // whole auction and leaves out whenever it is read what the
-            // submodule may not have. What the submodule writes to the parts it
-            // can see is taken back into the real data under the write rule, as
-            // a provider that wraps a bid's creative expects, from a copy as the
-            // handler returns and from a view as it writes.
+            // copy. Once a labeled element has been seen on the page, each is
+            // the submodule's live view, which leaves out whenever it is read
+            // what the submodule may not have, so a submodule that keeps it
+            // sees nothing written to it later that it may not have. What the
+            // submodule writes to the parts it can see reaches the real data
+            // under the write rule as it writes, as a provider that wraps a
+            // bid's creative expects.
             if (!sm[handler as string]) {
               return;
             }
@@ -267,10 +265,10 @@ export const setBidRequestsData = timedAuctionHook('rtd', function setBidRequest
     // to a copied part is taken back into the request in exitHook, where the left
     // out elements are kept and one submodule's writes never undo another's.
     // Once a labeled element has been seen on the page, each version is the
-    // submodule's own copy, so a submodule that keeps it sees nothing written
-    // to the request later. Its writes are then taken back as getBidRequestData
-    // returns, so the next submodule sees them as it would without the rule,
-    // again when it calls back, and in exitHook.
+    // submodule's live view, so a submodule that keeps it sees nothing written
+    // to the request later that it may not have. Its writes then reach the
+    // request as it makes them, so the next submodule sees them as it would
+    // without the rule, a write made after its callback too.
     const fpdScope = tdlControl.keptScopeFor(MODULE_TYPE_RTD, sm.name, reqBidsConfigObj[fpdKey] ?? {});
     const adUnitsScope = tdlControl.keptScopeFor(MODULE_TYPE_RTD, sm.name, reqBidsConfigObj[adUnitsKey]);
     scopes.push(fpdScope, adUnitsScope);

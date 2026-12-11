@@ -773,12 +773,12 @@ function getUserIdsAsync(): Promise<Partial<UserId>> {
 }
 
 // Calls a submodule with what it is handed. Once a labeled element has been
-// seen on the page, the submodule is handed its own copy of its configuration
-// and the consent data, under the receiver code `userId:<name>`, so a
-// submodule that keeps them sees nothing written to them later. The id it
-// stored itself is handed as it is. What it writes to them
-// before it returns is taken back under the write rule. Until then it is
-// handed them as they are, as without the rule.
+// seen on the page, the submodule is handed its live view of its
+// configuration and the consent data, under the receiver code
+// `userId:<name>`, so a submodule that keeps them sees nothing written to
+// them later that it may not have. The id it stored itself is handed as it
+// is. What it writes to them reaches them under the write rule. Until then
+// it is handed them as they are, as without the rule.
 function handedToSubmodule(submodule: SubmoduleContainer<UserIdProvider>, args: any[], call: (handed: any[]) => any) {
   if (!labeledSeen()) {
     return call(args);

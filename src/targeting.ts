@@ -402,8 +402,9 @@ export function newTargeting(auctionManager) {
 
     setTargetingForGPT: hook('sync', function (adUnit?: AdUnitCode | AdUnitCode[]) {
       const { flatTargeting: computed, targetedAdIdsByAdUnit } = computeAllTargeting(adUnit);
-      // Core splits each value it sets on a slot in place, which is taken back
-      // into what it computed where the ad server is handed a copy.
+      // Core splits each value it sets on a slot in place, which reaches what
+      // it computed through the ad server's view, or is taken back from its
+      // version.
       const scope = adServerScope('gam', computed);
       const targetingSet = scope.version;
       try {

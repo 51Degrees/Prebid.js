@@ -27,7 +27,9 @@ import { init as initUserIds, setSubmoduleRegistry } from 'modules/userId/index.
 // they run. Each of those checks that the module is handed core's own object,
 // as without the rule. Each test after them hands over data that holds
 // nothing labeled, then writes a labeled element into core's object, and
-// checks that it doesn't reach what the module kept.
+// checks that it doesn't reach what the module kept. The last check that a
+// write the module makes from a timer, after the call returns, reaches core's
+// object, as without the rule.
 
 const PUBLISHER = 'publisher.example';
 let count = 0;
@@ -294,6 +296,57 @@ describe('TDL, what a module that keeps what it is handed holds later', function
       list.push(labeledEid(terms));
       expect(kept).to.eql(['a']);
       expect(holdsLabeled(kept)).to.equal(false);
+    });
+  });
+
+  describe('once a label has been seen on the page, a write the module makes after the call returns reaches core\'s object', function () {
+    const later = (fn) => new Promise((resolve) => setTimeout(() => { fn(); resolve(); }, 0));
+    beforeEach(function () {
+      termsOf({ tdl: [unpairedTerms(sandbox)] });
+      expect(labeledSeen()).to.equal(true);
+    });
+
+    it('a bidder\'s onBidWon', async function () {
+      const bid = wonBid();
+      adapterManager.callBidWonBidder(CALLBACKS, bid, []);
+      await later(() => { keptByCallbacks.won.meta.later = true; });
+      expect(bid.meta.later).to.equal(true);
+    });
+
+    it('a renderer', async function () {
+      const bid = wonBid();
+      await executeRenderer(publisherRenderer(), bid);
+      await later(() => { keptByRenderer.meta.later = true; });
+      expect(bid.meta.later).to.equal(true);
+    });
+
+    it('an RTD submodule\'s onBidResponseEvent', async function () {
+      rtdOn();
+      const bid = wonBid();
+      events.emit(EVENTS.BID_RESPONSE, bid);
+      await later(() => { keptByRtd.bidResponse.meta.later = true; });
+      expect(bid.meta.later).to.equal(true);
+    });
+
+    it('an RTD submodule\'s getBidRequestData, after its callback', async function () {
+      rtdOn();
+      const request = rtdRequest();
+      await new Promise((resolve) => rtdModule.setBidRequestsData(resolve, request));
+      await later(() => { keptByRtd.adUnits[0].ortb2Imp.ext.data.later = true; });
+      expect(request.adUnits[0].ortb2Imp.ext.data.later).to.equal(true);
+    });
+
+    it('a user ID submodule\'s getId', async function () {
+      const stored = await idsHandOff('keptIdsLater');
+      await later(() => { keptByIds.keptIdsLater.params.later = true; });
+      expect(stored.params.later).to.equal(true);
+    });
+
+    it('a vendor module\'s hook on a core function', async function () {
+      const options = { adUnits: [], ortb2Fragments: { global: { site: {} }, bidder: {} } };
+      const kept = hookHandOff(options);
+      await later(() => { kept.ortb2Fragments.global.site.later = true; });
+      expect(options.ortb2Fragments.global.site.later).to.equal(true);
     });
   });
 });

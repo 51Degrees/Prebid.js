@@ -23,14 +23,11 @@ const isContainer = (value) => value !== null && typeof value === 'object' && (A
 
 // The key a view answers core's object at, which no other object holds.
 const REAL = Symbol('tdlLiveViewReal');
-// Core's object behind each copy a receiver was handed, where the copy is
-// registered.
-const realOfCopy = new WeakMap();
 
 /**
- * Core's own object behind a view or a registered copy, and the value itself
- * otherwise, so a core function a module hands an object back to acts on
- * core's object, as it does without the rule.
+ * Core's own object behind a view, and the value itself otherwise, so a core
+ * function a module hands an object back to acts on core's object, as it does
+ * without the rule.
  *
  * @param {*} value what the module handed back
  * @returns {*} core's object, or the value
@@ -39,20 +36,7 @@ export function coreObjectOf(value) {
   if (value === null || typeof value !== 'object') {
     return value;
   }
-  return viewed(value) ?? realOfCopy.get(value) ?? value;
-}
-
-/**
- * Records that `copy` is a receiver's copy of core's `real`, so
- * `coreObjectOf` gives `real` for it.
- *
- * @param {Object} copy the copy
- * @param {Object} real core's object
- */
-export function registerCopy(copy, real) {
-  if (copy !== null && typeof copy === 'object' && copy !== real) {
-    realOfCopy.set(copy, real);
-  }
+  return viewed(value) ?? value;
 }
 
 // Core's object whose recorded labels a proxy of core's own reads with, such as

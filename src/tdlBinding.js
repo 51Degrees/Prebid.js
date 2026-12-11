@@ -258,9 +258,9 @@ const isHookable = (target) => typeof target === 'function' &&
 // was not given stays where it was, even where the module passed on another
 // object in its place. Until a labeled element has been seen on the page,
 // the module gets the real data where nothing is left out, as it does without
-// the rule. After that the version is the module's own copy, where `kept`,
+// the rule. After that the version is the module's live view, where `kept`,
 // so a module that keeps what its hook was handed sees nothing written to it
-// later.
+// later that it may not have.
 const isPromise = (value) => Object.prototype.toString.call(value) === '[object Promise]';
 
 // The receiver's side of a promise core hands a hook: `handed` resolves to the
@@ -371,7 +371,8 @@ function asReceiver(receiver, fn, kept) {
 }
 
 // How a hook on `target` is handed core's data once a labeled element has been
-// seen on the page: live views (`LIVE`) or the module's own copy (true).
+// seen on the page: live views for each value it is handed (`LIVE`), or the
+// module's live view of its arguments together (true).
 const LIVE = 'live';
 const keptAs = (target, method) =>
   (target === adapterManager.makeBidRequests && method === 'after') || target === processBidderRequests ? LIVE : true;
@@ -420,9 +421,9 @@ export function bindHooks(receivers) {
     }
     const [fn, ...rest] = args;
     // Once a labeled element has been seen on the page, the hook is handed the
-    // module's own copy, except for what makeBidRequests answers, the bidder
-    // requests of a whole auction, and what processBidderRequests is handed,
-    // where the module's live views cost less.
+    // module's live view of its arguments, and what makeBidRequests answers,
+    // the bidder requests of a whole auction, and what processBidderRequests
+    // is handed, each value's own live view.
     return target[method](wrap(fn, keptAs(target, method)), ...rest);
   };
 }

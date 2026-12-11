@@ -300,10 +300,9 @@ export function scopeRenderedBidsWith(scope: (bid: any, fromBidder: boolean) => 
 export function executeRenderer(renderer: Renderer, bid: any, doc?: Document): Promise<void> {
   // Until a labeled element has been seen on the page, the renderer is handed
   // the bid itself where it may have all of it, as without the rule. After
-  // that it is handed its own copy. Where it is handed a copy, what it writes
-  // to the parts it can see is taken back into the bid as the call returns, and
-  // again once the render has run, for a render queued until the renderer's
-  // script loads.
+  // that it is handed its live view, and what it writes to the parts it can
+  // see reaches the bid as it writes, from a render queued until the
+  // renderer's script loads too.
   const scope = renderedScope(bid, renderer != null && typeof renderer === 'object' && fromBidders.has(renderer) && !fromPublisher.has(renderer));
   const handed = scope.version ?? {};
   let rendered;

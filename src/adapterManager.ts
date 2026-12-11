@@ -1112,7 +1112,7 @@ const adapterManager = {
   triggerBilling: (() => {
     const BILLED = new WeakSet();
     return (given) => {
-      // A module's view or copy of a bid is billed as core's bid, once.
+      // A module's view of a bid is billed as core's bid, once.
       const bid = coreObjectOf(given);
       if (!BILLED.has(bid)) {
         BILLED.add(bid);
@@ -1154,8 +1154,8 @@ const adapterManager = {
             resolveAlias(br.bidderCode) === bidder
           );
           // Once a labeled element has been seen on the page, the bidder is
-          // handed its own copy of its requests, as its callbacks are, and what
-          // it writes to them is taken back as it returns.
+          // handed its live view of its requests, as its callbacks are, and
+          // what it writes to them reaches them as it writes.
           const scope = labeledSeen() ? callbackScope(bidder, bidderRequests) : { version: bidderRequests, mergeBack() {} };
           try {
             invokeBidderMethod(bidder, method, ...target, scope.version, ...args);
@@ -1259,12 +1259,13 @@ export function scopeCallbacksWith(scope: (bidder: string, param: unknown) => Ca
 
 // Until a labeled element has been seen on the page, a callback is handed the
 // parameter itself where the bidder may have all of it, as without the rule.
-// After that it is handed the bidder's own copy, which nothing written to the
-// parameter later reaches. Where it is handed a copy, what it writes to the
-// parts it can see before it returns is taken back into the parameter, as a
-// bidder that fills its price macro in the creative in onBidWon expects.
+// After that it is handed the bidder's live view, which leaves out whatever
+// the bidder may not have whenever it reads, so nothing written to the
+// parameter later reaches it unless the bidder may have it. What it writes to
+// the parts it can see reaches the parameter, as a bidder that fills its price
+// macro in the creative in onBidWon expects, after it returns too.
 function tryCallBidderMethod(bidder, method, given) {
-  // A module's view or copy of core's object, as bidViewabilityIO hands back
+  // A module's view of core's object, as bidViewabilityIO hands back
   // the bid it kept, is taken as core's object.
   const param = coreObjectOf(given);
   if (param?.source !== S2S.SRC) {

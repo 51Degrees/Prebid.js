@@ -1,7 +1,7 @@
 import adapterManager, { liveBidRequestsWith, scopeCallbacksWith, versionCallbacksWith } from './adapterManager.js';
 import { carryLabel, childAt, derivedKeysOf, derivedTermsIn, derivedTermsOf, isStandIn, labelDerived, labeledSeen, ownedByEachReceiver, ownNeededBy, realOf, termsAt, termsOf, termsWithin } from './tdlDerived.js';
 import { versionNativeRequestsWith } from './native.js';
-import { liveViews, registerCopy } from './tdlLiveView.js';
+import { liveViews } from './tdlLiveView.js';
 import { scopeAdServerTargetingWith, versionAdServerTargetingWith } from './targeting.js';
 import { config } from './config.js';
 import { getRefererInfo } from './refererDetection.js';
@@ -1706,7 +1706,7 @@ export function tdlControlFactory({
    * @param {*} data the data core is about to hand the module to change
    * @param {boolean|function(): boolean} [all] whether every list and object of
    *        the version is copied, or a check of it asked after the pass over the
-   *        data, as for `keptScopeFor`
+   *        data
    * @returns {{version: *, mergeBack: function(): void}}
    */
   // The copies each receiver was given in a write scope, so a module that keeps a
@@ -1750,13 +1750,13 @@ export function tdlControlFactory({
   }
 
   /**
-   * A module's write scope over data it is handed and may keep, to read later,
-   * such as a bidder's bid requests or a bid in onBidWon. Once a labeled element
-   * has been seen on the page, in the data itself or before, every list and
-   * object of the module's version is its own copy, so nothing core or another
-   * module writes to the data after the hand-off reaches it, and `mergeBack()`
-   * takes what the module wrote to the parts it can see back into the data
-   * under the write rule. Until then it is `writeScopeFor`, which hands the data
+   * A module's scope over data it is handed and may keep, to read later, such
+   * as a bid in onBidWon or the ad units in getBidRequestData. Once a labeled
+   * element has been seen on the page, in the data itself or before, it is the
+   * module's live view of the data, as `liveScopeFor` gives, so an element the
+   * module may not have is left out whenever it reads, one written after the
+   * hand-off too, and a write it may make reaches the data at once, after the
+   * call returns too. Until then it is `writeScopeFor`, which hands the data
    * itself where nothing is withheld.
    *
    * @param {string} moduleType the type of module, a `MODULE_TYPE_*` constant
@@ -1765,10 +1765,7 @@ export function tdlControlFactory({
    * @returns {{version: *, mergeBack: function(): void}}
    */
   function keptScopeFor(moduleType, moduleName, data) {
-    const scope = writeScopeFor(moduleType, moduleName, data, labeledSeen);
-    // A core function the module hands its copy back to takes it as the data.
-    registerCopy(scope.version, data);
-    return scope;
+    return liveScopeFor(moduleType, moduleName, data);
   }
 
   // Each receiver's live views, made when the receiver is first handed one.
@@ -1881,8 +1878,8 @@ export const tdlControl = { viewFor: installed.viewFor, versionFor: installed.ve
 // A bidder's callbacks, such as onBidWon, are handed the bidder's own version
 // in a write scope, so what the callback writes to the parts it can see is
 // taken back into the parameter under the write rule. Once a labeled element
-// has been seen on the page, the version is the bidder's own copy, as a bidder
-// may keep what it is handed. What core reads for a bidder, such as the price
+// has been seen on the page, it is the bidder's live view, as a bidder may keep
+// what it is handed. What core reads for a bidder, such as the price
 // for its creative, is the bidder's own version.
 versionCallbacksWith((bidder, param) => tdlControl.versionFor(MODULE_TYPE_BIDDER, bidder, param));
 scopeCallbacksWith((bidder, param) => tdlControl.keptScopeFor(MODULE_TYPE_BIDDER, bidder, param));
@@ -1897,9 +1894,10 @@ versionNativeRequestsWith((bidder, value) => tdlControl.versionFor(MODULE_TYPE_B
 // `adserver:ast` for AST, for the targeting core sets on the page's ad slots.
 versionAdServerTargetingWith((server, targetingSet) => tdlControl.versionFor(AD_SERVER[0], server, targetingSet) ?? {});
 // Once a labeled element has been seen on the page, the ad server is handed
-// its own copy of the targeting, so what is written to core's targeting later
-// doesn't reach what the ad server kept. What core writes to the copy as it
-// sets the targeting, such as a value split into a list, is taken back.
+// its live view of the targeting, so what is written to core's targeting
+// later reaches what the ad server kept only where it may have it. What core
+// writes through the view as it sets the targeting, such as a value split into
+// a list, reaches core's targeting.
 scopeAdServerTargetingWith((server, targetingSet) => {
   if (!labeledSeen()) {
     return { version: tdlControl.versionFor(AD_SERVER[0], server, targetingSet) ?? {}, mergeBack() {} };
@@ -1916,7 +1914,7 @@ versionRenderedBidsWith((bid, fromBidder) => fromBidder
   : tdlControl.versionFor(NO_RECEIVER, 'renderer', bid));
 // The renderer is handed that version in a write scope, so what it writes to
 // the parts it can see is taken back into the bid under the write rule. Once a
-// labeled element has been seen on the page, it is the renderer's own copy, as
+// labeled element has been seen on the page, it is the renderer's live view, as
 // a renderer, or the player it loads, may keep the bid.
 scopeRenderedBidsWith((bid, fromBidder) => fromBidder
   ? tdlControl.keptScopeFor(MODULE_TYPE_BIDDER, bid?.bidderCode ?? bid?.bidder, bid)

@@ -163,7 +163,7 @@ const _public = (function () {
       listen(eventName, innerHandler, id);
     },
     emit: function <E extends Event>(eventName: E, ...args: Events[E]) {
-      // A module that emits what it was handed as a view or a copy emits core's
+      // A module that emits what it was handed as a view emits core's
       // object, as it does without the TDL rule, so every handler and the
       // record of events get core's object.
       _dispatch(eventName, args.map(coreObjectOf) as Events[E]);

@@ -109,7 +109,7 @@ export function newAuctionManager() {
   });
 
   auctionManager.addWinningBid = function(given) {
-    // A module's view or copy of a bid, as instreamTracking hands back the bid
+    // A module's view of a bid, as instreamTracking hands back the bid
     // it kept, is added as core's bid.
     const bid = coreObjectOf(given);
     const metrics = useMetrics(bid.metrics);

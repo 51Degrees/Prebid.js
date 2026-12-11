@@ -331,7 +331,7 @@ export const userActivation = {
 
 /** The two detection paths share this one once-per-bid gate. */
 export function reportBidClick(given: Bid, method: BidClickData['method'], assetId?: number | string): boolean {
-  // A module's view or copy of a bid, as bidClickTracking hands back the bid it
+  // A module's view of a bid, as bidClickTracking hands back the bid it
   // kept, is reported as core's bid, once.
   const bid = coreObjectOf(given);
   const settings = config.getConfig('bidClickTracking');
