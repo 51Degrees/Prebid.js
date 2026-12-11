@@ -33,6 +33,8 @@ import { findRootDomain } from '../../src/fpd/rootDomain.js';
 import { allConsent, GDPR_ACPIDS, GDPR_GVLIDS } from '../../src/consentHandler.js';
 import { MODULE_TYPE_PREBID, MODULE_TYPE_UID } from '../../src/activities/modules.js';
 import { tdlScope } from '../../src/tdlScope.js';
+import { tdlControl } from '../../src/tdlControl.js';
+import { labeledSeen } from '../../src/tdlDerived.js';
 import { isActivityAllowed, registerActivityControl } from '../../src/activities/rules.js';
 import { ACTIVITY_ACCESS_DEVICE, ACTIVITY_ENRICH_EIDS } from '../../src/activities/activities.js';
 import { activityParams } from '../../src/activities/activityParams.js';
@@ -770,6 +772,25 @@ function getUserIdsAsync(): Promise<Partial<UserId>> {
   return retryOnCancel();
 }
 
+// Calls a submodule with what it is handed. Once a labeled element has been
+// seen on the page, the submodule is handed its own copy of its configuration
+// and the consent data, under the receiver code `userId:<name>`, so a
+// submodule that keeps them sees nothing written to them later. The id it
+// stored itself is handed as it is. What it writes to them
+// before it returns is taken back under the write rule. Until then it is
+// handed them as they are, as without the rule.
+function handedToSubmodule(submodule: SubmoduleContainer<UserIdProvider>, args: any[], call: (handed: any[]) => any) {
+  if (!labeledSeen()) {
+    return call(args);
+  }
+  const scope = tdlControl.keptScopeFor(MODULE_TYPE_UID, submodule.submodule.name, Object.assign({}, args));
+  try {
+    return call(args.map((_, index) => scope.version?.[index]));
+  } finally {
+    scope.mergeBack();
+  }
+}
+
 function populateSubmoduleId(submodule: SubmoduleContainer<UserIdProvider>, priorityMaps, forceRefresh) {
   const consentData = allConsent.getConsentData();
 
@@ -799,19 +820,19 @@ function populateSubmoduleId(submodule: SubmoduleContainer<UserIdProvider>, prio
       const extendedConfig = Object.assign({ enabledStorageTypes: submodule.enabledStorageTypes }, submodule.config);
 
       // No id previously saved, or a refresh is needed, or consent has changed. Request a new id from the submodule.
-      response = submodule.submodule.getId(extendedConfig, consentData, storedId, handle.view);
+      response = handedToSubmodule(submodule, [extendedConfig, consentData], ([handed, consent]) => submodule.submodule.getId(handed, consent, storedId, handle.view));
     } else if (typeof submodule.submodule.extendId === 'function') {
       // If the id exists already, give submodule a chance to decide additional actions that need to be taken
-      response = submodule.submodule.extendId(submodule.config, consentData, storedId, handle.view);
+      response = handedToSubmodule(submodule, [submodule.config, consentData], ([handed, consent]) => submodule.submodule.extendId(handed, consent, storedId, handle.view));
     }
   } else {
-    response = submodule.submodule.getId(submodule.config, consentData, undefined, handle.view);
+    response = handedToSubmodule(submodule, [submodule.config, consentData], ([handed, consent]) => submodule.submodule.getId(handed, consent, undefined, handle.view));
   }
 
   const id = isPlainObject(response) ? response.id : undefined;
   const callback = isPlainObject(response) && typeof response.callback === 'function' ? response.callback : undefined;
   if (handle.managed) {
-    submodule.idObj = id ? submodule.submodule.decode(id, submodule.config) : undefined;
+    submodule.idObj = id ? handedToSubmodule(submodule, [submodule.config], ([handed]) => submodule.submodule.decode(id, handed)) : undefined;
   } else {
     if (id) {
       // A getId/extendId result assumed to be valid user id data, which should be saved to users local storage or cookies
@@ -820,7 +841,7 @@ function populateSubmoduleId(submodule: SubmoduleContainer<UserIdProvider>, prio
     }
     if (storedId) {
       // cache decoded value (this is copied to every adUnit bid)
-      submodule.idObj = submodule.submodule.decode(storedId, submodule.config);
+      submodule.idObj = handedToSubmodule(submodule, [submodule.config], ([handed]) => submodule.submodule.decode(storedId, handed));
     }
   }
   submodule.callback = callback;

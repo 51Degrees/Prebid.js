@@ -602,7 +602,9 @@ describe('TDL routes between modules', function () {
       });
     });
 
-    it('gives a module the real arguments, and keeps what it passes on, where nothing is labeled', function () {
+    // A label has been seen on the page by now, so the module is handed its
+    // own copy even where nothing in the arguments is labeled.
+    it('gives a module its own copy of the arguments, and keeps what it passes on, where nothing is labeled', function () {
       tdlVerify(sandbox, 'rtd:transfonSecurity', WITHHELD[0]);
       const options = { adUnits: [], ortb2Fragments: { global: { user: { ext: { eids: [{ source: 'plain.example', uids: [{ id: 'p' }] }] } } }, bidder: {} } };
       let given;
@@ -611,7 +613,8 @@ describe('TDL routes between modules', function () {
         received.ortb2Fragments.global.user.ext.eids = [];
         next(received);
       }, () => startAuction(options));
-      expect(given).to.equal(options);
+      expect(given).to.not.equal(options);
+      expect(passed[0]).to.equal(options);
       expect(passed[0].ortb2Fragments.global.user.ext.eids).to.deep.equal([]);
     });
   });
@@ -722,7 +725,8 @@ describe('TDL routes between modules', function () {
 
     // Encypher keeps the ad units array its startAuction hook was handed and
     // injects only where its RTD getBidRequestData is handed the same array
-    // (encypherRtdProvider.ts lines 363 to 375).
+    // (encypherRtdProvider.ts lines 363 to 375). Once a label has been seen on
+    // the page, both are handed encypher's own copy, and it is the same one.
     threeWays('encypher\'s hook and its RTD hand-off see the same ad units array', (terms) => {
       const kept = new WeakSet();
       const adUnits = [{ code: 'slot', ortb2Imp: { ext: { data: labeled(terms, { id: 'labeled.example' }) } }, bids: [] }];
@@ -731,7 +735,7 @@ describe('TDL routes between modules', function () {
         kept.add(received.adUnits);
         next(received);
       }, () => startAuction(options));
-      const scope = tdlControl.writeScopeFor('rtd', 'encypher', options.adUnits);
+      const scope = tdlControl.keptScopeFor('rtd', 'encypher', options.adUnits);
       expect(kept.has(scope.version)).to.equal(true);
       scope.mergeBack();
     }, 'rtd:encypher');
@@ -755,7 +759,7 @@ describe('TDL routes between modules', function () {
     // handed and looks for it in a later BID_RESPONSE event
     // (magniteAnalyticsAdapter.js lines 690 and 772), which reaches it through
     // the analytics library's version, not a write scope.
-    threeWays('magnite\'s cache hook and its BID_RESPONSE event see the same bid', (terms, outcome) => {
+    threeWays('magnite\'s cache hook and its BID_RESPONSE event see the same bid', (terms) => {
       const bid = { adId: 'b1', bidder: 'appnexus', signal: labeled(terms, { id: 'labeled' }) };
       const cached = new WeakSet();
       withHook([['analytics', 'magnite']], callPrebidCache, 'before', function (next, ...args) {
@@ -763,8 +767,9 @@ describe('TDL routes between modules', function () {
         next(...args);
       }, () => callPrebidCache({}, bid, () => {}, {}));
       const seen = tdlControl.versionFor('analytics', 'magnite', bid);
-      // Measured: the same object only where nothing is withheld from magnite.
-      expect(cached.has(seen)).to.equal(outcome === BOTH);
+      // Measured: never the same object, as once a label has been seen on the
+      // page the hook is handed its own copy of the bid.
+      expect(cached.has(seen)).to.equal(false);
     }, 'analytics:magnite');
 
     // Transfon marks the ortb2Fragments object it blocks in a startAuction hook
@@ -1176,11 +1181,14 @@ describe('TDL routes between modules', function () {
     };
     Object.entries(CALLBACKS).forEach(([method, call]) => {
       describe(`the bidder's ${method}`, function () {
-        it('is handed the object itself where nothing is labeled, and its write lands', async function () {
+        // A label has been seen on the page by now, so the callback is handed
+        // its own copy even where nothing in it is labeled.
+        it('is handed its own copy where nothing is labeled, and its write lands', async function () {
           const bid = await auctionFor(plainMeta());
           Object.keys(wrote).forEach((key) => delete wrote[key]);
           const { real, handed } = call(bid);
-          expect(handed === real, 'the object itself').to.equal(true);
+          expect(handed === real, 'the object itself').to.equal(false);
+          expect(handed, 'handed').to.be.an('object');
           landed(method, real);
         });
         route(WRITES, async (terms) => {
@@ -1213,11 +1221,12 @@ describe('TDL routes between modules', function () {
         await new Promise((resolve) => setTimeout(resolve, 10));
         expect(given, 'rendered').to.not.equal(null);
       };
-      it('is handed the bid itself where nothing is labeled, and its write lands', async function () {
+      it('is handed its own copy of the bid where nothing is labeled, and its write lands', async function () {
         writesRenderer = renderer();
         const bid = await auctionFor(plainMeta());
         await render(bid);
-        expect(given === bid, 'the bid itself').to.equal(true);
+        expect(given === bid, 'the bid itself').to.equal(false);
+        expect(given.adId).to.equal(bid.adId);
         expect(bid.rendererWrote).to.equal(true);
       });
       route(WRITES, async (terms) => {
@@ -1248,10 +1257,11 @@ describe('TDL routes between modules', function () {
         await new Promise((resolve) => setTimeout(resolve, 10));
         expect(given, 'rendered').to.not.equal(null);
       };
-      it('is handed the bid itself where nothing is labeled, and its write lands', async function () {
+      it('is handed its own copy of the bid where nothing is labeled, and its write lands', async function () {
         const bid = await auctionFor(plainMeta(), { adUnit: adUnit() });
         await render(bid);
-        expect(given === bid, 'the bid itself').to.equal(true);
+        expect(given === bid, 'the bid itself').to.equal(false);
+        expect(given.adId).to.equal(bid.adId);
         expect(bid.rendererWrote).to.equal(true);
       });
       [...WITHHELD, BOTH].forEach((outcome) => {
@@ -1291,10 +1301,11 @@ describe('TDL routes between modules', function () {
         config.setConfig({ realTimeData: { auctionDelay: 0, dataProviders: [{ name: 'tdlRouteWrap', waitForIt: false }] } });
         rtdModule.init(config);
       };
-      it('is handed the bid itself where nothing is labeled, and its write lands', async function () {
+      it('is handed its own copy of the bid where nothing is labeled, and its write lands', async function () {
         start();
         const bid = await auctionFor(plainMeta());
-        expect(given === bid, 'the bid itself').to.equal(true);
+        expect(given === bid, 'the bid itself').to.equal(false);
+        expect(given.adId).to.equal(bid.adId);
         expect(bid.ad).to.equal('<div class="wrapped"><div>price=${AUCTION_PRICE:B64}</div></div>');
       });
       route('rtd:tdlRouteWrap', async (terms) => {

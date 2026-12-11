@@ -1,7 +1,7 @@
 import adapterManager, { scopeCallbacksWith, versionCallbacksWith } from './adapterManager.js';
-import { carryLabel, childAt, derivedKeysOf, derivedTermsIn, derivedTermsOf, isStandIn, labelDerived, ownedByEachReceiver, ownNeededBy, realOf, termsAt, termsOf, termsWithin } from './tdlDerived.js';
+import { carryLabel, childAt, derivedKeysOf, derivedTermsIn, derivedTermsOf, isStandIn, labelDerived, labeledSeen, ownedByEachReceiver, ownNeededBy, realOf, termsAt, termsOf, termsWithin } from './tdlDerived.js';
 import { versionNativeRequestsWith } from './native.js';
-import { versionAdServerTargetingWith } from './targeting.js';
+import { scopeAdServerTargetingWith, versionAdServerTargetingWith } from './targeting.js';
 import { config } from './config.js';
 import { getRefererInfo } from './refererDetection.js';
 import { deepClone, isPlainObject, mergeDeep } from './utils.js';
@@ -802,7 +802,10 @@ function buildVersion(data, analysis, withheld, allowed) {
  *        it. A copy an open scope holds is never reused.
  * @returns {Object} the version and what the merge back needs
  */
-function buildVersionWithHoles(data, analysis, withheld, stable, allowed) {
+function buildVersionWithHoles(data, analysis, withheld, stable, allowed, all = false) {
+  if (all) {
+    return buildKeptCopy(data, analysis, withheld, stable, allowed);
+  }
   const fresh = (node) => Array.isArray(node) ? [] : Object.create(Object.getPrototypeOf(node));
   const empty = (node) => {
     if (stable == null) {
@@ -917,6 +920,120 @@ function buildVersionWithHoles(data, analysis, withheld, stable, allowed) {
   });
 
   return { version: copies.get(data), holes, built, copyToReal, copiedReals: new Set(copyToReal.values()), rootHidden: false, inData: holders };
+}
+
+/**
+ * Builds the version of a module that may keep what it is handed, as
+ * `buildVersionWithHoles` does, with every list and object the version holds
+ * copied, not only those on the way to a left out element, so nothing written
+ * to the data after the hand-off reaches the module. It records what the merge
+ * back needs in the same form. A property is copied as the value it gave when
+ * the version was built, which a getter on the data then can't change, and
+ * keeps whether it is enumerable.
+ *
+ * @param {*} data the data handed off
+ * @param {{children: Map}} analysis the hand-off pass
+ * @param {Set} withheld the lists and objects the module may not have
+ * @param {{copies: WeakMap, open: WeakSet}} stable the copies the receiver was
+ *        given before, as for `buildVersionWithHoles`
+ * @param {function(string[]): boolean} allowed whether the module may have
+ *        what was created under some terms
+ * @returns {Object} the version and what the merge back needs
+ */
+function buildKeptCopy(data, analysis, withheld, stable, allowed) {
+  const { children, holders } = analysis;
+  if (withheld.has(data)) {
+    return { version: Array.isArray(data) ? [] : Object.create(Object.getPrototypeOf(data)), holes: new Map(), built: new Map(), copyToReal: new Map(), copiedReals: new Set(), rootHidden: true };
+  }
+  // Data that is no list or plain object, such as an instance of a class, is
+  // handed as it is, as it is without the rule.
+  if (!children.has(data)) {
+    return { version: data, holes: null, built: null, copyToReal: null, copiedReals: null, rootHidden: false };
+  }
+  const copies = new Map();
+  const copyToReal = new Map();
+  const holes = new Map();
+  const built = new Map();
+  const fresh = (node) => {
+    const kept = stable.copies.get(node);
+    if (kept != null && !stable.open.has(kept) && Array.isArray(kept) === Array.isArray(node) && Object.getPrototypeOf(kept) === Object.getPrototypeOf(node)) {
+      if (Array.isArray(kept)) {
+        kept.length = 0;
+      } else {
+        Reflect.ownKeys(kept).forEach((key) => Reflect.deleteProperty(kept, key));
+      }
+      if (Reflect.ownKeys(kept).length === (Array.isArray(kept) ? 1 : 0)) {
+        return kept;
+      }
+    }
+    const copy = Array.isArray(node) ? [] : Object.create(Object.getPrototypeOf(node));
+    stable.copies.set(node, copy);
+    return copy;
+  };
+  // Whether a value is a list or object of the data the version copies.
+  const copiable = (value) => value != null && typeof value === 'object' && children.has(value) && !withheld.has(value);
+  function copyOf(node) {
+    const done = copies.get(node);
+    if (done !== undefined) {
+      return done;
+    }
+    const copy = fresh(node);
+    copies.set(node, copy);
+    copyToReal.set(copy, node);
+    const entries = children.get(node);
+    if (Array.isArray(node)) {
+      const items = [];
+      for (let i = 0; i < entries.length; i++) {
+        const item = entries[i][1];
+        if (withheld.has(item)) {
+          items.push(item);
+        } else {
+          copy.push(copiable(item) ? copyOf(item) : item);
+        }
+      }
+      if (items.length > 0) {
+        holes.set(node, { items });
+      }
+      built.set(node, copy.slice());
+      return copy;
+    }
+    const keys = {};
+    const snapshot = new Map();
+    const allEnumerable = Object.keys(node).length === entries.length;
+    for (let i = 0; i < entries.length; i++) {
+      const key = entries[i][0];
+      const value = entries[i][1];
+      const real = isStandIn(value) ? below(value) : value;
+      if (withheld.has(value) || withheld.has(real)) {
+        keys[key] = realOf(value);
+        continue;
+      }
+      const given = copiable(real) ? copyOf(real) : real;
+      if ((allEnumerable || Object.prototype.propertyIsEnumerable.call(node, key)) && key !== '__proto__') {
+        copy[key] = given;
+        snapshot.set(key, given);
+      } else {
+        Object.defineProperty(copy, key, { value: given, enumerable: Object.prototype.propertyIsEnumerable.call(node, key), writable: true, configurable: true });
+      }
+      // A value derived from a labeled element keeps its terms in the copy.
+      carryLabel(node, key, copy);
+    }
+    Object.getOwnPropertySymbols(node).forEach((symbol) => {
+      Object.defineProperty(copy, symbol, Object.getOwnPropertyDescriptor(node, symbol));
+    });
+    // A value the receiver gets its own of is in the snapshot as it was given.
+    if (ownedByEachReceiver(node) != null) {
+      giveOwn(node, copy, allowed);
+      Object.keys(copy).forEach((key) => snapshot.set(key, copy[key]));
+    }
+    if (Object.keys(keys).length > 0) {
+      holes.set(node, { keys });
+    }
+    built.set(node, snapshot);
+    return copy;
+  }
+  const version = copyOf(data);
+  return { version, holes, built, copyToReal, copiedReals: new Set(copyToReal.values()), rootHidden: false, inData: holders };
 }
 
 /**
@@ -1132,6 +1249,10 @@ function mergeVersionBack(data, scope) {
           real.push(resolve(item));
         }
       });
+      // What the copy holds now is what a later merge back of the same version,
+      // as a renderer's once its render has run, measures the module's writes
+      // against, so each write is taken back once.
+      built.set(real, copy.slice());
       return;
     }
     if (isPlainObject(real) && isPlainObject(copy)) {
@@ -1145,12 +1266,14 @@ function mergeVersionBack(data, scope) {
           delete real[key];
         }
       });
+      const after = new Map();
       // Only the keys the module added or changed are taken over, so another
       // module's writes to the same container are not undone, and a nested copy is
       // reconciled into the real data.
       Object.keys(copy).forEach((key) => {
         const value = copy[key];
         const before = snapshot.get(key);
+        after.set(key, value);
         if (copyToReal.has(value)) {
           const nestedReal = copyToReal.get(value);
           reconcile(nestedReal, value);
@@ -1167,6 +1290,9 @@ function mergeVersionBack(data, scope) {
         }
         setKey(real, key, keepDropped(before, resolve(value)));
       });
+      // As for a list, what the copy holds now is what a later merge back
+      // measures against.
+      built.set(real, after);
       // A left out element wins over a key the module wrote with its name.
       Object.keys(hiddenKeys).forEach((key) => setKey(real, key, hiddenKeys[key]));
     }
@@ -1577,6 +1703,9 @@ export function tdlControlFactory({
    * @param {string} moduleType the type of module, a `MODULE_TYPE_*` constant
    * @param {string} moduleName the module's code or name
    * @param {*} data the data core is about to hand the module to change
+   * @param {boolean|function(): boolean} [all] whether every list and object of
+   *        the version is copied, or a check of it asked after the pass over the
+   *        data, as for `keptScopeFor`
    * @returns {{version: *, mergeBack: function(): void}}
    */
   // The copies each receiver was given in a write scope, so a module that keeps a
@@ -1592,7 +1721,7 @@ export function tdlControlFactory({
     return stableCopies.get(key);
   }
 
-  function writeScopeFor(moduleType, moduleName, data) {
+  function writeScopeFor(moduleType, moduleName, data, all = false) {
     if (data == null || typeof data !== 'object') {
       return { version: data, mergeBack() {} };
     }
@@ -1605,7 +1734,9 @@ export function tdlControlFactory({
       }
     });
     const stable = stableFor(moduleType, moduleName);
-    const scope = buildVersionWithHoles(data, analysis, withheld, stable, allowed);
+    // Whether every list and object is copied is asked after the pass, which
+    // reads the terms of what the data holds.
+    const scope = buildVersionWithHoles(data, analysis, withheld, stable, allowed, typeof all === 'function' ? all() : all);
     const held = scope.copyToReal == null ? [] : Array.from(scope.copyToReal.keys());
     held.forEach((copy) => stable.open.add(copy));
     return {
@@ -1615,6 +1746,25 @@ export function tdlControlFactory({
         mergeVersionBack(data, scope);
       },
     };
+  }
+
+  /**
+   * A module's write scope over data it is handed and may keep, to read later,
+   * such as a bidder's bid requests or a bid in onBidWon. Once a labeled element
+   * has been seen on the page, in the data itself or before, every list and
+   * object of the module's version is its own copy, so nothing core or another
+   * module writes to the data after the hand-off reaches it, and `mergeBack()`
+   * takes what the module wrote to the parts it can see back into the data
+   * under the write rule. Until then it is `writeScopeFor`, which hands the data
+   * itself where nothing is withheld.
+   *
+   * @param {string} moduleType the type of module, a `MODULE_TYPE_*` constant
+   * @param {string} moduleName the module's code or name
+   * @param {*} data the data core is about to hand the module
+   * @returns {{version: *, mergeBack: function(): void}}
+   */
+  function keptScopeFor(moduleType, moduleName, data) {
+    return writeScopeFor(moduleType, moduleName, data, labeledSeen);
   }
 
   /**
@@ -1630,7 +1780,7 @@ export function tdlControlFactory({
     return hosts.length > 0 && hosts.every((host) => host != null && permits(`s2s:${host}`, terms));
   }
 
-  return { applyToRequest, applyToImps, viewFor, versionFor, writeScopeFor, hostsMayHave };
+  return { applyToRequest, applyToImps, viewFor, versionFor, writeScopeFor, keptScopeFor, hostsMayHave };
 }
 
 // Core puts the rule in force for every auction at load, so it covers every
@@ -1650,20 +1800,33 @@ adapterManager.makeBidRequests.after(installed.applyToImps);
  */
 export { labelDerived, termsOf };
 
-export const tdlControl = { viewFor: installed.viewFor, versionFor: installed.versionFor, writeScopeFor: installed.writeScopeFor, hostsMayHave: installed.hostsMayHave };
+export const tdlControl = { viewFor: installed.viewFor, versionFor: installed.versionFor, writeScopeFor: installed.writeScopeFor, keptScopeFor: installed.keptScopeFor, hostsMayHave: installed.hostsMayHave };
 
 // A bidder's callbacks, such as onBidWon, are handed the bidder's own version
 // in a write scope, so what the callback writes to the parts it can see is
-// taken back into the parameter under the write rule. What core reads for a
-// bidder, such as the price for its creative, is the bidder's own version.
+// taken back into the parameter under the write rule. Once a labeled element
+// has been seen on the page, the version is the bidder's own copy, as a bidder
+// may keep what it is handed. What core reads for a bidder, such as the price
+// for its creative, is the bidder's own version.
 versionCallbacksWith((bidder, param) => tdlControl.versionFor(MODULE_TYPE_BIDDER, bidder, param));
-scopeCallbacksWith((bidder, param) => tdlControl.writeScopeFor(MODULE_TYPE_BIDDER, bidder, param));
+scopeCallbacksWith((bidder, param) => tdlControl.keptScopeFor(MODULE_TYPE_BIDDER, bidder, param));
 // A creative's native response is built from its bidder's version of the ad
 // unit's request.
 versionNativeRequestsWith((bidder, value) => tdlControl.versionFor(MODULE_TYPE_BIDDER, bidder, value));
 // An ad server is a receiver of its own, `adserver:gam` for GPT and
 // `adserver:ast` for AST, for the targeting core sets on the page's ad slots.
 versionAdServerTargetingWith((server, targetingSet) => tdlControl.versionFor(AD_SERVER[0], server, targetingSet) ?? {});
+// Once a labeled element has been seen on the page, the ad server is handed
+// its own copy of the targeting, so what is written to core's targeting later
+// doesn't reach what the ad server kept. What core writes to the copy as it
+// sets the targeting, such as a value split into a list, is taken back.
+scopeAdServerTargetingWith((server, targetingSet) => {
+  if (!labeledSeen()) {
+    return { version: tdlControl.versionFor(AD_SERVER[0], server, targetingSet) ?? {}, mergeBack() {} };
+  }
+  const scope = tdlControl.keptScopeFor(AD_SERVER[0], server, targetingSet);
+  return { version: scope.version ?? {}, mergeBack: scope.mergeBack };
+});
 versionCacheWith((host, value) => tdlControl.versionFor(CACHE, host, value));
 // A renderer the bidder supplied is handed its bidder's version of the bid, as
 // the creative is. Any other renderer isn't one receiver's, so it is handed the
@@ -1672,7 +1835,9 @@ versionRenderedBidsWith((bid, fromBidder) => fromBidder
   ? tdlControl.versionFor(MODULE_TYPE_BIDDER, bid?.bidderCode ?? bid?.bidder, bid)
   : tdlControl.versionFor(NO_RECEIVER, 'renderer', bid));
 // The renderer is handed that version in a write scope, so what it writes to
-// the parts it can see is taken back into the bid under the write rule.
+// the parts it can see is taken back into the bid under the write rule. Once a
+// labeled element has been seen on the page, it is the renderer's own copy, as
+// a renderer, or the player it loads, may keep the bid.
 scopeRenderedBidsWith((bid, fromBidder) => fromBidder
-  ? tdlControl.writeScopeFor(MODULE_TYPE_BIDDER, bid?.bidderCode ?? bid?.bidder, bid)
-  : tdlControl.writeScopeFor(NO_RECEIVER, 'renderer', bid));
+  ? tdlControl.keptScopeFor(MODULE_TYPE_BIDDER, bid?.bidderCode ?? bid?.bidder, bid)
+  : tdlControl.keptScopeFor(NO_RECEIVER, 'renderer', bid));

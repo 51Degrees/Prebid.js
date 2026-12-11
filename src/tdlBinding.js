@@ -254,20 +254,23 @@ const isHookable = (target) => typeof target === 'function' &&
 // module passes on through `next` is merged back into the real data, so a
 // write may add or change elements the receiver could see, and an element it
 // was not given stays where it was, even where the module passed on another
-// object in its place. Where nothing is left out, the module gets the real
-// data, as it does without the rule.
+// object in its place. Until a labeled element has been seen on the page,
+// the module gets the real data where nothing is left out, as it does without
+// the rule. After that the version is the module's own copy, where `kept`,
+// so a module that keeps what its hook was handed sees nothing written to it
+// later.
 const isPromise = (value) => Object.prototype.toString.call(value) === '[object Promise]';
 
 // The receiver's side of a promise core hands a hook: `handed` resolves to the
 // receiver's version of what core's promise resolves to, and `back` turns
 // what the module passes on into a promise of the real value with the
 // module's writes merged in under the write rule.
-function promisedVersion(moduleType, moduleName, promise) {
+function promisedVersion(moduleType, moduleName, promise, kept) {
   const holder = {};
   let scope;
   const handed = promise.then((value) => {
     holder[0] = value;
-    scope = tdlControl.writeScopeFor(moduleType, moduleName, holder);
+    scope = kept ? tdlControl.keptScopeFor(moduleType, moduleName, holder) : tdlControl.writeScopeFor(moduleType, moduleName, holder);
     return scope.version[0];
   });
   const back = (passed) => Promise.all([handed, passed]).then(([, value]) => {
@@ -278,16 +281,16 @@ function promisedVersion(moduleType, moduleName, promise) {
   return { handed, back };
 }
 
-function asReceiver(receiver, fn) {
+function asReceiver(receiver, fn, kept) {
   return function (next, ...args) {
     const [moduleType, moduleName] = receiver();
     const real = Object.assign({}, args);
-    const scope = tdlControl.writeScopeFor(moduleType, moduleName, real);
+    const scope = kept ? tdlControl.keptScopeFor(moduleType, moduleName, real) : tdlControl.writeScopeFor(moduleType, moduleName, real);
     const version = scope.version;
     const promised = new Map();
     args.forEach((value, index) => {
       if (isPromise(value)) {
-        promised.set(index, promisedVersion(moduleType, moduleName, value));
+        promised.set(index, promisedVersion(moduleType, moduleName, value, kept));
       }
     });
     if (version === real && promised.size === 0) {
@@ -338,17 +341,18 @@ export function bindHooks(receivers) {
   const receiver = receiverOf(receivers);
   const receiversKey = JSON.stringify(receivers);
   if (!hookWrappers.has(receiversKey)) {
-    hookWrappers.set(receiversKey, new WeakMap());
+    hookWrappers.set(receiversKey, { wrappers: new WeakMap(), plainWrappers: new WeakMap() });
   }
-  const wrappers = hookWrappers.get(receiversKey);
-  const wrap = (fn) => {
+  const { wrappers, plainWrappers } = hookWrappers.get(receiversKey);
+  const wrap = (fn, kept) => {
     if (typeof fn !== 'function') {
       return fn;
     }
-    if (!wrappers.has(fn)) {
-      wrappers.set(fn, asReceiver(receiver, fn));
+    const made = kept ? wrappers : plainWrappers;
+    if (!made.has(fn)) {
+      made.set(fn, asReceiver(receiver, fn, kept));
     }
-    return wrappers.get(fn);
+    return made.get(fn);
   };
   return (target, method, ...args) => {
     if (!isHookable(target)) {
@@ -357,9 +361,13 @@ export function bindHooks(receivers) {
     if (method === 'getHooks') {
       const [options, ...rest] = args;
       const hook = options?.hook;
-      return target.getHooks(typeof hook === 'function' && wrappers.has(hook) ? { ...options, hook: wrappers.get(hook) } : options, ...rest);
+      const made = typeof hook === 'function' ? (wrappers.get(hook) ?? plainWrappers.get(hook)) : undefined;
+      return target.getHooks(made != null ? { ...options, hook: made } : options, ...rest);
     }
     const [fn, ...rest] = args;
-    return target[method](wrap(fn), ...rest);
+    // Once a labeled element has been seen on the page, the hook is handed the
+    // module's own copy, except what makeBidRequests answers, the bidder
+    // requests of a whole auction, whose copy costs far more.
+    return target[method](wrap(fn, !(target === adapterManager.makeBidRequests && method === 'after')), ...rest);
   };
 }

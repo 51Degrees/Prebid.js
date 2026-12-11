@@ -1105,6 +1105,7 @@ describe('Real time module', function () {
       });
       tdlSandbox.stub(tdlControl, 'versionFor').callsFake(rule.versionFor);
       tdlSandbox.stub(tdlControl, 'writeScopeFor').callsFake(rule.writeScopeFor);
+      tdlSandbox.stub(tdlControl, 'keptScopeFor').callsFake(rule.keptScopeFor);
       paired = provider('paired');
       unpaired = provider('unpaired');
       [paired, unpaired].forEach((sm) => rtdModule.attachRealTimeDataProvider(sm));
@@ -1121,25 +1122,47 @@ describe('Real time module', function () {
     const labeled = (source) => ({ source, uids: [{ id: source }], ext: { tdl: [TERMS] } });
     const plain = (source) => ({ source, uids: [{ id: source }] });
 
+    // A labeled element is seen in each event's first test, so from then on
+    // each submodule is handed its own copy of a bid or a bidder request,
+    // which nothing written to the payload later reaches. The auction's events
+    // are handed as before, as a copy of a whole auction costs far more.
+    const AUCTION_EVENTS = [EVENTS.AUCTION_INIT, EVENTS.AUCTION_END];
     describe('event hooks', () => {
       Object.entries(HOOKS).forEach(([event, hook]) => {
+        const kept = !AUCTION_EVENTS.includes(event);
         it(`'${hook}' gives the paired submodule the labeled element and the unpaired one a view without it`, () => {
           const eid = plain('plain.example');
           const tagged = labeled('labeled.example');
           const args = { auctionId: 'a', ortb2: { user: { eids: [eid, tagged] } } };
           mockEmitEvent(event, args);
-          expect(paired.seen[hook]).to.equal(args);
+          if (kept) {
+            expect(paired.seen[hook]).to.not.equal(args);
+            expect(paired.seen[hook]).to.eql(args);
+          } else {
+            expect(paired.seen[hook]).to.equal(args);
+          }
           expect(unpaired.seen[hook]).to.not.equal(args);
           expect(unpaired.seen[hook].ortb2.user.eids).to.eql([eid]);
-          expect(unpaired.seen[hook].ortb2.user.eids[0]).to.equal(eid);
+          if (kept) {
+            expect(unpaired.seen[hook].ortb2.user.eids[0]).to.not.equal(eid);
+          } else {
+            expect(unpaired.seen[hook].ortb2.user.eids[0]).to.equal(eid);
+          }
           expect(args.ortb2.user.eids).to.eql([eid, tagged]);
         });
 
-        it(`'${hook}' gives every submodule the very same payload when nothing names terms`, () => {
+        it(`'${hook}' gives every submodule ${kept ? 'its own copy of' : 'the very same'} payload when nothing names terms`, () => {
           const args = { auctionId: 'a', ortb2: { user: { eids: [plain('plain.example')] } } };
           mockEmitEvent(event, args);
-          expect(paired.seen[hook]).to.equal(args);
-          expect(unpaired.seen[hook]).to.equal(args);
+          if (kept) {
+            expect(paired.seen[hook]).to.not.equal(args);
+            expect(unpaired.seen[hook]).to.not.equal(args);
+            expect(paired.seen[hook]).to.eql(args);
+            expect(unpaired.seen[hook]).to.eql(args);
+          } else {
+            expect(paired.seen[hook]).to.equal(args);
+            expect(unpaired.seen[hook]).to.equal(args);
+          }
         });
       });
 
@@ -1234,6 +1257,7 @@ describe('Real time module', function () {
         pageDomain: () => 'publisher.example',
       });
       tdlSandbox.stub(tdlControl, 'writeScopeFor').callsFake(rule.writeScopeFor);
+      tdlSandbox.stub(tdlControl, 'keptScopeFor').callsFake(rule.keptScopeFor);
       paired = { name: 'paired', init: () => true, getBidRequestData: (req, done) => done() };
       unpaired = { name: 'unpaired', init: () => true, getBidRequestData: (req, done) => done() };
       [paired, unpaired].forEach((sm) => rtdModule.attachRealTimeDataProvider(sm));

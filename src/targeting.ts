@@ -57,6 +57,18 @@ export function versionAdServerTargetingWith(version: (server: string, targeting
   adServerVersion = version;
 }
 
+// The write scope the ad server is handed the targeting in, which core sets
+// at load, see `src/tdlControl.js`. Without it the ad server is handed its
+// version, and nothing is taken back.
+let adServerScope = (server: string, targetingSet) => ({ version: adServerVersion(server, targetingSet), mergeBack() {} });
+
+/**
+ * Sets the write scope the ad server is handed the targeting in.
+ */
+export function scopeAdServerTargetingWith(scope: (server: string, targetingSet: any) => { version: any, mergeBack: () => void }) {
+  adServerScope = scope;
+}
+
 /**
  * Carries each targeting value's terms from the bids it was made from, so a
  * value made from a labeled element is left out for a receiver that may not
@@ -390,8 +402,15 @@ export function newTargeting(auctionManager) {
 
     setTargetingForGPT: hook('sync', function (adUnit?: AdUnitCode | AdUnitCode[]) {
       const { flatTargeting: computed, targetedAdIdsByAdUnit } = computeAllTargeting(adUnit);
-      const targetingSet = adServerVersion('gam', computed);
-      targeting.updateGPTTargeting(targetingSet, 'set', (targetingData) => lock.lock(targetingData), targetedAdIdsByAdUnit);
+      // Core splits each value it sets on a slot in place, which is taken back
+      // into what it computed where the ad server is handed a copy.
+      const scope = adServerScope('gam', computed);
+      const targetingSet = scope.version;
+      try {
+        targeting.updateGPTTargeting(targetingSet, 'set', (targetingData) => lock.lock(targetingData), targetedAdIdsByAdUnit);
+      } finally {
+        scope.mergeBack();
+      }
 
       Object.keys(targetingSet).forEach((adUnitCode) => {
         Object.keys(targetingSet[adUnitCode]).forEach((targetingKey) => {
@@ -441,7 +460,7 @@ export function newTargeting(auctionManager) {
      * Sets targeting for AST
      */
     setTargetingForAst(adUnitCodes?: AdUnitCode | AdUnitCode[]) {
-      const astTargeting = adServerVersion('ast', targeting.getAllTargeting(adUnitCodes));
+      const astTargeting = adServerScope('ast', targeting.getAllTargeting(adUnitCodes)).version;
 
       try {
         targeting.resetPresetTargetingAST(adUnitCodes);
