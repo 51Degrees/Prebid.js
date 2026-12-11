@@ -177,6 +177,17 @@ const keptAtLoad = keeper.getGlobal();
 
 const labeled = (terms, data) => Object.assign({}, data, { ext: Object.assign({}, data.ext, { tdl: [terms] }) });
 
+// Waits 5 ms from a fresh task, so waits in a loop don't nest. Safari delays
+// the 11th and later timers of a nested chain after some time in a page.
+const freshWait5 = () => new Promise((resolve) => {
+  const fresh = new MessageChannel();
+  fresh.port1.onmessage = () => {
+    fresh.port1.close();
+    setTimeout(resolve, 5);
+  };
+  fresh.port2.postMessage(null);
+});
+
 describe('TDL routes between modules', function () {
   let sandbox;
 
@@ -842,7 +853,7 @@ describe('TDL routes between modules', function () {
     const done = new Promise((resolve) => getGlobal().requestBids({ adUnits, ortb2, timeout: 1000, bidsBackHandler: resolve }));
     if (withBid) {
       for (let i = 0; i < 20; i++) {
-        await new Promise((resolve) => setTimeout(resolve, 5));
+        await freshWait5();
         server.respond();
       }
     }
@@ -1296,7 +1307,7 @@ describe('TDL routes between modules', function () {
       });
       const auction = wholeAuction(terms);
       for (let i = 0; i < 20; i++) {
-        await new Promise((resolve) => setTimeout(resolve, 5));
+        await freshWait5();
         server.respond();
       }
       await auction;
@@ -1340,7 +1351,7 @@ describe('TDL routes between modules', function () {
       config.setConfig(MODULES_ON);
       const auction = new Promise((resolve) => getGlobal().requestBids({ adUnits, ortb2, timeout: 1000, bidsBackHandler: resolve }));
       for (let i = 0; i < 20; i++) {
-        await new Promise((resolve) => setTimeout(resolve, 5));
+        await freshWait5();
         server.respond();
       }
       await auction;
@@ -1877,7 +1888,7 @@ describe('TDL routes between modules', function () {
           config.setConfig({ ...BASE, currency: rates(terms) });
           const done = new Promise((resolve) => getGlobal().requestBids({ adUnits, ortb2, timeout: 1000, bidsBackHandler: resolve }));
           for (let i = 0; i < 20; i++) {
-            await new Promise((resolve) => setTimeout(resolve, 5));
+            await freshWait5();
             server.respond();
           }
           await done;
@@ -1922,7 +1933,7 @@ describe('TDL routes between modules', function () {
           bidsBackHandler: resolve,
         }));
         for (let i = 0; i < 20; i++) {
-          await new Promise((resolve) => setTimeout(resolve, 5));
+          await freshWait5();
           server.respond();
         }
         await done;
@@ -1973,7 +1984,7 @@ describe('TDL routes between modules', function () {
       config.setConfig(settings);
       const done = new Promise((resolve) => getGlobal().requestBids({ adUnits, ortb2, timeout: 1000, bidsBackHandler: resolve }));
       for (let i = 0; i < 20; i++) {
-        await new Promise((resolve) => setTimeout(resolve, 5));
+        await freshWait5();
         server.respond();
       }
       await done;
@@ -2587,7 +2598,7 @@ describe('TDL routes between modules', function () {
             bidsBackHandler: resolve,
           }));
           for (let i = 0; i < 20; i++) {
-            await new Promise((resolve) => setTimeout(resolve, 5));
+            await freshWait5();
             server.respond();
           }
           await done;
