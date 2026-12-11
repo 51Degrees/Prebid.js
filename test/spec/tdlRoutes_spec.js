@@ -1654,16 +1654,18 @@ describe('TDL routes between modules', function () {
       }, ['tdlRouteA']);
     });
 
-    describe('the native request core made from labeled native params', function () {
-      route('tdlRouteA', async (terms) => {
-        handedRaw.tdlRouteA.length = 0;
-        const { adUnits, ortb2 } = labeledRequest(terms);
-        adUnits[0].mediaTypes = { banner: { sizes: [[300, 250]] }, native: { title: { required: true, len: 80 }, ext: { tdl: [terms] } } };
-        config.setConfig(MODULES_ON);
-        await new Promise((resolve) => getGlobal().requestBids({ adUnits, ortb2, timeout: 1000, bidsBackHandler: resolve }));
-        return handedRaw.tdlRouteA[0].bids[0].nativeOrtbRequest != null;
+    if (FEATURES.NATIVE) {
+      describe('the native request core made from labeled native params', function () {
+        route('tdlRouteA', async (terms) => {
+          handedRaw.tdlRouteA.length = 0;
+          const { adUnits, ortb2 } = labeledRequest(terms);
+          adUnits[0].mediaTypes = { banner: { sizes: [[300, 250]] }, native: { title: { required: true, len: 80 }, ext: { tdl: [terms] } } };
+          config.setConfig(MODULES_ON);
+          await new Promise((resolve) => getGlobal().requestBids({ adUnits, ortb2, timeout: 1000, bidsBackHandler: resolve }));
+          return handedRaw.tdlRouteA[0].bids[0].nativeOrtbRequest != null;
+        });
       });
-    });
+    }
   });
 
   describe('values core computes for a creative', function () {
@@ -2076,23 +2078,27 @@ describe('TDL routes between modules', function () {
     });
 
     // A native type replaced the labeled params with a template.
-    describe('the native template chosen by a labeled native type', function () {
-      route('tdlRouteA', async (terms) => {
-        await auctionWith({ adUnits: [plainUnit({ mediaTypes: { banner: { sizes: [[300, 250]] }, native: { type: 'image', ext: { tdl: [terms] } } } })] });
-        expect(handedRaw.tdlRouteB[0].bids[0].nativeParams).to.equal(undefined);
-        return handedRaw.tdlRouteA[0].bids[0].nativeParams != null;
+    if (FEATURES.NATIVE) {
+      describe('the native template chosen by a labeled native type', function () {
+        route('tdlRouteA', async (terms) => {
+          await auctionWith({ adUnits: [plainUnit({ mediaTypes: { banner: { sizes: [[300, 250]] }, native: { type: 'image', ext: { tdl: [terms] } } } })] });
+          expect(handedRaw.tdlRouteB[0].bids[0].nativeParams).to.equal(undefined);
+          return handedRaw.tdlRouteA[0].bids[0].nativeParams != null;
+        });
       });
-    });
+    }
 
     // The native ortb request of labeled native params was handed on by
     // reference, outside the element that labeled it.
-    describe('the native ortb request inside labeled native params', function () {
-      route('tdlRouteA', async (terms) => {
-        await auctionWith({ adUnits: [plainUnit({ mediaTypes: { banner: { sizes: [[300, 250]] }, native: { ortb: { ver: '1.2', assets: [{ id: 1, required: 1, title: { len: 80 } }] }, ext: { tdl: [terms] } } } })] });
-        expect(handedRaw.tdlRouteB[0].bids[0].nativeOrtbRequest).to.equal(undefined);
-        return handedRaw.tdlRouteA[0].bids[0].nativeOrtbRequest != null;
+    if (FEATURES.NATIVE) {
+      describe('the native ortb request inside labeled native params', function () {
+        route('tdlRouteA', async (terms) => {
+          await auctionWith({ adUnits: [plainUnit({ mediaTypes: { banner: { sizes: [[300, 250]] }, native: { ortb: { ver: '1.2', assets: [{ id: 1, required: 1, title: { len: 80 } }] }, ext: { tdl: [terms] } } } })] });
+          expect(handedRaw.tdlRouteB[0].bids[0].nativeOrtbRequest).to.equal(undefined);
+          return handedRaw.tdlRouteA[0].bids[0].nativeOrtbRequest != null;
+        });
       });
-    });
+    }
 
     // A reason a Prebid.js module rejects a bid for, found from labeled data,
     // is handed on with the rejected bid.
@@ -2210,31 +2216,37 @@ describe('TDL routes between modules', function () {
       });
     });
 
-    describe('the sizes core takes from labeled video media types', function () {
-      route('tdlRouteA', async (terms) => {
-        const [adUnit] = checkAdUnitSetup([{ code: 'slot', mediaTypes: { video: { playerSize: [640, 480], context: 'outstream', ext: { tdl: [terms] } } }, bids: [] }]);
-        expect(adUnit.sizes).to.deep.equal([[640, 480]]);
-        return tdlControl.versionFor('bidder', 'tdlRouteA', adUnit)?.sizes != null;
+    if (FEATURES.VIDEO) {
+      describe('the sizes core takes from labeled video media types', function () {
+        route('tdlRouteA', async (terms) => {
+          const [adUnit] = checkAdUnitSetup([{ code: 'slot', mediaTypes: { video: { playerSize: [640, 480], context: 'outstream', ext: { tdl: [terms] } } }, bids: [] }]);
+          expect(adUnit.sizes).to.deep.equal([[640, 480]]);
+          return tdlControl.versionFor('bidder', 'tdlRouteA', adUnit)?.sizes != null;
+        });
       });
-    });
+    }
 
-    describe('a renderer address core puts on a native bid from its bidder\'s labeled native params', function () {
-      route('analytics:tdlRouteAnalytics', async (terms) => {
-        const bid = { bidder: 'tdlRouteA', bidderCode: 'tdlRouteA', native: {} };
-        setNativeResponseProperties(bid, { nativeParams: { rendererUrl: 'https://labeled.example/renderer.js', ext: { tdl: [terms] } } });
-        return tdlControl.versionFor('analytics', 'tdlRouteAnalytics', bid)?.native?.rendererUrl != null;
-      }, ['tdlRouteA']);
-    });
-
-    describe('the address of VAST core stores in the page, from a VAST made from labeled data', function () {
-      route('analytics:tdlRouteAnalytics', async (terms) => {
-        const bid = { bidder: 'tdlRouteA', vastXml: '<VAST version="3.0"></VAST>' };
-        labelDerived(bid, 'vastXml', [terms]);
-        storeLocally(bid);
-        expect(bid.vastUrl).to.be.a('string');
-        return tdlControl.versionFor('analytics', 'tdlRouteAnalytics', bid)?.vastUrl != null;
+    if (FEATURES.NATIVE) {
+      describe('a renderer address core puts on a native bid from its bidder\'s labeled native params', function () {
+        route('analytics:tdlRouteAnalytics', async (terms) => {
+          const bid = { bidder: 'tdlRouteA', bidderCode: 'tdlRouteA', native: {} };
+          setNativeResponseProperties(bid, { nativeParams: { rendererUrl: 'https://labeled.example/renderer.js', ext: { tdl: [terms] } } });
+          return tdlControl.versionFor('analytics', 'tdlRouteAnalytics', bid)?.native?.rendererUrl != null;
+        }, ['tdlRouteA']);
       });
-    });
+    }
+
+    if (FEATURES.VIDEO) {
+      describe('the address of VAST core stores in the page, from a VAST made from labeled data', function () {
+        route('analytics:tdlRouteAnalytics', async (terms) => {
+          const bid = { bidder: 'tdlRouteA', vastXml: '<VAST version="3.0"></VAST>' };
+          labelDerived(bid, 'vastXml', [terms]);
+          storeLocally(bid);
+          expect(bid.vastUrl).to.be.a('string');
+          return tdlControl.versionFor('analytics', 'tdlRouteAnalytics', bid)?.vastUrl != null;
+        });
+      });
+    }
 
     describe('the currency the currency module puts in a bidder\'s ORTB request, from a labeled setting', function () {
       afterEach(function () {
