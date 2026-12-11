@@ -243,19 +243,21 @@ export function liveViews(allowed) {
     }
     seen.add(old);
     if (Array.isArray(old)) {
+      // The new list is matched item by item with what the receiver saw of
+      // the old one before the left out items are added back to it.
       const places = visible(old);
-      if (places !== null) {
-        old.forEach((item, i) => {
-          if (!places.includes(i) && into.indexOf(item) === -1) {
-            into.push(item);
-          }
-        });
-      }
       const shown = places === null ? old : places.map((i) => old[i]);
       if (into.length === shown.length) {
         shown.forEach((item, i) => {
           if (isContainer(item) && into[i] !== item) {
             salvage(item, into[i], seen);
+          }
+        });
+      }
+      if (places !== null) {
+        old.forEach((item, i) => {
+          if (!places.includes(i) && into.indexOf(item) === -1) {
+            into.push(item);
           }
         });
       }

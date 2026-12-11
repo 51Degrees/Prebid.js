@@ -104,4 +104,19 @@ describe('TDL, a receiver\'s live view', function () {
       expect(coreObjectOf(kept)).to.equal(data.device);
     });
   });
+
+  describe('a list the receiver replaces with a deep copy', function () {
+    const OTHER = 'https://terms.example/view-other.txt';
+    const allowed = (terms) => terms.every((t) => t === T);
+
+    it('keeps an element left out of an item where another item is left out', function () {
+      const L = { id: 'L', tdl: [OTHER] };
+      const M = { id: 'M', tdl: [OTHER] };
+      const data = { list: [L, { id: 'X', m: M }] };
+      const v = liveViews(allowed).viewOf(data);
+      v.list = JSON.parse(JSON.stringify(v.list));
+      expect(data.list).to.include(L);
+      expect(data.list.find((item) => item.id === 'X').m).to.equal(M);
+    });
+  });
 });
