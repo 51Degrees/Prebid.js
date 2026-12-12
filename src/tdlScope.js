@@ -344,7 +344,9 @@ export function tdlScope(moduleType, moduleName, { live = false } = {}) {
   // for the path as the module gave it. Where the path goes deeper than its
   // first part and the first part holds something the receiver may not have,
   // the value is taken from the receiver's version of the first part instead,
-  // so that a value under a withheld parent is withheld with it.
+  // so that a value under a withheld parent is withheld with it. Whether it
+  // holds such a thing is asked of its version, which is the first part itself
+  // where nothing is left out, because a live view is never the data itself.
   const readPath = (read, args) => {
     const path = typeof args[0] === 'string' ? args[0].split('.') : (Array.isArray(args[0]) ? args[0] : null);
     const value = read(...args);
@@ -353,8 +355,7 @@ export function tdlScope(moduleType, moduleName, { live = false } = {}) {
     }
     const [topic, ...rest] = path;
     const held = read(topic, ...args.slice(1));
-    const version = own(held);
-    return version === held ? own(value) : atPath(version, rest);
+    return versionOf(held) === held ? own(value) : atPath(own(held), rest);
   };
   const scopedConfig = {
     getConfig: configRead('getConfig'),
