@@ -24,8 +24,13 @@ const isContainer = (value) => value !== null && typeof value === 'object' && (A
 // The key a view answers core's object at, which no other object holds.
 const REAL = Symbol('tdlLiveViewReal');
 
-// Core's object that each copy core took for a module stands for.
+// Core's object that each copy core took for a module stands for, and what
+// the copy held when it was taken, so a module's changes to it are known.
 const copiedFrom = new WeakMap();
+const copiedAs = new WeakMap();
+
+// What a list or object holds now, by index or by key.
+const contentsOf = (node) => Array.isArray(node) ? node.slice() : new Map(Object.keys(node).map((key) => [key, read(node, key)]));
 
 /**
  * Core's own object behind a view, or behind a copy recorded with
@@ -44,7 +49,8 @@ export function coreObjectOf(value) {
 
 /**
  * Records that `copy`, a copy core took of its own `real` to hand a module,
- * stands for `real`, so `coreObjectOf` maps it back.
+ * stands for `real`, so `coreObjectOf` maps it back, and what it holds now, so
+ * a module that writes it into its live view writes its changes to it.
  *
  * @param {Object} copy the copy
  * @param {Object} real core's object
@@ -52,6 +58,7 @@ export function coreObjectOf(value) {
 export function recordCopy(copy, real) {
   if (copy !== null && typeof copy === 'object' && real !== null && typeof real === 'object' && copy !== real) {
     copiedFrom.set(copy, coreObjectOf(real));
+    copiedAs.set(copy, contentsOf(copy));
   }
 }
 
@@ -343,6 +350,9 @@ export function liveViews(allowed) {
     }
     const real = coreObjectOf(value);
     if (real !== value) {
+      if (viewed(value) === undefined) {
+        mergeCopy(value, real, seen);
+      }
       return real;
     }
     if (isContainer(value) && !seen.has(value)) {
@@ -369,6 +379,50 @@ export function liveViews(allowed) {
       }
     }
     return value;
+  }
+
+  // A copy core took for the receiver, which it writes back, is core's
+  // object with the receiver's changes to the copy since it was taken written
+  // through the receiver's view, so they reach core's object under the write
+  // rule and the elements left out of the copy stay. A list it changed is put
+  // in place of what the receiver sees of core's list.
+  function mergeCopy(copy, real, seen) {
+    const was = copiedAs.get(copy);
+    if (was === undefined || seen.has(copy)) {
+      return;
+    }
+    seen.add(copy);
+    const view = viewOf(real);
+    if (view === undefined || view === real) {
+      return;
+    }
+    copiedAs.set(copy, contentsOf(copy));
+    const inner = (item) => {
+      if (item !== null && typeof item === 'object' && copiedAs.has(item)) {
+        mergeCopy(item, copiedFrom.get(item), seen);
+      }
+    };
+    if (Array.isArray(copy)) {
+      if (copy.length !== was.length || copy.some((item, i) => item !== was[i])) {
+        view.splice(0, view.length, ...copy);
+      } else {
+        copy.forEach(inner);
+      }
+      return;
+    }
+    Object.keys(copy).forEach((key) => {
+      const item = read(copy, key);
+      if (!was.has(key) || was.get(key) !== item) {
+        view[key] = item;
+      } else {
+        inner(item);
+      }
+    });
+    was.forEach((item, key) => {
+      if (!Object.prototype.hasOwnProperty.call(copy, key)) {
+        delete view[key];
+      }
+    });
   }
 
   // Writes `value` at `key` of core's object, unless what is there is a left out

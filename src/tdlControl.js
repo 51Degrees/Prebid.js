@@ -738,14 +738,12 @@ function buildVersion(data, analysis, withheld, allowed) {
   // back to an object that holds it leads to that object's copy.
   // A stand-in is never handed on, so it has no copy. The value it stands for
   // is copied in its place where it holds a left out element.
-  // Each copy is recorded against the container it stands for, so core maps
-  // a copy a module hands back to its own object.
+  // Each copy is recorded, once filled, against the container it stands for,
+  // so core maps a copy a module hands back to its own object.
   const copies = new Map();
   copied.forEach((node) => {
     if (!isStandIn(node)) {
-      const copy = Array.isArray(node) ? [] : Object.create(Object.getPrototypeOf(node));
-      copies.set(node, copy);
-      recordCopy(copy, node);
+      copies.set(node, Array.isArray(node) ? [] : Object.create(Object.getPrototypeOf(node)));
     }
   });
   copied.forEach((node) => {
@@ -783,6 +781,7 @@ function buildVersion(data, analysis, withheld, allowed) {
     });
     giveOwn(node, copy, allowed);
   });
+  copies.forEach((copy, node) => recordCopy(copy, node));
   return copies.get(data);
 }
 
