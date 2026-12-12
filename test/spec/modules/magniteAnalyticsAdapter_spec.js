@@ -3,8 +3,7 @@ import magniteAdapter, {
   getHostNameFromReferer,
   storage,
   rubiConf,
-  detectBrowserFromUa,
-  callPrebidCacheHook
+  detectBrowserFromUa
 } from '../../../modules/magniteAnalyticsAdapter.js';
 import { EVENTS } from 'src/constants.js';
 import { config } from 'src/config.js';
@@ -12,6 +11,7 @@ import { server } from 'test/mocks/xhr.js';
 import * as mockGpt from '../integration/faker/googletag.js';
 import { getGlobal } from '../../../src/prebidGlobal.js';
 import { deepAccess } from '../../../src/utils.js';
+import { callPrebidCache } from '../../../src/videoCache.js';
 
 const events = require('src/events.js');
 const utils = require('src/utils.js');
@@ -1230,8 +1230,15 @@ describe('magnite analytics adapter', function () {
       events.emit(AUCTION_INIT, MOCK.AUCTION_INIT);
       events.emit(BID_REQUESTED, MOCK.BID_REQUESTED);
 
-      // mock client side cache call
-      callPrebidCacheHook(() => {}, {}, seatBidResponse);
+      // Cache the bid client side through Prebid's hook, as an auction does.
+      // A later hook stops the chain, so no cache request is made.
+      const stopCache = function () {};
+      callPrebidCache.before(stopCache, 1);
+      try {
+        callPrebidCache({}, seatBidResponse, () => {}, {});
+      } finally {
+        callPrebidCache.getHooks({ hook: stopCache }).remove();
+      }
 
       events.emit(BID_RESPONSE, seatBidResponse);
       events.emit(BIDDER_DONE, MOCK.BIDDER_DONE);
