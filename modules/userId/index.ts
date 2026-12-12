@@ -31,7 +31,9 @@ import { defer, delay, PbPromise } from '../../src/utils/promise.js';
 import { newMetrics, timedAuctionHook, useMetrics } from '../../src/utils/perfMetrics.js';
 import { findRootDomain } from '../../src/fpd/rootDomain.js';
 import { allConsent, GDPR_ACPIDS, GDPR_GVLIDS } from '../../src/consentHandler.js';
-import { MODULE_TYPE_UID } from '../../src/activities/modules.js';
+import { MODULE_TYPE_PREBID, MODULE_TYPE_UID } from '../../src/activities/modules.js';
+import { tdlScope } from '../../src/tdlScope.js';
+import { tdlControl } from '../../src/tdlControl.js';
 import { isActivityAllowed, registerActivityControl } from '../../src/activities/rules.js';
 import { ACTIVITY_ACCESS_DEVICE, ACTIVITY_ENRICH_EIDS } from '../../src/activities/activities.js';
 import { activityParams } from '../../src/activities/activityParams.js';
@@ -524,7 +526,12 @@ function idSystemInitializer({ mkDelay = delay } = {}) {
 
 let initIdSystem;
 
-function getPPID(eids = getUserIdsAsEids() || []) {
+// This module's own reads. The PPID goes out to Google Ad Manager, to GPT and,
+// through core's getPPID, in the video ad tag URL, so the user IDs it is taken
+// from are read in this module's own version.
+const reads = tdlScope(MODULE_TYPE_PREBID, 'userId');
+
+function getPPID(eids = reads.versionOf(getUserIdsAsEids()) || []) {
   // userSync.ppid should be one of the 'source' values in getUserIdsAsEids() eg pubcid.org or id5-sync.com
   const matchingUserId = ppidSource && eids.find(userID => userID.source === ppidSource);
   if (matchingUserId && typeof matchingUserId?.uids?.[0]?.id === 'string') {
@@ -764,6 +771,20 @@ function getUserIdsAsync(): Promise<Partial<UserId>> {
   return retryOnCancel();
 }
 
+// Calls a submodule with what it is handed. The submodule is handed its live
+// view of its configuration and the consent data, under the receiver code
+// `userId:<name>`, so a submodule that keeps them sees nothing written to
+// them later that it may not have. The id it stored itself is handed as it
+// is. What it writes to them reaches them under the write rule.
+function handedToSubmodule(submodule: SubmoduleContainer<UserIdProvider>, args: any[], call: (handed: any[]) => any) {
+  const scope = tdlControl.keptScopeFor(MODULE_TYPE_UID, submodule.submodule.name, Object.assign({}, args));
+  try {
+    return call(args.map((_, index) => scope.version?.[index]));
+  } finally {
+    scope.mergeBack();
+  }
+}
+
 function populateSubmoduleId(submodule: SubmoduleContainer<UserIdProvider>, priorityMaps, forceRefresh) {
   const consentData = allConsent.getConsentData();
 
@@ -793,19 +814,19 @@ function populateSubmoduleId(submodule: SubmoduleContainer<UserIdProvider>, prio
       const extendedConfig = Object.assign({ enabledStorageTypes: submodule.enabledStorageTypes }, submodule.config);
 
       // No id previously saved, or a refresh is needed, or consent has changed. Request a new id from the submodule.
-      response = submodule.submodule.getId(extendedConfig, consentData, storedId, handle.view);
+      response = handedToSubmodule(submodule, [extendedConfig, consentData], ([handed, consent]) => submodule.submodule.getId(handed, consent, storedId, handle.view));
     } else if (typeof submodule.submodule.extendId === 'function') {
       // If the id exists already, give submodule a chance to decide additional actions that need to be taken
-      response = submodule.submodule.extendId(submodule.config, consentData, storedId, handle.view);
+      response = handedToSubmodule(submodule, [submodule.config, consentData], ([handed, consent]) => submodule.submodule.extendId(handed, consent, storedId, handle.view));
     }
   } else {
-    response = submodule.submodule.getId(submodule.config, consentData, undefined, handle.view);
+    response = handedToSubmodule(submodule, [submodule.config, consentData], ([handed, consent]) => submodule.submodule.getId(handed, consent, undefined, handle.view));
   }
 
   const id = isPlainObject(response) ? response.id : undefined;
   const callback = isPlainObject(response) && typeof response.callback === 'function' ? response.callback : undefined;
   if (handle.managed) {
-    submodule.idObj = id ? submodule.submodule.decode(id, submodule.config) : undefined;
+    submodule.idObj = id ? handedToSubmodule(submodule, [submodule.config], ([handed]) => submodule.submodule.decode(id, handed)) : undefined;
   } else {
     if (id) {
       // A getId/extendId result assumed to be valid user id data, which should be saved to users local storage or cookies
@@ -814,7 +835,7 @@ function populateSubmoduleId(submodule: SubmoduleContainer<UserIdProvider>, prio
     }
     if (storedId) {
       // cache decoded value (this is copied to every adUnit bid)
-      submodule.idObj = submodule.submodule.decode(storedId, submodule.config);
+      submodule.idObj = handedToSubmodule(submodule, [submodule.config], ([handed]) => submodule.submodule.decode(storedId, handed));
     }
   }
   submodule.callback = callback;
@@ -824,7 +845,7 @@ function populateSubmoduleId(submodule: SubmoduleContainer<UserIdProvider>, prio
 }
 
 function updatePPID(priorityMaps) {
-  const eids = getEids(priorityMaps.combined);
+  const eids = reads.versionOf(getEids(priorityMaps.combined)) || [];
   if (eids.length && ppidSource) {
     const ppid = getPPID(eids);
     if (ppid) {
@@ -1181,10 +1202,10 @@ export function init(config, { mkDelay = delay } = {}) {
 
 export function resetUserIds() {
   config.setConfig({ userSync: {} });
-  init(config);
+  init(reads.config);
 }
 
 // init config update listener to start the application
-init(config);
+init(reads.config);
 
 module('userId', attachIdSystem, { postInstallAllowed: true });

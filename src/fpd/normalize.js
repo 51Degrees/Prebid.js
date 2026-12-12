@@ -1,5 +1,6 @@
 import { deepEqual, deepSetValue, deepAccess, logWarn } from '../utils.js';
 import { hook } from '../hook.js';
+import { derivedTermsOf, labelDerived, termsOf } from '../tdlDerived.js';
 
 export const normalizeFPD = hook('sync', function(ortb2Fragments) {
   [
@@ -64,6 +65,18 @@ export function makeNormalizer(preferred, fallback, dest) {
     }
     if ((prefData ?? fallbackData) != null) {
       deepSetValue(ortb2, dest, prefData ?? fallbackData);
+      // A value moved out of an element that names terms keeps them, as those of
+      // the element it now sits in can differ.
+      const from = prefData != null ? preferred : fallback;
+      if (from !== dest) {
+        const fromPath = from.split('.');
+        const fromKey = fromPath.pop();
+        const destPath = dest.split('.');
+        const destKey = destPath.pop();
+        const elements = fromPath.map((_, i) => deepAccess(ortb2, fromPath.slice(0, i + 1).join('.')));
+        const terms = [...elements.flatMap((node) => termsOf(node)), ...derivedTermsOf(elements[elements.length - 1], fromKey)];
+        labelDerived(destPath.length > 0 ? deepAccess(ortb2, destPath.join('.')) : ortb2, destKey, terms);
+      }
     }
     const ignoredTarget = deepAccess(ortb2, delTarget);
     if (ignoredTarget != null && typeof ignoredTarget === 'object') {

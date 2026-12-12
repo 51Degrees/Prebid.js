@@ -18,6 +18,7 @@ import {
   mergeDeep
 } from './utils.js';
 import { DEBUG_MODE } from './constants.js';
+import { assignLabels, termsOf } from './tdlDerived.js';
 import type { UserSyncConfig } from "./userSync.ts";
 import type { DeepPartial, DeepProperty, DeepPropertyName, TypeOfDeepProperty } from "./types/objects.d.ts";
 import type { BidderCode } from "./types/common.d.ts";
@@ -579,7 +580,16 @@ export function newConfig() {
           const option = config.config[topic];
           const currentConfig = bidderConfig[bidder][topic];
           if (isPlainObject(option) && (currentConfig == null || isPlainObject(currentConfig))) {
-            const func = mergeFlag ? mergeDeep : Object.assign;
+            // A plain assignment would put the new element's terms in place of
+            // the current one's, so both are merged as mergeDeep merges them.
+            const func = mergeFlag ? mergeDeep : (target, ...sources) => {
+              const assigned = Object.assign(target, ...sources);
+              const terms = sources.flatMap((source) => termsOf(source));
+              if (terms.length > 0) {
+                assigned.ext = Object.assign({}, assigned.ext, { tdl: Array.from(new Set(terms)) });
+              }
+              return assignLabels(assigned, ...sources);
+            };
             bidderConfig[bidder][topic] = func({}, currentConfig || {}, option);
           } else {
             bidderConfig[bidder][topic] = option;

@@ -612,14 +612,29 @@ gulp.task(cleanCache);
 gulp.task(escapePostbidConfig);
 
 
+gulp.task('build-tdl-dictionary', function (done) {
+  // Builds the TDL Verify dictionary when a wrapper is built, and writes it to
+  // the precompiled copy the bundler reads, not the committed source. A build
+  // therefore ships fresh agreed pairs while the committed dictionary stays as it
+  // is. The no-headers cache period comes from `--tdlCacheSeconds` when given.
+  const options = {};
+  if (argv.tdlCacheSeconds != null) {
+    options.noHeaderCacheSeconds = Number(argv.tdlCacheSeconds);
+  }
+  // A rejected import or a rejected write both reach done as an error, so a
+  // build that cannot read the step ends rather than waiting for ever.
+  import('./metadata/tdlVerify.mjs')
+    .then(({writeTdlDictionaryTo}) => writeTdlDictionaryTo(helpers.getPrecompiledPath('src/tdlDictionary.js'), options))
+    .then(() => done(), done);
+});
 gulp.task('build-web-bundler-prod', gulp.series(buildManifest(false), makeWebpackPkg(makeManifestConfig(false)), gulp.parallel(buildManifestChecksums(false), buildOptionsInjector(false)), makeWebpackPkg(makeBundlerConfig(false))));
 gulp.task('build-web-bundler-dev', gulp.series(buildManifest(true), makeDevpackPkg(makeManifestConfig(true)), gulp.parallel(buildManifestChecksums(true), buildOptionsInjector(true)), makeDevpackPkg(makeBundlerConfig(true))));
 gulp.task('build-bundle-dev-no-precomp', gulp.series(makeDevpackPkg(standaloneConfig), makeDevpackPkg(), gulp.parallel('build-web-bundler-dev', gulpBundle.bind(null, true))));
-gulp.task('build-bundle-dev', gulp.series(precompile({dev: true}), 'build-bundle-dev-no-precomp'));
-gulp.task('build-bundle-prod', gulp.series(precompile(), makeWebpackPkg(standaloneConfig), makeWebpackPkg(), gulp.parallel('build-web-bundler-prod', gulpBundle.bind(null, false))));
+gulp.task('build-bundle-dev', gulp.series(precompile({dev: true}), 'build-tdl-dictionary', 'build-bundle-dev-no-precomp'));
+gulp.task('build-bundle-prod', gulp.series(precompile(), 'build-tdl-dictionary', makeWebpackPkg(standaloneConfig), makeWebpackPkg(), gulp.parallel('build-web-bundler-prod', gulpBundle.bind(null, false))));
 // build-bundle-verbose - prod bundle except names and comments are preserved. Use this to see the effects
 // of dead code elimination.
-gulp.task('build-bundle-verbose', gulp.series(precompile(), makeWebpackPkg(makeVerbose(standaloneConfig)), makeWebpackPkg(makeVerbose()), gulpBundle.bind(null, false)));
+gulp.task('build-bundle-verbose', gulp.series(precompile(), 'build-tdl-dictionary', makeWebpackPkg(makeVerbose(standaloneConfig)), makeWebpackPkg(makeVerbose()), gulpBundle.bind(null, false)));
 
 // public tasks (dependencies are needed for each task since they can be ran on their own)
 gulp.task('update-browserslist', execaTask('npx update-browserslist-db@latest'));
@@ -699,7 +714,15 @@ gulp.task('compile-metadata', function (done) {
     compile(argv.fetch ?? true).then(() => done(), done);
   });
 });
-gulp.task('update-metadata', gulp.series('build', 'extract-metadata', 'compile-metadata'));
+gulp.task('update-tdl-verify', function (done) {
+  // The TDL Verify release step: read the party lists and commit the dictionary
+  // of agreed pairs the build inlines into the tdlControl module. It needs no
+  // bundle or browser, and writes a module source file, not module metadata.
+  import('./metadata/tdlVerify.mjs').then(({writeTdlDictionary}) => {
+    writeTdlDictionary().then(() => done(), done);
+  });
+});
+gulp.task('update-metadata', gulp.series('build', 'extract-metadata', 'compile-metadata', 'update-tdl-verify'));
 module.exports = nodeBundle;
 
 gulp.task('validate-names', function (done) {

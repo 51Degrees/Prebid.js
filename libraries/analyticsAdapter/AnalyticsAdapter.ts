@@ -1,11 +1,94 @@
 import { EVENTS } from '../../src/constants.js';
 import { noCredsAjax as ajax } from '../../src/ajax.js';
-import { logError, logMessage } from '../../src/utils.js';
+import { deepClone, isPlainObject, logError, logMessage } from '../../src/utils.js';
 import * as events from '../../src/events.js';
 import { config } from '../../src/config.js';
+import { tdlScope } from '../../src/tdlScope.js';
+import { carryLabels } from '../../src/tdlDerived.js';
+import { recordCopy } from '../../src/tdlLiveView.js';
+import { MODULE_TYPE_ANALYTICS } from '../../src/activities/modules.js';
+
+// A deep copy of an adapter's version of an event, as it is when the event is
+// handed over, so what core or another module writes to the payload later
+// doesn't reach an adapter that keeps it. It is core's deepClone, which copies
+// lists and the enumerable properties of objects and keeps the terms of
+// derived values, with the properties a version holds that aren't enumerable,
+// such as a bid's userIdAsEids, put back as they read now. `value` holds the
+// payload and its labels, and each list and object of the copy down to
+// RECORDED_LEVELS below the payload is recorded against core's, so core maps
+// a copy the adapter hands back, such as a bid to triggerBilling, to its own
+// object. Where the adapter already holds a live view of a list or object at
+// those levels, as one its hook was handed, it gets that view in place of a
+// copy, so it finds the object it keyed on again.
+function copyAtHandOff(value, heldViewOf: (data: any) => any = () => undefined) {
+  const copied = deepClone(value);
+  completeCopy(value, copied, new Set(), -1, heldViewOf);
+  return copied;
+}
+
+// How many levels below an event's payload the copy's lists and objects are
+// recorded: the payload's own properties or items, and theirs, so a bid that
+// is the payload, a property of it or an item of one of its lists maps back.
+const RECORDED_LEVELS = 2;
+
+// Completes the copy `to` of `from`, and gives what goes in its place, which
+// is the adapter's held view of `from` where it has one and `to` otherwise.
+function completeCopy(from, to, seen, level, heldViewOf) {
+  if (from == null || typeof from !== 'object' || to == null || typeof to !== 'object') {
+    return to;
+  }
+  if (level >= 0 && level <= RECORDED_LEVELS) {
+    const held = heldViewOf(from);
+    if (held !== undefined) {
+      return held;
+    }
+  }
+  if (seen.has(from)) {
+    return to;
+  }
+  seen.add(from);
+  const complete = (item, key) => {
+    const put = completeCopy(item, to[key], seen, level + 1, heldViewOf);
+    if (put !== to[key]) {
+      to[key] = put;
+    }
+  };
+  if (Array.isArray(from)) {
+    if (level <= RECORDED_LEVELS) {
+      recordCopy(to, from);
+    }
+    from.forEach(complete);
+    return to;
+  }
+  if (!isPlainObject(from)) {
+    return to;
+  }
+  if (level <= RECORDED_LEVELS) {
+    recordCopy(to, from);
+  }
+  const keys = Object.keys(from);
+  const names = Object.getOwnPropertyNames(from);
+  if (names.length !== keys.length) {
+    names.forEach((key) => {
+      if (Object.getOwnPropertyDescriptor(from, key).enumerable) {
+        return;
+      }
+      let item;
+      try {
+        item = from[key];
+      } catch (e) {
+        return;
+      }
+      Object.defineProperty(to, key, { value: deepClone(item), enumerable: false, writable: true, configurable: true });
+    });
+  }
+  keys.forEach((key) => complete(from[key], key));
+  return to;
+}
 
 export const _internal = {
-  ajax
+  ajax,
+  copyAtHandOff,
 };
 const ENDPOINT = 'endpoint';
 const BUNDLE = 'bundle';
@@ -30,7 +113,13 @@ export function setLabels(internalLabels) {
   allLabels = combineLabels();
 };
 
-const combineLabels = () => Object.values(labels).reduce((acc, curr) => ({ ...acc, ...curr }), {});
+// A label made from labeled data carries its terms into the combined labels.
+const combineLabels = () => Object.values(labels).reduce((acc, curr) => {
+  const combined = { ...acc, ...curr };
+  carryLabels(acc, combined);
+  carryLabels(curr, combined);
+  return combined;
+}, {});
 
 export const DEFAULT_INCLUDE_EVENTS = Object.values(EVENTS)
   .filter(ev => ev !== EVENTS.AUCTION_DEBUG);
@@ -154,6 +243,7 @@ export default function AnalyticsAdapter<PROVIDER extends AnalyticsProvider>(opt
 
   const queue = [];
   let handlers;
+  let reads;
   let enabled = false;
   let sampled = true;
   let provider: PROVIDER;
@@ -234,25 +324,85 @@ export default function AnalyticsAdapter<PROVIDER extends AnalyticsProvider>(opt
     }
   }
 
-  function _callEndpoint({ eventType, args, callback }) {
-    _internal.ajax(url, callback, JSON.stringify({ eventType, args, labels: allLabels }));
+  function _callEndpoint({ eventType, args, callback, labels = allLabels }) {
+    _internal.ajax(url, callback, JSON.stringify({ eventType, args, labels }));
+  }
+
+  // The code the adapter is a receiver under for the TDL control. It is the
+  // provider the page enabled the adapter as, which is also the code activity
+  // controls see, or else the code the adapter was registered under. The pair
+  // in the dictionary is therefore with the name the page enables, as it is for
+  // a bidder code. An adapter with neither is not listed for anything, and the
+  // empty code matches no entry of the dictionary.
+  function receiverName(adapter: { code?: string }) {
+    return provider ?? adapter.code ?? '';
+  }
+
+  // The adapter's own reads of the events and of what core hands it, each
+  // giving the adapter's version under the code it is a receiver under.
+  function readsOf(adapter) {
+    reads = reads || tdlScope(MODULE_TYPE_ANALYTICS, () => receiverName(adapter));
+    return reads;
+  }
+
+  // The adapter's group's version of the payload, without the elements that
+  // name terms it may not have, and of the labels, as some are made from
+  // labeled data. Adapters that may have the same elements share one version,
+  // built once for the event. A payload that is itself such an element is not
+  // handed over at all.
+  function versionsOf(adapter, args): { skip?: boolean; labels?: Record<string, unknown>; args?: any } {
+    let seen = readsOf(adapter).versionOf(args);
+    if (seen === undefined && args !== undefined) {
+      return { skip: true };
+    }
+    const ownLabels = readsOf(adapter).versionOf(allLabels) ?? {};
+    if (Object.keys(ownLabels).length > 0) {
+      const version = seen;
+      seen = {
+        [LABELS_KEY]: ownLabels,
+        ...seen,
+      };
+      recordCopy(seen, version);
+    }
+    return { labels: ownLabels, args: seen };
   }
 
   function _enqueue({ eventType, args, sequence }) {
     if (sequence != null && (lastQueuedEvent == null || sequence > lastQueuedEvent)) {
       lastQueuedEvent = sequence;
     }
-    queue.push(() => {
-      if (Object.keys(allLabels || []).length > 0) {
-        args = {
-          [LABELS_KEY]: allLabels,
-          ...args,
-        };
+    // The adapter is handed a copy of its version taken now, as the event is
+    // handed over, which shares no list or plain object with core, except a
+    // live view the adapter already holds (copyAtHandOff). That holds
+    // even where nothing in the event is withheld from the adapter, as a
+    // labeled element may be written into the payload later.
+    // Where the version or its copy can't be taken, as for a payload that refers
+    // back to itself, the adapter isn't handed the event, and an error is logged.
+    let handed = null;
+    try {
+      handed = versionsOf(this, args);
+      if (handed != null && !handed.skip) {
+        // Where labels are set, the payload is wrapped in an object of the
+        // adapter's own, which is copied, as it is no object of core's.
+        const wrapper = Object.keys(handed.labels).length > 0 ? handed.args : undefined;
+        const reads = readsOf(this);
+        const copied = copyAtHandOff({ labels: handed.labels, args: handed.args }, (data) => data === wrapper ? undefined : reads.heldViewOf(data));
+        handed.labels = copied.labels;
+        handed.args = copied.args;
       }
+    } catch (e) {
+      logError(`${provider} analytics: ${eventType} not handed over, as its copy could not be taken`, e);
+      return;
+    }
+    queue.push(() => {
       if (lastTrackedEvent == null || sequence > lastTrackedEvent) {
         lastTrackedEvent = sequence;
       }
-      this.track({ eventType, labels: allLabels, args });
+      const { skip, labels: ownLabels, args: seen } = handed;
+      if (skip) {
+        return;
+      }
+      this.track({ eventType, labels: ownLabels, args: seen });
     });
     emptyQueue();
   }
@@ -267,6 +417,7 @@ export default function AnalyticsAdapter<PROVIDER extends AnalyticsProvider>(opt
     }
 
     if (sampled) {
+      readsOf(this);
       const trackedEvents: Set<keyof events.Events> = (() => {
         const { includeEvents = DEFAULT_INCLUDE_EVENTS, excludeEvents = [] } = (config || {});
         return new Set(
@@ -277,7 +428,7 @@ export default function AnalyticsAdapter<PROVIDER extends AnalyticsProvider>(opt
       })();
 
       // first send all events fired before enableAnalytics called
-      events.getEvents()
+      reads.events.getEvents()
         .filter(({ sequence }) => lastTrackedEvent == null || sequence > lastTrackedEvent)
         .forEach(event => {
           if (!event || !trackedEvents.has(event.eventType)) {
@@ -298,7 +449,7 @@ export default function AnalyticsAdapter<PROVIDER extends AnalyticsProvider>(opt
                 this.enqueue({ eventType, args, sequence });
               }
             };
-            events.listen(ev, handler);
+            reads.events.listen(ev, handler);
             return [ev, handler];
           })
       );
@@ -334,7 +485,7 @@ export default function AnalyticsAdapter<PROVIDER extends AnalyticsProvider>(opt
 
   function _disable() {
     Object.entries(handlers || {}).forEach(([event, handler]: any) => {
-      events.off(event, handler);
+      reads.events.off(event, handler);
     });
     if (pageHideListener != null) {
       window.removeEventListener('pagehide', pageHideListener);

@@ -35,6 +35,9 @@ import { loadSession } from './debugging.js';
 import { initDevtoolsMcp } from './devtoolsMcp.js';
 import { storageCallbacks } from './storageManager.js';
 import adapterManager, { type AliasBidderOptions, type BidRequest, getS2SBidderSet } from './adapterManager.js';
+// Puts the terms document rule in force at load, so it covers every build.
+import './tdlControl.js';
+import { assignLabels, labelDerived, termsAt, termsOf, termsWithin } from './tdlDerived.js';
 import { BID_STATUS, EVENTS, NATIVE_KEYS } from './constants.js';
 import type { Event, EventHandler, EventIDs } from "./events.js";
 import * as events from './events.js';
@@ -114,6 +117,12 @@ pbjsInstance.adUnits = pbjsInstance.adUnits || [];
 pbjsInstance.pageViewIdPerBidder = pbjsInstance.pageViewIdPerBidder || new Map<string | null, string>();
 
 // synchronize fields between mediaTypes[mediaType] and ortb2Imp[mediaType]
+// The terms an ad unit's ortb2Imp names for `mediaType`, which a field core
+// copies from it into the ad unit's mediaTypes carries.
+function ortbTerms(adUnit, mediaType: string) {
+  return [...termsOf(adUnit?.ortb2Imp), ...termsOf(adUnit?.ortb2Imp?.[mediaType])];
+}
+
 export function syncOrtb2(adUnit, mediaType) {
   const ortb2Imp = deepAccess(adUnit, `ortb2Imp.${mediaType}`);
   const mediaTypes = deepAccess(adUnit, `mediaTypes.${mediaType}`);
@@ -140,11 +149,15 @@ export function syncOrtb2(adUnit, mediaType) {
       // omitting the params if it's not defined on either of sides
     } else if (mediaTypesFieldValue === undefined) {
       deepSetValue(adUnit, `mediaTypes.${mediaType}.${key}`, ortbFieldValue);
+      labelDerived(adUnit.mediaTypes[mediaType], key, ortbTerms(adUnit, mediaType));
     } else if (ortbFieldValue === undefined) {
       deepSetValue(adUnit, `ortb2Imp.${mediaType}.${key}`, mediaTypesFieldValue);
+      // A field the media types carry terms for keeps them in ortb2Imp.
+      labelDerived(adUnit.ortb2Imp[mediaType], key, termsAt(adUnit.mediaTypes[mediaType], key, false));
     } else if (!deepEqual(mediaTypesFieldValue, ortbFieldValue)) {
       logWarn(`adUnit ${adUnit.code}: specifies conflicting ortb2Imp.${mediaType}.${key} and mediaTypes.${mediaType}.${key}, the latter will be ignored`, adUnit);
       deepSetValue(adUnit, `mediaTypes.${mediaType}.${key}`, ortbFieldValue);
+      labelDerived(adUnit.mediaTypes[mediaType], key, ortbTerms(adUnit, mediaType));
     }
   });
 }
@@ -157,6 +170,9 @@ function validateBannerMediaType(adUnit: AdUnit) {
   let formatSizes;
   if (format != null) {
     deepSetValue(validatedAdUnit, 'ortb2Imp.banner.format', format);
+    if (adUnit.ortb2Imp?.banner?.format == null) {
+      labelDerived(validatedAdUnit.ortb2Imp.banner, 'format', termsAt(banner, 'format', false));
+    }
     banner.format = format;
     try {
       formatSizes = format
@@ -177,14 +193,31 @@ function validateBannerMediaType(adUnit: AdUnit) {
   }
   const sizes = formatSizes ?? bannerSizes ?? [];
   const expdir = adUnit.ortb2Imp?.banner?.expdir ?? banner.expdir;
+  // A value taken from ortb2Imp.banner carries the terms it names, and sizes
+  // taken from a format carry those of each of its items too.
+  const terms = ortbTerms(adUnit, 'banner');
+  const sizesTerms = [...(adUnit.ortb2Imp?.banner?.format != null ? terms : []), ...termsWithin(format)];
+  if (adUnit.ortb2Imp?.banner?.format != null) {
+    labelDerived(banner, 'format', terms);
+  }
   if (expdir != null) {
-    banner.expdir = expdir;
     deepSetValue(validatedAdUnit, 'ortb2Imp.banner.expdir', expdir);
+    if (adUnit.ortb2Imp?.banner?.expdir == null) {
+      labelDerived(validatedAdUnit.ortb2Imp.banner, 'expdir', termsAt(banner, 'expdir', false));
+    }
+    banner.expdir = expdir;
+    if (adUnit.ortb2Imp?.banner?.expdir != null) {
+      labelDerived(banner, 'expdir', terms);
+    }
   }
   if (sizes.length > 0) {
     banner.sizes = sizes;
     // Deprecation Warning: This property will be deprecated in next release in favor of adUnit.mediaTypes.banner.sizes
     validatedAdUnit.sizes = sizes;
+    if (formatSizes != null) {
+      labelDerived(banner, 'sizes', sizesTerms);
+      labelDerived(validatedAdUnit, 'sizes', sizesTerms);
+    }
   } else {
     logError('Detected a mediaTypes.banner object without a proper sizes field.  Please ensure the sizes are listed like: [[300, 250], ...].  Removing invalid mediaTypes.banner object from request.');
     delete validatedAdUnit.mediaTypes.banner;
@@ -215,6 +248,8 @@ function validateVideoMediaType(adUnit: AdUnit) {
       video.playerSize = videoSizes;
       // Deprecation Warning: This property will be deprecated in next release in favor of adUnit.mediaTypes.video.playerSize
       validatedAdUnit.sizes = videoSizes;
+      // Sizes from video media types that carry terms keep them.
+      labelDerived(validatedAdUnit, 'sizes', termsAt(video, 'playerSize', false));
     } else {
       logError('Detected incorrect configuration of mediaTypes.video.playerSize.  Please specify only one set of dimensions in a format like: [[640, 480]]. Removing invalid mediaTypes.video.playerSize property from request.');
       delete validatedAdUnit.mediaTypes.video.playerSize;
@@ -401,7 +436,7 @@ export const checkAdUnitSetup = hook('sync', function (adUnits: AdUnitDefinition
 
     if (!validatedBanner && !validatedVideo && !validatedNative && !validatedAudio) return;
 
-    const validatedAdUnit = Object.assign({}, validatedBanner, validatedVideo, validatedNative, validatedAudio);
+    const validatedAdUnit = assignLabels(Object.assign({}, validatedBanner, validatedVideo, validatedNative, validatedAudio), validatedBanner, validatedVideo, validatedNative, validatedAudio);
 
     validatedAdUnits.push(validatedAdUnit);
   });
@@ -922,12 +957,22 @@ export const startAuction = hook('async', function ({ bidsBackHandler, timeout: 
     logMessage('No adUnits configured. No bids requested.');
     auctionDone();
   } else {
+    // A tid taken from an ortb2Imp carries the terms it names.
+    const tidTerms = {};
+    adUnits.forEach(au => {
+      if (au.ortb2Imp?.ext?.tid && !tidTerms.hasOwnProperty(au.code)) {
+        tidTerms[au.code] = [...termsOf(au.ortb2Imp), ...termsOf(au.ortb2Imp.ext)];
+      }
+    });
     adUnits.forEach(au => {
       const tid = au.ortb2Imp?.ext?.tid || tids[au.code] || generateUUID();
       if (!tids.hasOwnProperty(au.code)) {
         tids[au.code] = tid;
       }
       au.transactionId = tid;
+      if (tid === au.ortb2Imp?.ext?.tid || tid === tids[au.code]) {
+        labelDerived(au, 'transactionId', tidTerms[au.code] || []);
+      }
     });
     const auction = auctionManager.createAuction({
       adUnits,

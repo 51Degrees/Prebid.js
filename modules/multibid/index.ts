@@ -11,6 +11,7 @@ import { auctionStore } from '../../libraries/weakStore/weakStore.js';
 import { getHighestCpmBidsFromBidPool, sortByDealAndPriceBucketOrDesirability } from '../../src/targeting.js';
 import { PBS, registerOrtbProcessor, REQUEST } from '../../src/pbjsORTB.js';
 import { timedBidResponseHook } from '../../src/utils/perfMetrics.js';
+import { clearDerived, derivedTermsOf, labelDerived } from '../../src/tdlDerived.js';
 import type { BidderCode } from "../../src/types/common.d.ts";
 import {
   highestDesirabilityFirst,
@@ -220,15 +221,21 @@ export function targetBidPoolHook(fn, bidsReceived, winReducer, adUnitBidLimit =
       // Get bids and group by property originalBidder
       const bidsByBidderName = groupBy(buckets[slotId], 'originalBidder');
       const adjustedBids = [].concat(...Object.keys(bidsByBidderName).map(key => {
+        // The rank of a bid is found by comparing the prices of every bid of its
+        // bidder, so a code made from it carries the terms of those prices.
+        const rankTerms = bidsByBidderName[key].flatMap((bid) => [...derivedTermsOf(bid, 'cpm'), ...derivedTermsOf(bid, 'desirability')]);
         // Reset all bidderCodes to original bidder values and sort by CPM
         return bidsByBidderName[key].sort((bidA, bidB) => {
           if (bidA.originalBidder && bidA.originalBidder !== bidA.bidderCode) bidA.bidderCode = bidA.originalBidder;
           if (bidA.originalBidder && bidB.originalBidder !== bidB.bidderCode) bidB.bidderCode = bidB.originalBidder;
           return winSorter(bidA, bidB);
         }).map((bid, index) => {
+          // A bid's own code is no rank.
+          if (bid.originalBidder && bid.bidderCode === bid.originalBidder) clearDerived(bid, 'bidderCode');
           // For each bid (post CPM sort), set dynamic bidderCode using prefix and index if less than maxbid amount
           if (deepAccess(multiConfig, `${bid.bidderCode}.prefix`) && index !== 0 && index < multiConfig[bid.bidderCode].maxbids) {
             bid.bidderCode = multiConfig[bid.bidderCode].prefix + (index + 1);
+            labelDerived(bid, 'bidderCode', rankTerms);
           }
 
           return bid;

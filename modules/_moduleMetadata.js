@@ -33,15 +33,22 @@ function formatGvlid(gvlid) {
   return gvlid === VENDORLESS_GVLID ? null : gvlid;
 }
 
-function bidderMetadata() {
+// The party's primary organization domain, as its spec names it beside its
+// gvlid, or null where it names none. The release step for TDL Verify checks it.
+function formatDomain(domain) {
+  return domain ?? null;
+}
+
+export function bidderMetadata(bidderRegistry = adapterManager.bidderRegistry) {
   return Object.fromEntries(
-    Object.entries(adapterManager.bidderRegistry).map(([bidder, adapter]) => {
+    Object.entries(bidderRegistry).map(([bidder, adapter]) => {
       const spec = adapter.getSpec?.() ?? {};
       return [
         bidder,
         {
           aliasOf: adapterManager.aliasRegistry.hasOwnProperty(bidder) ? adapterManager.aliasRegistry[bidder] : null,
           gvlid: formatGvlid(GDPR_GVLIDS.get(bidder).modules?.[MODULE_TYPE_BIDDER] ?? null),
+          domain: formatDomain(spec.domain),
           disclosureURL: spec.disclosureURL ?? null
         }
       ];
@@ -49,14 +56,15 @@ function bidderMetadata() {
   );
 }
 
-function rtdMetadata() {
+export function rtdMetadata(registry = moduleRegistry[MODULE_TYPE_RTD]) {
   return Object.fromEntries(
-    Object.entries(moduleRegistry[MODULE_TYPE_RTD])
+    Object.entries(registry)
       .map(([provider, module]) => {
         return [
           provider,
           {
             gvlid: formatGvlid(GDPR_GVLIDS.get(provider).modules?.[MODULE_TYPE_RTD] ?? null),
+            domain: formatDomain(module.domain),
             disclosureURL: module.disclosureURL ?? null,
           }
         ];
@@ -64,9 +72,9 @@ function rtdMetadata() {
   );
 }
 
-function uidMetadata() {
+export function uidMetadata(registry = moduleRegistry[MODULE_TYPE_UID]) {
   return Object.fromEntries(
-    Object.entries(moduleRegistry[MODULE_TYPE_UID])
+    Object.entries(registry)
       .flatMap(([provider, module]) => {
         return [provider, module.aliasName]
           .filter(name => name != null)
@@ -74,6 +82,7 @@ function uidMetadata() {
             name,
             {
               gvlid: formatGvlid(GDPR_GVLIDS.get(provider).modules?.[MODULE_TYPE_UID] ?? null),
+              domain: formatDomain(module.domain),
               disclosureURL: module.disclosureURL ?? null,
               aliasOf: name !== provider ? provider : null
             }]
@@ -82,14 +91,15 @@ function uidMetadata() {
   );
 }
 
-function analyticsMetadata() {
+export function analyticsMetadata(analyticsRegistry = adapterManager.analyticsRegistry) {
   return Object.fromEntries(
-    Object.entries(adapterManager.analyticsRegistry)
-      .map(([provider, { gvlid, adapter }]) => {
+    Object.entries(analyticsRegistry)
+      .map(([provider, { domain, adapter }]) => {
         return [
           provider,
           {
             gvlid: formatGvlid(GDPR_GVLIDS.get(provider).modules?.[MODULE_TYPE_ANALYTICS] ?? null),
+            domain: formatDomain(domain ?? adapter.domain),
             disclosureURL: adapter.disclosureURL
           }
         ];

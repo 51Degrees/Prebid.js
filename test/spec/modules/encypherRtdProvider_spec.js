@@ -261,6 +261,12 @@ function prepareAuction(auction) {
   return isolatedAuction;
 }
 
+// A hook may be handed a proxy over core's auction, which structuredClone can't
+// copy. The auction holds only plain data, so a JSON copy keeps all it compares.
+function plainCopy(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
 // far beyond real WebCrypto latency (hundreds of ms on a loaded runner); deadline tests use fake timers instead
 const REAL_TIMER_BUDGET = 10000;
 
@@ -424,7 +430,7 @@ describeSecureContext('encypherRtdProvider decision-network v1', () => {
     addCanonical(STORY_URL, cleanups);
     const auction = prepareAuction(makeAuction());
     const consent = consentWithGpp(gpp);
-    const originalAuction = structuredClone(auction);
+    const originalAuction = plainCopy(auction);
     const originalConsent = structuredClone(consent);
     const run = beginAuction({ telemetry: true }, auction, consent, false);
 
@@ -506,7 +512,7 @@ describeSecureContext('encypherRtdProvider decision-network v1', () => {
     it('blocks all work and callbacks once when ' + testCase.name, async () => {
       addCanonical(STORY_URL, cleanups);
       const auction = prepareAuction(makeAuction());
-      const original = structuredClone(auction);
+      const original = plainCopy(auction);
       const run = beginAuction({ telemetry: true }, auction, testCase.consent, false);
 
       await run.completion;
@@ -653,7 +659,7 @@ describeSecureContext('encypherRtdProvider decision-network v1', () => {
     try {
       addCanonical(STORY_URL, cleanups);
       const auction = prepareAuction(makeAuction());
-      const original = structuredClone(auction);
+      const original = plainCopy(auction);
       const consent = { coppa: false, gdpr: null, usp: null, gpp: null };
       const run = beginAuction({ telemetry: true }, auction, consent, false);
 
@@ -813,7 +819,7 @@ describeSecureContext('encypherRtdProvider decision-network v1', () => {
 
   it('does no work when RTD core supplies no auction budget', () => {
     const auction = prepareAuction(makeAuction());
-    const original = structuredClone(auction);
+    const original = plainCopy(auction);
     let callbackCount = 0;
     encypherSubmodule.getBidRequestData(auction, () => {
       callbackCount += 1;
@@ -1574,8 +1580,6 @@ describeSecureContext('encypherRtdProvider decision-network v1', () => {
       init: () => true,
       getBidRequestData(auction, callback) {
         captures[name] = {
-          units: auction.adUnits,
-          unit: auction.adUnits[0],
           ext: auction.adUnits[0].ortb2Imp.ext,
         };
         callbacks[name] = callback;
@@ -1623,10 +1627,17 @@ describeSecureContext('encypherRtdProvider decision-network v1', () => {
       callbacks[before.name]();
       callbacks[after.name]();
       const actualAdUnits = await actualAuctionStarted;
-      [before.name, after.name].forEach(name => {
-        assert.strictEqual(request.adUnits, captures[name].units);
-        assert.strictEqual(request.adUnits[0], captures[name].unit);
-        assert.strictEqual(request.adUnits[0].ortb2Imp.ext, captures[name].ext);
+      // A sibling may be handed a proxy over the auction's ad units, not the
+      // array itself. So check that both siblings' writes reached the auction's
+      // own ad unit and that each sibling reads them, not which object it held.
+      const requestExt = request.adUnits[0].ortb2Imp.ext;
+      assert.deepStrictEqual(requestExt.data, {
+        sibling_before: { score: 7 },
+        sibling_after: { score: 9 },
+      });
+      [requestExt, captures[before.name].ext, captures[after.name].ext].forEach(ext => {
+        assert.strictEqual(ext.before_marker, 'preserved');
+        assert.strictEqual(ext.after_marker, 'preserved');
       });
       assert.deepStrictEqual(actualAdUnits[0].ortb2Imp.ext.c2pa, STORY_SIGNAL);
       assert.deepStrictEqual(actualAdUnits[0].ortb2Imp.ext.data, {

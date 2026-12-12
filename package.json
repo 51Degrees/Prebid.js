@@ -51,6 +51,7 @@
   "sideEffects": [
     "dist/src/prebid.js",
     "dist/src/prebid.public.js",
+    "dist/src/src/tdlControl.js",
     "dist/src/public/**/*.js",
     "dist/src/modules/**/*.js",
     "dist/src/metadata/**/*.js"

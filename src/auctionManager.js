@@ -32,6 +32,7 @@ import { AuctionIndex } from './auctionIndex.js';
 import { BID_STATUS, EVENTS, JSON_MAPPING } from './constants.js';
 import * as events from './events.js';
 import { useMetrics } from './utils/perfMetrics.js';
+import { coreObjectOf } from './tdlLiveView.js';
 import { ttlCollection } from './utils/ttlCollection.js';
 import { getEffectiveMinBidCacheTTL, getMinBidCacheTTL, onMinBidCacheTTLChange } from './bidTTL.js';
 
@@ -107,7 +108,10 @@ export function newAuctionManager() {
     }
   });
 
-  auctionManager.addWinningBid = function(bid) {
+  auctionManager.addWinningBid = function(given) {
+    // A module's view of a bid, as instreamTracking hands back the bid
+    // it kept, or an analytics adapter's copy of it, is added as core's bid.
+    const bid = coreObjectOf(given);
     const metrics = useMetrics(bid.metrics);
     metrics.checkpoint('bidWon');
     metrics.timeBetween('auctionEnd', 'bidWon', 'adserver.pending');

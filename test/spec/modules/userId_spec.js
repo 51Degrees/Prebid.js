@@ -35,6 +35,7 @@ import { requestBids, startAuction } from 'src/prebid.js';
 import { hook } from '../../../src/hook.js';
 import { mockGdprConsent } from '../../helpers/consentData.js';
 import { getPPID } from '../../../src/adserver.js';
+import { tdlControl } from '../../../src/tdlControl.js';
 import { uninstall as uninstallTcfControl } from 'modules/tcfControl.js';
 import { allConsent, GDPR_ACPIDS, GDPR_GVLIDS, gdprDataHandler } from '../../../src/consentHandler.js';
 import { MODULE_TYPE_UID } from '../../../src/activities/modules.js';
@@ -1712,6 +1713,44 @@ describe('User ID', function () {
       });
       return getGlobal().refreshUserIds().then(() => {
         expect(getPPID()).to.eql(id);
+      });
+    });
+
+    describe('PPID in the module\'s own version of the user IDs', () => {
+      const id = 'thishastobelongerthan32characters';
+      // withholds the pubcid.org user ID from the module's own version
+      function withholdPubcid(versionFor) {
+        return versionFor.callsFake((type, name, data) => type === 'prebid' && name === 'userId' && Array.isArray(data)
+          ? data.filter(eid => eid.source !== 'pubcid.org')
+          : data);
+      }
+      function setUp() {
+        init(config);
+        setSubmoduleRegistry([sharedIdSystemSubmodule]);
+        config.setConfig({
+          userSync: {
+            ppid: 'pubcid.org',
+            userIds: [
+              { name: 'pubCommonId', value: { 'pubcid': id } },
+            ]
+          }
+        });
+      }
+
+      it('gives core no PPID from a user ID the module may not have', () => {
+        withholdPubcid(sandbox.stub(tdlControl, 'versionFor'));
+        setUp();
+        return getGlobal().refreshUserIds().then(() => {
+          expect(getPPID()).to.equal(undefined);
+        });
+      });
+
+      it('gives GPT no PPID from a user ID the module may not have', () => {
+        withholdPubcid(sandbox.stub(tdlControl, 'versionFor'));
+        setUp();
+        return expectImmediateBidHook(() => {}, { adUnits }).then(() => {
+          expect(window.googletag._ppid).to.equal(undefined);
+        });
       });
     });
 

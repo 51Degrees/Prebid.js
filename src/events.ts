@@ -6,6 +6,7 @@ import { EVENTS, EVENT_ID_PATHS } from './constants.js';
 import { ttlCollection } from './utils/ttlCollection.js';
 import { config } from './config.js';
 import { _setEventEmitter } from "./utils/logging.ts";
+import { coreObjectsIn } from './tdlLiveView.js';
 
 type CoreEvent = { [K in keyof typeof EVENTS]: typeof EVENTS[K] }[keyof typeof EVENTS];
 
@@ -162,7 +163,11 @@ const _public = (function () {
       listen(eventName, innerHandler, id);
     },
     emit: function <E extends Event>(eventName: E, ...args: Events[E]) {
-      _dispatch(eventName, args);
+      // A module that emits what it was handed as a view or an analytics
+      // adapter's copy, or a payload of its own holding one, emits core's
+      // object, as it does without the TDL rule, so every handler and the
+      // record of events get core's object.
+      _dispatch(eventName, args.map((arg) => coreObjectsIn(arg)) as Events[E]);
     },
     off: function<E extends Event>(eventName: E, handler: EventHandler<E>, id?: EventIDs[E]) {
       if (handler != null && HANDLERS.has(handler)) {

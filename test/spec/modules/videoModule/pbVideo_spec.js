@@ -4,7 +4,13 @@ import { PbVideo } from 'modules/videoModule/index.js';
 import { tracker, videoImpressionVerifierFactory } from 'modules/videoModule/videoImpressionVerifier.js';
 import * as utils from 'src/utils.js';
 import { EVENTS } from 'src/constants.js';
+import * as events from 'src/events.js';
+import { tdlScope } from 'src/tdlScope.js';
+import { tdlControl, tdlControlFactory } from 'src/tdlControl.js';
+import { MODULE_TYPE_PREBID } from 'src/activities/modules.js';
+import { doRender } from 'src/adRendering.js';
 import { auctionManager } from 'src/auctionManager.js';
+import { getGlobal } from 'src/prebidGlobal.js';
 import { stubAuctionIndex } from '../../../helpers/indexStub.js';
 
 let ortbVideoMock;
@@ -585,6 +591,98 @@ describe('Prebid Video', function () {
       adErrorCb(expectedAdEventPayload);
 
       expect(pbEvents.emit.called).to.be.false;
+    });
+  });
+
+  describe('auction end read through its TDL scope', function () {
+    const TERMS = 'https://m4ow.uk/mtm/2.txt';
+    let sandbox;
+
+    function useRule(paired) {
+      const rule = tdlControlFactory({
+        dictionary: { [TERMS]: { 'publisher.example': paired } },
+        pageDomain: () => 'publisher.example',
+        deny: () => ({}),
+        hostsForBidder: () => [],
+      });
+      sandbox.stub(tdlControl, 'versionFor').callsFake(rule.versionFor);
+    }
+
+    // The ad unit codes the module looks up a winning bid for, at the end of
+    // an auction where one video ad unit names terms.
+    function codesRendered() {
+      const getHighestCpmBids = sinon.stub().returns([]);
+      const pbGlobal = Object.assign({}, pbGlobalMock, { getHighestCpmBids });
+      let beforeBidRequest;
+      const requestBids = { before: (callback) => { beforeBidRequest = callback; } };
+      const getConfig = (key, callback) => (callback ? undefined : { providers: [] });
+      PbVideo(videoCoreMock, getConfig, pbGlobal, requestBids, pbEventsMock, videoEventsMock,
+        gamSubmoduleFactoryMock, videoImpressionVerifierFactoryMock, adQueueCoordinatorMock, bidTrackerMock,
+        tdlScope(MODULE_TYPE_PREBID, 'videoModule').events).init();
+      beforeBidRequest(() => {}, {});
+      events.emit(EVENTS.AUCTION_END, {
+        adUnits: [
+          { code: 'open', video: { divId: 'div1' } },
+          { code: 'closed', video: { divId: 'div1' }, tdl: [TERMS] },
+        ]
+      });
+      return getHighestCpmBids.args.map((args) => args[0]);
+    }
+
+    beforeEach(function () {
+      sandbox = sinon.createSandbox();
+    });
+
+    afterEach(function () {
+      sandbox.restore();
+    });
+
+    it('leaves out an ad unit that names terms it has not agreed', function () {
+      useRule([]);
+      expect(codesRendered()).to.eql(['open']);
+    });
+
+    it('renders an ad unit that names terms it has agreed', function () {
+      useRule(['prebid:videoModule']);
+      expect(codesRendered()).to.eql(['open', 'closed']);
+    });
+
+    it('takes bid adjustments as core holds the bid', function () {
+      pbVideoFactory();
+      sinon.assert.calledWith(pbEventsMock.on, EVENTS.BID_ADJUSTMENT);
+    });
+  });
+
+  describe('render hook', function () {
+    let sandbox, renderBid;
+
+    beforeEach(function () {
+      sandbox = sinon.createSandbox();
+      renderBid = sinon.spy();
+      sandbox.stub(getGlobal(), 'videoModule').value({ renderBid });
+      sandbox.stub(auctionManager.index, 'getAdUnit').returns({ video: { divId: 'div1' } });
+    });
+
+    afterEach(function () {
+      sandbox.restore();
+    });
+
+    it('hands the player its own version of the bid', function () {
+      const bidResponse = { mediaType: 'video', adUnitId: 'au', vastXml: '<VAST/>' };
+      const version = { mediaType: 'video', adUnitId: 'au' };
+      const versionFor = sandbox.stub(tdlControl, 'versionFor')
+        .callsFake((type, name, data) => data === bidResponse ? version : data);
+      doRender({ bidResponse, renderFn: sinon.spy(), resizeFn: sinon.spy(), doc: document });
+      sinon.assert.calledWith(versionFor, MODULE_TYPE_PREBID, 'videoModule', bidResponse);
+      sinon.assert.calledWith(renderBid, 'div1', version);
+    });
+
+    it('leaves to core a bid that is itself withheld from the module', function () {
+      const bidResponse = { mediaType: 'video', adUnitId: 'au' };
+      sandbox.stub(tdlControl, 'versionFor')
+        .callsFake((type, name, data) => data === bidResponse ? undefined : data);
+      doRender({ bidResponse, renderFn: sinon.spy(), resizeFn: sinon.spy(), doc: document });
+      sinon.assert.notCalled(renderBid);
     });
   });
 });

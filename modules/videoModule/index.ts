@@ -24,6 +24,8 @@ import { VIDEO } from '../../src/mediaTypes.js';
 import { auctionManager } from '../../src/auctionManager.js';
 import { doRender } from '../../src/adRendering.js';
 import { getHook } from '../../src/hook.js';
+import { tdlScope } from '../../src/tdlScope.js';
+import { MODULE_TYPE_PREBID } from '../../src/activities/modules.js';
 import { type VideoBid } from '../../src/bidfactory.js';
 import type { BidderCode, Size } from "../../src/types/common.d.ts";
 import type { ORTBImp, ORTBRequest } from "../../src/types/ortb/request.d.ts";
@@ -34,6 +36,10 @@ import { isRendererAllowed } from "../../src/utils/renderers.ts";
 import { videoBidRequiresRenderer } from "../../src/video.ts";
 
 const allVideoEvents = Object.keys(videoEvents).map(eventKey => videoEvents[eventKey]);
+
+// The bids it hands to the video players, and the ad units it reads, are its
+// own version of them.
+const reads = tdlScope(MODULE_TYPE_PREBID, 'videoModule');
 
 events.addEvents(allVideoEvents.concat(additionalEvents).map(getExternalVideoEventName) as any);
 
@@ -134,12 +140,15 @@ declare module '../../src/adUnits' {
  * This module adds User Video support to prebid.js
  * @module modules/videoModule
  */
-export function PbVideo(videoCore_, getConfig_, pbGlobal_, requestBids_, pbEvents_, videoEvents_, gamAdServerFactory_, videoImpressionVerifierFactory_, adQueueCoordinator_, bidTracker_) {
+export function PbVideo(videoCore_, getConfig_, pbGlobal_, requestBids_, pbEvents_, videoEvents_, gamAdServerFactory_, videoImpressionVerifierFactory_, adQueueCoordinator_, bidTracker_, auctionEvents_ = pbEvents_) {
   const videoCore = videoCore_;
   const getConfig = getConfig_;
   const pbGlobal = pbGlobal_;
   const requestBids = requestBids_;
   const pbEvents = pbEvents_;
+  // The auction end events, whose ad units go on to the video players and the
+  // ad server.
+  const auctionEvents = auctionEvents_;
   const videoEvents = videoEvents_;
   const gamAdServerFactory = gamAdServerFactory_;
   const adQueueCoordinator = adQueueCoordinator_;
@@ -181,6 +190,9 @@ export function PbVideo(videoCore_, getConfig_, pbGlobal_, requestBids_, pbEvent
 
     requestBids.before(beforeBidsRequested, 40);
 
+    // The bid is taken as core holds it, because the impression verifier writes
+    // its tracking into the bid's VAST, and a version of the bid would not keep
+    // that write.
     pbEvents.on(EVENTS.BID_ADJUSTMENT, function (bid) {
       getImpressionVerifier().trackBid(bid, auctionManager.index.getAdUnit(bid));
     });
@@ -224,7 +236,7 @@ export function PbVideo(videoCore_, getConfig_, pbGlobal_, requestBids_, pbEvent
 
     const bidsBackHandler = bidderRequest.bidsBackHandler;
     if (!bidsBackHandler || typeof bidsBackHandler !== 'function') {
-      pbEvents.on(EVENTS.AUCTION_END, auctionEnd);
+      auctionEvents.on(EVENTS.AUCTION_END, auctionEnd);
     }
 
     return nextFn.call(this, bidderRequest);
@@ -320,7 +332,7 @@ export function PbVideo(videoCore_, getConfig_, pbGlobal_, requestBids_, pbEvent
   }
 
   function auctionEnd(auctionResult) {
-    pbEvents.off(EVENTS.AUCTION_END, auctionEnd);
+    auctionEvents.off(EVENTS.AUCTION_END, auctionEnd);
     return Promise.all(
       auctionResult.adUnits
         .filter(au => au.video)
@@ -416,9 +428,13 @@ declare module '../../src/prebidGlobal' {
 
 function videoRenderHook(next, args) {
   if (args.bidResponse.mediaType === VIDEO) {
-    const adUnit = auctionManager.index.getAdUnit(args.bidResponse);
-    if (adUnit?.video) {
-      getGlobal().videoModule.renderBid(adUnit.video.divId, args.bidResponse);
+    // The bid goes to the video player, outside the bundle, so the player is
+    // handed this module's version of it. A bid that is itself an element the
+    // module may not have is left to core.
+    const bid = reads.versionOf(args.bidResponse);
+    const adUnit = reads.auctionManager.index.getAdUnit(args.bidResponse);
+    if (bid !== undefined && adUnit?.video) {
+      getGlobal().videoModule.renderBid(adUnit.video.divId, bid);
       next.bail();
       return;
     }
@@ -449,7 +465,7 @@ export function pbVideoFactory() {
   const videoCore = videoCoreFactory();
   const adQueueCoordinator = AdQueueCoordinator(videoCore, events);
   const pbGlobal = getGlobal();
-  const pbVideo = PbVideo(videoCore, config.getConfig, pbGlobal, getHook('requestBids'), events, allVideoEvents, gamSubmoduleFactory, videoImpressionVerifierFactory, adQueueCoordinator, tracker());
+  const pbVideo = PbVideo(videoCore, reads.config.getConfig, reads.pbjs, getHook('requestBids'), events, allVideoEvents, gamSubmoduleFactory, videoImpressionVerifierFactory, adQueueCoordinator, tracker(), reads.events);
   pbVideo.init();
   pbGlobal.videoModule = pbVideo;
   doRender.before(videoRenderHook);

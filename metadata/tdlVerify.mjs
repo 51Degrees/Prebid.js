@@ -1,0 +1,214 @@
+import { readdirSync, readFileSync, writeFileSync } from 'fs';
+import { join } from 'path';
+import { fileURLToPath } from 'url';
+import { buildDictionary, isDomainName, readIndex, readList } from '../libraries/tdlParties/tdlReader.js';
+import { DEFAULT_CACHE_SECONDS, createCachedFetch } from '../libraries/tdlParties/tdlCache.js';
+import { fileStore } from './tdlCacheStore.mjs';
+
+/**
+ * The release step for TDL Verify. It reads the party lists that TDL Verify
+ * defines and commits the dictionary of agreed pairs, which the build inlines
+ * into core. Core acts on the committed dictionary in the page and fetches
+ * nothing, so a list read here never reaches a visitor.
+ * https://github.com/jwrosewell/data-labels/blob/main/TDL-Verify.md
+ *
+ * The step reads each receiver's index to find the terms documents it supports,
+ * so which terms documents apply is a matter for the parties. The receivers are:
+ *  - each module that names its primary organization domain on its spec, beside
+ *    its gvlid, read from the compiled module metadata. A bidder is keyed by its
+ *    bidder code, an analytics adapter `analytics:<code>`, an RTD submodule
+ *    `rtd:<name>`, and a user ID submodule `userId:<name>`.
+ *  - SERVER_HOSTS: each Prebid Server host receiver code to the host's domain,
+ *    keyed `s2s:<host domain>`. They live here because a Prebid Server host has
+ *    no spec. It starts empty, because no host has published yet.
+ */
+
+export const SERVER_HOSTS = {};
+
+// The compiled module metadata, one file to a module, written by
+// `gulp compile-metadata`.
+const MODULES_DIR = new URL('./modules/', import.meta.url);
+
+// The receiver key prefix for each component type the metadata names. The types
+// are the MODULE_TYPE_* values in src/activities/modules.ts. A bidder keeps its
+// bidder code, so its prefix is empty. Other component types are not receivers.
+const KEY_PREFIX = {
+  bidder: '',
+  analytics: 'analytics:',
+  rtd: 'rtd:',
+  userId: 'userId:',
+};
+
+/**
+ * The receiver key for a component in the module metadata, or null where the
+ * component type is not a receiver.
+ *
+ * @param {string} componentType the component type, a MODULE_TYPE_* value
+ * @param {string} componentName the bidder code or module name
+ * @returns {string|null} the receiver key, or null
+ */
+export function receiverKey(componentType, componentName) {
+  if (!Object.prototype.hasOwnProperty.call(KEY_PREFIX, componentType)) {
+    return null;
+  }
+  return `${KEY_PREFIX[componentType]}${componentName}`;
+}
+
+/**
+ * Reads the components from every compiled module metadata file.
+ *
+ * @param {URL|string} [dir] the folder of module metadata files, as a URL or
+ *        a path
+ * @returns {Object[]} the components, in file name order
+ */
+export function readModuleComponents(dir = MODULES_DIR) {
+  const folder = dir instanceof URL ? fileURLToPath(dir) : dir;
+  return readdirSync(folder)
+    .filter((name) => name.endsWith('.json'))
+    .sort()
+    .flatMap((name) => {
+      const data = JSON.parse(readFileSync(join(folder, name), 'utf8'));
+      return Array.isArray(data.components) ? data.components : [];
+    });
+}
+
+/**
+ * Each receiver's domain from the module metadata, keyed by receiver key. A
+ * component with no domain is not a receiver. A domain that is not a domain
+ * name, or a second domain for a key that already has a different one, is
+ * ignored with a logged reason.
+ *
+ * @param {Object} options
+ * @param {Object[]} options.components the metadata components
+ * @param {{message:function, warn:function}} [options.log] where reasons go
+ * @returns {Object<string,string>} receiver key to its domain, in lower case
+ */
+export function receiverDomains({ components, log = consoleLog }) {
+  const domains = {};
+  components.forEach(({ componentType, componentName, domain }) => {
+    if (domain == null) {
+      return;
+    }
+    const key = receiverKey(componentType, componentName);
+    if (key == null) {
+      return;
+    }
+    if (!isDomainName(domain)) {
+      log.warn(`${key} names ${JSON.stringify(domain)} as its domain, which is not a domain name, so it is ignored`);
+      return;
+    }
+    const normal = domain.toLowerCase();
+    if (domains.hasOwnProperty(key) && domains[key] !== normal) {
+      log.warn(`${key} names both ${domains[key]} and ${normal} as its domain, so ${normal} is ignored`);
+      return;
+    }
+    domains[key] = normal;
+  });
+  return domains;
+}
+
+// Where the committed dictionary is written. Core imports this file directly,
+// so the dictionary ships in core and reaches every build, with no separate
+// metadata chunk.
+const OUTPUT = new URL('../src/tdlDictionary.js', import.meta.url);
+
+// Where the cache keeps each index and list between runs. The build ignores this
+// directory, so a kept copy never reaches a tracked file.
+const CACHE_DIR = fileURLToPath(new URL('../.cache/tdl-verify/', import.meta.url));
+
+const NOTICE = '// do not edit - this file is autogenerated by `gulp update-tdl-verify`';
+
+/**
+ * Builds the dictionary of agreed pairs for the supported terms documents.
+ *
+ * @param {Object} [options]
+ * @param {Object<string,string>} [options.receivers] receiver code to its
+ *        domain. It defaults to the domains in the module metadata, read from
+ *        `options.components`, with SERVER_HOSTS.
+ * @param {Object[]} [options.components] the module metadata components, which
+ *        default to those in the compiled module metadata files
+ * @param {function(string, Object): Promise} [options.doFetch] the fetch to read
+ *        an index or a list with
+ * @param {{message:function, warn:function}} [options.log] where reasons go
+ * @param {number} [options.noHeaderCacheSeconds] how long a cached copy is kept
+ *        where its response carried no caching headers, the only period this sets
+ * @param {string} [options.cacheDir] where cached copies are kept
+ * @param {function(): number} [options.now] the clock the cache reads, in
+ *        milliseconds
+ * @returns {Promise<Object>} the dictionary, keyed by TDL then publisher domain
+ */
+export function buildTdlDictionary({
+  receivers,
+  components,
+  doFetch = fetch,
+  log = consoleLog,
+  noHeaderCacheSeconds = DEFAULT_CACHE_SECONDS,
+  cacheDir = CACHE_DIR,
+  now = () => Date.now(),
+} = {}) {
+  if (receivers == null) {
+    receivers = {
+      ...receiverDomains({ components: components ?? readModuleComponents(), log }),
+      ...SERVER_HOSTS,
+    };
+  }
+  // Each index and list is read through the cache, so a copy still within what
+  // its caching headers allow is reused and a failed refetch can fall back to a
+  // copy that stale-if-error still covers.
+  const cachedFetch = createCachedFetch({
+    doFetch,
+    store: fileStore(cacheDir),
+    now,
+    defaultCacheSeconds: noHeaderCacheSeconds,
+  });
+  return buildDictionary({
+    receivers,
+    readIndex: (url) => readIndex(url, cachedFetch),
+    readList: (url) => readList(url, cachedFetch),
+    log,
+  });
+}
+
+/**
+ * Builds the dictionary and writes it as a module to a path of the caller's
+ * choosing. The release step writes the committed module, and a build writes the
+ * precompiled copy the bundler reads, so a build never rewrites the committed
+ * module.
+ *
+ * @param {string|URL} outPath where the module is written
+ * @param {Object} [options] passed to `buildTdlDictionary`
+ * @returns {Promise<Object>} the dictionary written
+ */
+export async function writeTdlDictionaryTo(outPath, options = {}) {
+  const dictionary = await buildTdlDictionary(options);
+  const body = `${NOTICE}\nexport const TDL_DICTIONARY = ${JSON.stringify(dictionary, replacer, 2)};\n`;
+  writeFileSync(outPath, body);
+  return dictionary;
+}
+
+/**
+ * Builds the dictionary and writes it to the committed module the build inlines.
+ *
+ * @param {Object} [options] passed to `buildTdlDictionary`
+ * @returns {Promise<Object>} the dictionary written
+ */
+export function writeTdlDictionary(options = {}) {
+  return writeTdlDictionaryTo(OUTPUT, options);
+}
+
+// Sorts object keys, so the committed file does not churn between runs.
+function replacer(key, value) {
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    return Object.keys(value).sort().reduce((sorted, k) => {
+      sorted[k] = value[k];
+      return sorted;
+    }, {});
+  }
+  return value;
+}
+
+/* eslint-disable no-console */
+const consoleLog = {
+  message: (text) => console.log(`tdl-verify: ${text}`),
+  warn: (text) => console.warn(`tdl-verify: ${text}`),
+};

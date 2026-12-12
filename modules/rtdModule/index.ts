@@ -9,6 +9,7 @@ import { GDPR_ACPIDS, GDPR_GVLIDS } from '../../src/consentHandler.js';
 import { MODULE_TYPE_RTD } from '../../src/activities/modules.js';
 import { guardOrtb2Fragments } from '../../libraries/objectGuard/ortbGuard.js';
 import { activityParamsBuilder } from '../../src/activities/params.js';
+import { tdlControl } from '../../src/tdlControl.js';
 import type { StartAuctionOptions } from "../../src/prebid.ts";
 import type { ProviderConfig, RTDProviderConfig } from "./spec.ts";
 
@@ -75,6 +76,8 @@ export function detachRealTimeDataProvider(submodule) {
  */
 const setEventsListeners = (function () {
   let registered = false;
+  // The events whose payload is a whole auction.
+  const AUCTION_EVENTS: string[] = [EVENTS.AUCTION_INIT, EVENTS.AUCTION_END];
   return function setEventsListeners() {
     if (!registered) {
       Object.entries({
@@ -87,10 +90,25 @@ const setEventsListeners = (function () {
         events.on(ev as any, (args) => {
           preprocess && (preprocess as any)(args);
           subModules.forEach(sm => {
+            // Each submodule gets its own live view of the payload, under the
+            // receiver code `rtd:<name>`, which leaves out whenever it is read
+            // what the submodule may not have, so a submodule that keeps it
+            // sees nothing written to it later that it may not have. What the
+            // submodule writes to the parts it can see reaches the real data
+            // under the write rule as it writes, as a provider that wraps a
+            // bid's creative expects.
+            if (!sm[handler as string]) {
+              return;
+            }
+            const scope = AUCTION_EVENTS.includes(ev)
+              ? tdlControl.liveScopeFor(MODULE_TYPE_RTD, sm.name, args)
+              : tdlControl.keptScopeFor(MODULE_TYPE_RTD, sm.name, args);
             try {
-              sm[handler as string] && sm[handler as string](args, sm.config, _userConsent);
+              sm[handler as string](scope.version, sm.config, _userConsent);
             } catch (e) {
               logError(`RTD provider '${sm.name}': error in '${handler}':`, e);
+            } finally {
+              scope.mergeBack();
             }
           });
         });
@@ -202,6 +220,9 @@ export const setBidRequestsData = timedAuctionHook('rtd', function setBidRequest
 
   const relevantSubModules = [];
   const prioritySubModules = [];
+  // Each submodule's write scopes, merged back into the request in exitHook.
+  const scopes = [];
+  const scopesOf = new Map();
   subModules.forEach(sm => {
     if (typeof sm.getBidRequestData !== 'function') {
       return;
@@ -228,15 +249,28 @@ export const setBidRequestsData = timedAuctionHook('rtd', function setBidRequest
   const timeout = shouldDelayAuction ? _moduleConfig.auctionDelay : 0;
   waitTimeout = setTimeout(exitHook, timeout);
   const fpdKey = 'ortb2Fragments';
+  const adUnitsKey = 'adUnits';
 
   relevantSubModules.forEach(sm => {
-    const fpdGuard = guardOrtb2Fragments(reqBidsConfigObj[fpdKey] ?? {}, activityParams(MODULE_TYPE_RTD, sm.name));
-    // submodules need to be able to modify the request object, but we need
-    // to protect the FPD portion of it. Use a proxy that passes through everything
-    // except 'ortb2Fragments'.
+    // The submodule gets its own live view of the first party data and the ad
+    // units, under the receiver code rtd:<name>, with every element it may not
+    // have left out whenever it reads, so a submodule that keeps them sees
+    // nothing written to the request later that it may not have. Its writes
+    // reach the request under the write rule as it makes them, so the next
+    // submodule sees them as it would without the rule, a write made after its
+    // callback too.
+    const fpdScope = tdlControl.keptScopeFor(MODULE_TYPE_RTD, sm.name, reqBidsConfigObj[fpdKey] ?? {});
+    const adUnitsScope = tdlControl.keptScopeFor(MODULE_TYPE_RTD, sm.name, reqBidsConfigObj[adUnitsKey]);
+    scopes.push(fpdScope, adUnitsScope);
+    scopesOf.set(sm, [fpdScope, adUnitsScope]);
+    const fpdGuard = guardOrtb2Fragments(fpdScope.version, activityParams(MODULE_TYPE_RTD, sm.name));
+    // submodules need to be able to modify the request object, but we need to
+    // protect the FPD portion of it and give the ad units as the submodule's
+    // version. Use a proxy that passes through everything except those two.
     const request = new Proxy(reqBidsConfigObj, {
       get(target, prop, receiver) {
         if (prop === fpdKey) return fpdGuard;
+        if (prop === adUnitsKey) return adUnitsScope.version;
         return Reflect.get(target, prop, receiver);
       },
       set(target, prop, value, receiver) {
@@ -245,6 +279,13 @@ export const setBidRequestsData = timedAuctionHook('rtd', function setBidRequest
           ['global', 'bidder'].forEach(key => {
             if (value != null && Object.prototype.hasOwnProperty.call(value, key)) fpdGuard[key] = value[key];
           });
+          return true;
+        }
+        if (prop === adUnitsKey && Array.isArray(adUnitsScope.version) && Array.isArray(value)) {
+          // Keep the submodule's ad units in the version it was given, so the merge
+          // back takes them into the request and keeps the left out ad unit elements.
+          adUnitsScope.version.length = 0;
+          value.forEach((adUnit) => adUnitsScope.version.push(adUnit));
           return true;
         }
         return Reflect.set(target, prop, value, receiver);
@@ -263,6 +304,8 @@ export const setBidRequestsData = timedAuctionHook('rtd', function setBidRequest
       logError(`Error executing ${sm.name}.getBidRequestData`, e);
       pendingPrioritySubModules.delete(sm);
     }
+    fpdScope.mergeBack();
+    adUnitsScope.mergeBack();
   });
 
   // The callback is what normally notices that the last priority submodule is done. If that
@@ -272,6 +315,7 @@ export const setBidRequestsData = timedAuctionHook('rtd', function setBidRequest
   }
 
   function onGetBidRequestDataCallback() {
+    (scopesOf.get(this) ?? []).forEach((scope) => scope.mergeBack());
     if (isDone) {
       return;
     }
@@ -289,6 +333,10 @@ export const setBidRequestsData = timedAuctionHook('rtd', function setBidRequest
     }
     isDone = true;
     clearTimeout(waitTimeout);
+    // Take each submodule's writes on its version back into the request, keeping
+    // the elements left out of its version, before the auction goes on. Each
+    // submodule's own changes are applied, so one never undoes another's.
+    scopes.forEach((scope) => scope.mergeBack());
     fn.call(this, reqBidsConfigObj);
   }
 });
@@ -315,7 +363,13 @@ export function getAdUnitTargeting(auction) {
   for (let i = relevantSubModules.length - 1; i >= 0; i--) {
     let smTargeting;
     try {
-      smTargeting = relevantSubModules[i].getTargetingData(adUnitCodes, relevantSubModules[i].config, _userConsent, auction);
+      // Each submodule reads its group's version of the auction, under the receiver
+      // code `rtd:<name>`, and the targeting it answers goes on the real ad units
+      // below. It is the submodule's live view of the auction, so a submodule
+      // that keeps it reads its own version whenever it reads.
+      const name = relevantSubModules[i].name;
+      const seen = tdlControl.liveScopeFor(MODULE_TYPE_RTD, name, auction).version;
+      smTargeting = relevantSubModules[i].getTargetingData(adUnitCodes, relevantSubModules[i].config, _userConsent, seen);
     } catch (e) {
       // This runs as the AUCTION_END preprocess, outside the try/catch that guards the event
       // handlers, so a throw here would also cost every provider its onAuctionEndEvent

@@ -35,6 +35,24 @@ import type { Currency, Size, BidderCode } from "../src/types/common.d.ts";
 import type { BidRequest } from '../src/adapterManager.ts';
 import type { Bid } from "../src/bidfactory.ts";
 import { MODULE_TYPE_PREBID } from "../src/activities/modules.ts";
+import { conversionTerms, derivedTermsOf, labelDerived, termsOf, termsWithin } from '../src/tdlDerived.js';
+import { tdlControl } from '../src/tdlControl.js';
+
+/**
+ * The terms of the floors an ad unit's floors are computed from: those the
+ * floors setting names, at its top and in its data, set or fetched, and those
+ * of the ad unit's own floors. What is made from them carries them.
+ */
+function floorsTerms(adUnit?): Set<string> {
+  const found = termsWithin(config.getConfig('floors'));
+  termsWithin(_floorsConfig, found);
+  termsWithin(adUnit?.floors, found);
+  return found;
+}
+
+// The terms each auction's floors were computed under, by ad unit code, kept
+// by the auction's floor data.
+const auctionFloorsTerms = new WeakMap<object, Map<string, Set<string>>>();
 
 export const FLOOR_SKIPPED_REASON = {
   NOT_FOUND: 'not_found',
@@ -153,6 +171,24 @@ function getGptSlotFromAdUnit(adUnitId, { index = auctionManager.index } = {}) {
   const adUnit = index.getAdUnit({ adUnitId });
   const isGam = deepAccess(adUnit, 'ortb2Imp.ext.data.adserver.name') === 'gam';
   return isGam && adUnit.ortb2Imp.ext.data.adserver.adslot;
+}
+
+// The terms of the GPT slot a rule is matched on, where it is read from the ad
+// unit's ortb2Imp: those of each element on the way to it.
+function gptSlotTerms(bidRequest, { index = auctionManager.index } = {}) {
+  const adUnit = index.getAdUnit({ adUnitId: bidRequest?.adUnitId });
+  if (!getGptSlotFromAdUnit(bidRequest?.adUnitId, { index })) return [];
+  const path = [adUnit.ortb2Imp, adUnit.ortb2Imp.ext, adUnit.ortb2Imp.ext.data, adUnit.ortb2Imp.ext.data.adserver];
+  return [
+    ...path.flatMap((node) => termsOf(node)),
+    ...derivedTermsOf(adUnit.ortb2Imp.ext.data.adserver, 'adslot'),
+  ];
+}
+
+// The floor getFloor gives, labeled with the terms it carries.
+function withFloorTerms<T extends object>(result: T, terms: string[]): T {
+  labelDerived(result, 'floor', terms);
+  return result;
 }
 
 function getAdUnitCode(request, response, { index = auctionManager.index } = {}) {
@@ -325,7 +361,10 @@ declare module '../src/bidderSettings' {
  * @summary This is the function which will return a single floor based on the input requests
  * and matching it to a rule for the current auction
  */
-export function getFloor(requestParams: GetFloorParams = { currency: 'USD', mediaType: '*', size: '*' }) {
+// What getFloor gives: a floor, nothing, or null where the rule names no value.
+type FloorResult = { floor: number; currency: any } | { floor?: undefined; currency?: undefined } | null;
+
+export function getFloor(requestParams: GetFloorParams = { currency: 'USD', mediaType: '*', size: '*' }): FloorResult {
   // eslint-disable-next-line @typescript-eslint/no-this-alias
   const bidRequest = this;
   const floorData = _floorDataForAuction[bidRequest.auctionId];
@@ -334,11 +373,13 @@ export function getFloor(requestParams: GetFloorParams = { currency: 'USD', medi
   requestParams = updateRequestParamsFromContext(bidRequest, requestParams);
   const floorInfo = getFirstMatchingFloor(floorData.data, { ...bidRequest }, { mediaType: requestParams.mediaType, size: requestParams.size });
   let currency = requestParams.currency || floorData.data.currency;
+  let converted = false;
 
   // if bidder asked for a currency which is not what floors are set in convert
   if (floorInfo.matchingFloor && currency !== floorData.data.currency) {
     try {
       floorInfo.matchingFloor = getGlobal().convertCurrency(floorInfo.matchingFloor, floorData.data.currency, currency);
+      converted = true;
     } catch (err) {
       logWarn(`${MODULE_NAME}: Unable to get currency conversion for getFloor for bidder ${bidRequest.bidder}. You must have currency module enabled with defaultRates in your currency config`);
       // since we were unable to convert to the bidders requested currency, we send back just the actual floors currency to them
@@ -366,10 +407,16 @@ export function getFloor(requestParams: GetFloorParams = { currency: 'USD', medi
   }
 
   if (floorInfo.matchingFloor) {
-    return {
+    // A floor converted with the currency rates carries their terms, and one
+    // matched on the GPT slot of a labeled ortb2Imp carries its terms. A floor
+    // in the floors' own currency doesn't depend on the rates.
+    return withFloorTerms({
       floor: roundUp(floorInfo.matchingFloor, 4),
       currency
-    };
+    }, [
+      ...(converted ? conversionTerms() : []),
+      ...(floorData.data.schema?.fields?.includes('gptSlot') ? gptSlotTerms(bidRequest) : []),
+    ]);
   }
   return {};
 }
@@ -448,8 +495,14 @@ function getNoFloorSignalBidersArray(floorData) {
  */
 export function updateAdUnitsForAuction(adUnits, floorData, auctionId) {
   const noFloorSignalBiddersArray = getNoFloorSignalBidersArray(floorData);
+  const byCode = new Map<string, Set<string>>();
+  if (floorData != null && typeof floorData === 'object') {
+    auctionFloorsTerms.set(floorData, byCode);
+  }
 
   adUnits.forEach((adUnit) => {
+    const terms = floorsTerms(adUnit);
+    byCode.set(adUnit.code, terms);
     // adUnit.bids can be undefined
     adUnit.bids?.forEach(bid => {
       // check if the bidder is in the no signal list
@@ -475,6 +528,7 @@ export function updateAdUnitsForAuction(adUnits, floorData, auctionId) {
         floorProvider: floorData.floorProvider,
         fetchStatus: _floorsConfig.fetchStatus
       };
+      Object.keys(bid.floorData).forEach((key) => labelDerived(bid.floorData, key, terms));
     });
   });
 }
@@ -970,7 +1024,7 @@ declare module '../src/bidfactory' {
  * @summary Analytics adapters especially need context of what the floors module is doing in order
  * to best create informed models. This function attaches necessary information to the bidResponse object for processing
  */
-function addFloorDataToBid(floorData, floorInfo, bid: Partial<Bid>, adjustedCpm) {
+function addFloorDataToBid(floorData, floorInfo, bid: Partial<Bid>, adjustedCpm, converted = false) {
   bid.floorData = {
     floorValue: floorInfo.matchingFloor,
     floorRule: floorInfo.matchingRule,
@@ -984,6 +1038,25 @@ function addFloorDataToBid(floorData, floorInfo, bid: Partial<Bid>, adjustedCpm)
     const matchedValue = floorInfo.matchingData.split(floorData.data.schema.delimiter)[index];
     bid.floorData.matchedFields[field] = matchedValue;
   });
+  // Each field is made from the floors in use, and the price after adjustment
+  // from the bid's price too, and from the rates where it was converted.
+  const terms = new Set(auctionFloorsTerms.get(floorData)?.get(bid.adUnitCode) ??
+    floorsTerms(auctionManager.index.getAdUnit(bid)));
+  Object.keys(bid.floorData).forEach((key) => labelDerived(bid.floorData, key, terms));
+  labelDerived(bid.floorData, 'cpmAfterAdjustments', [
+    ...derivedTermsOf(bid, 'cpm'),
+    ...(converted ? conversionTerms() : []),
+  ]);
+  // The rule is matched on fields read from the bid's ad unit and request too,
+  // such as the GPT slot from its ortb2Imp and the user ID tiers from its eids,
+  // so what the match gives carries their terms.
+  const bidRequest = auctionManager.index.getBidRequest(bid);
+  const matchedOn = [
+    ...termsWithin(auctionManager.index.getAdUnit(bid)?.ortb2Imp),
+    ...termsWithin(bidRequest?.ortb2Imp),
+    ...termsWithin(bidRequest?.userIdAsEids),
+  ];
+  Object.keys(bid.floorData).forEach((key) => labelDerived(bid.floorData, key, matchedOn));
 }
 
 /**
@@ -1027,6 +1100,7 @@ export const addBidResponseHook = timedBidResponseHook('priceFloors', function a
 
   // determine the base cpm to use based on if the currency matches the floor currency
   let adjustedCpm;
+  let converted = false;
   const floorCurrency = floorData.data.currency.toUpperCase();
   const bidResponseCurrency = bid.currency || 'USD'; // if an adapter does not set a bid currency and currency module not on it may come in as undefined
   if (floorCurrency === bidResponseCurrency.toUpperCase()) {
@@ -1036,6 +1110,7 @@ export const addBidResponseHook = timedBidResponseHook('priceFloors', function a
   } else {
     try {
       adjustedCpm = getGlobal().convertCurrency(bid.cpm, bidResponseCurrency.toUpperCase(), floorCurrency);
+      converted = true;
     } catch (err) {
       logError(`${MODULE_NAME}: Unable to get currency conversion for bidResponse to Floor Currency. Do you have Currency module enabled?`, bid);
       return fn.call(this, adUnitCode, bid, reject);
@@ -1046,11 +1121,17 @@ export const addBidResponseHook = timedBidResponseHook('priceFloors', function a
   adjustedCpm = getBiddersCpmAdjustment(adjustedCpm, bid, matchingBidRequest);
 
   // add necessary data information for analytics adapters / floor providers would possibly need
-  addFloorDataToBid(floorData, floorInfo, bid, adjustedCpm);
+  addFloorDataToBid(floorData, floorInfo, bid, adjustedCpm, converted);
 
   // now do the compare!
   if (shouldFloorBid(floorData, floorInfo, bid)) {
     // bid fails floor -> throw it out
+    // The reason is found from the floor and the price, so it carries the
+    // terms of both.
+    labelDerived(bid, 'rejectionReason', [
+      ...derivedTermsOf(bid.floorData, 'floorValue'),
+      ...derivedTermsOf(bid.floorData, 'cpmAfterAdjustments'),
+    ]);
     reject(REJECTION_REASON.FLOOR_NOT_MET);
     logWarn(`${MODULE_NAME}: ${bid.bidderCode}'s Bid Response for ${adUnitCode} was rejected due to floor not met (adjusted cpm: ${bid?.floorData?.cpmAfterAdjustments}, floor: ${floorInfo?.matchingFloor})`, bid);
     return;
@@ -1139,6 +1220,13 @@ export function setImpExtPrebidFloors(imp, bidRequest, context) {
 
     if (floorMinCur == null) { floorMinCur = imp.bidfloorcur; }
     const ortb2ImpFloorCur = imp.ext?.prebid?.floors?.floorMinCur || imp.ext?.prebid?.floorMinCur || floorMinCur;
+    // A floorMin converted with the currency rates carries their terms. It goes
+    // to the Prebid Server host only where every host of the request is paired
+    // for them, and carries them there.
+    const rates = imp.bidfloorcur !== floorMinCur || ortb2ImpFloorCur !== floorMinCur ? conversionTerms() : [];
+    if (rates.length > 0 && !tdlControl.hostsMayHave(context.reqContext?.s2sBidRequest?.s2sConfig, rates)) {
+      return;
+    }
     const ortb2ImpFloorMin = imp.ext?.prebid?.floors?.floorMin || imp.ext?.prebid?.floorMin;
     const convertedFloorMinValue = convertCurrency(imp.bidfloor, imp.bidfloorcur, floorMinCur);
     const convertedOrtb2ImpFloorMinValue = ortb2ImpFloorMin && ortb2ImpFloorCur ? convertCurrency(ortb2ImpFloorMin, ortb2ImpFloorCur, floorMinCur) : false;
@@ -1148,8 +1236,12 @@ export function setImpExtPrebidFloors(imp, bidRequest, context) {
       : convertedFloorMinValue;
 
     deepSetValue(imp, 'ext.prebid.floors.floorMin', lowestImpFloorMin);
+    labelDerived(imp.ext.prebid.floors, 'floorMin', rates);
     if (floorMin == null || floorMin > lowestImpFloorMin) { floorMin = lowestImpFloorMin; }
+    // The lowest across the imps is found by comparing every one of them.
+    const comparedTerms = derivedTermsOf(context.reqContext.floorMin, 'floorMin');
     context.reqContext.floorMin = { floorMin, floorMinCur };
+    labelDerived(context.reqContext.floorMin, 'floorMin', [...comparedTerms, ...rates]);
   }
 }
 

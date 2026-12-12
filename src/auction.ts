@@ -13,7 +13,7 @@ import {
 import { getPriceBucketString } from './cpmBucketManager.js';
 import { isNativeResponse, setNativeResponseProperties } from './native.js';
 import { handleVideoBidCaching } from './videoCache.js';
-import { Renderer } from './Renderer.js';
+import { markPublisherRenderer, Renderer } from './Renderer.js';
 import { config } from './config.js';
 import { userSync } from './userSync.js';
 import { hook, ignoreCallbackArg } from './hook.js';
@@ -23,6 +23,7 @@ import { bidderSettings } from './bidderSettings.js';
 import * as events from './events.js';
 import adapterManager, { activityParams, type BidderRequest, type BidRequest } from './adapterManager.js';
 import { EVENTS, GRANULARITY_OPTIONS, JSON_MAPPING, REJECTION_REASON, S2S, TARGETING_KEYS } from './constants.js';
+import { derivedTermsIn, derivedTermsOf, labelDerived, termsAt, termsOf, termsWithin } from './tdlDerived.js';
 import { defer, PbPromise } from './utils/promise.js';
 import { type Metrics, useMetrics } from './utils/perfMetrics.js';
 import { adjustCpm } from './utils/cpm.js';
@@ -827,6 +828,7 @@ export function getPreparedBidForAuction(bid: Partial<Bid>, { index = auctionMan
 
   const adUnit = index.getAdUnit(bid);
   bid.instl = adUnit?.ortb2Imp?.instl === 1;
+  labelDerived(bid, 'instl', termsOf(adUnit?.ortb2Imp));
   bid.element = adUnit?.element;
 
   // a publisher-defined renderer can be used to render bids
@@ -841,6 +843,9 @@ export function getPreparedBidForAuction(bid: Partial<Bid>, { index = auctionMan
   installRenderer('renderer', bid, adUnit, () => {
     const renderDef = getRendererDef('renderer', bid.renderer == null, bidRequest, bidMediaType, adUnit);
     if (renderDef) {
+      // The renderer core makes from the publisher's definition carries the
+      // terms the definition names.
+      labelDerived(bid, 'renderer', termsWithin(renderDef));
       const renderer = Renderer.install({
         url: renderDef.url,
         config: (renderDef as any).options,
@@ -848,6 +853,8 @@ export function getPreparedBidForAuction(bid: Partial<Bid>, { index = auctionMan
         requiresVastUrl: renderDef.requiresVastUrl
       });
       renderer.setRender(renderDef.render);
+      // Built from the publisher's definition, it is the publisher's.
+      markPublisherRenderer(renderer);
       return renderer;
     }
   });
@@ -869,6 +876,78 @@ export function getPreparedBidForAuction(bid: Partial<Bid>, { index = auctionMan
   return bid as Bid;
 }
 
+// The standard targeting keys made from a bid's own fields, and for each the
+// part of the bid that field is in, besides the bid itself.
+const TARGETING_SOURCES = {
+  [TARGETING_KEYS.BIDDER]: [],
+  [TARGETING_KEYS.AD_ID]: [],
+  [TARGETING_KEYS.PRICE_BUCKET]: [],
+  [TARGETING_KEYS.SIZE]: [],
+  [TARGETING_KEYS.DEAL]: [],
+  [TARGETING_KEYS.SOURCE]: [],
+  [TARGETING_KEYS.FORMAT]: [],
+  [TARGETING_KEYS.CRID]: [],
+  [TARGETING_KEYS.ADOMAIN]: ['meta'],
+  [TARGETING_KEYS.ACAT]: ['meta'],
+  [TARGETING_KEYS.DSP]: ['meta'],
+};
+
+// Every terms document named anywhere in `node`, by an element or by a value
+// derived from one.
+function termsAnywhere(node, found: Set<string>, seen = new Set()) {
+  if (node == null || typeof node !== 'object' || seen.has(node)) return found;
+  seen.add(node);
+  termsOf(node).forEach((terms) => found.add(terms));
+  derivedTermsIn(node).forEach((terms) => found.add(terms));
+  Object.keys(node).forEach((key) => termsAnywhere(node[key], found, seen));
+  return found;
+}
+
+/**
+ * Records the terms each targeting value carries, from the labeled parts of
+ * the bid it was made from. A standard key carries the bid's own terms and
+ * those of the part it reads, such as the meta for `hb_adomain`. Any other key
+ * comes from a publisher's function over the bid and its request, so it
+ * carries every terms document in either.
+ */
+function labelTargeting(bidObject: Bid, keys: string[]) {
+  keys.forEach((key) => {
+    const sources = TARGETING_SOURCES[key];
+    const terms = new Set<string>(termsOf(bidObject));
+    if (key === TARGETING_KEYS.PRICE_BUCKET) {
+      derivedTermsOf(bidObject, 'cpm').forEach((value) => terms.add(value));
+    }
+    if (sources != null) {
+      sources.forEach((part) => termsOf(bidObject[part]).forEach((value) => terms.add(value)));
+    } else {
+      termsAnywhere(bidObject, terms);
+      termsAnywhere(auctionManager.index.getBidRequest(bidObject), terms);
+    }
+    labelDerived(bidObject.adserverTargeting, key, terms);
+  });
+}
+
+/**
+ * Records the terms of the currency rates on what is computed with them, a
+ * converted bid's cpm and its price buckets, so they reach a receiver only
+ * where the receiver may have what the rates were created under.
+ */
+function labelConversion(bidObject: Bid) {
+  const setting = termsAnywhere(config.getConfig('currency'), new Set<string>());
+  const converted = (bidObject as any).originalCurrency != null && (bidObject as any).originalCurrency !== bidObject.currency;
+  // The cpm and the price buckets made from it, with the terms of the rates
+  // the currency module converted it with.
+  const cpmTerms = new Set<string>([...(converted ? setting : []), ...derivedTermsOf(bidObject, 'cpm')]);
+  // A video bid's price buckets can follow the granularity set for its
+  // context, read from its media types.
+  if (FEATURES.VIDEO && bidObject.mediaType === VIDEO && config.getConfig('mediaTypePriceGranularity') != null) {
+    termsAt(auctionManager.index.getMediaTypes(bidObject)?.[VIDEO], 'context', false).forEach((terms) => cpmTerms.add(terms));
+  }
+  ['cpm', 'pbLg', 'pbMg', 'pbHg', 'pbAg', 'pbDg', 'pbCg'].forEach((key) => labelDerived(bidObject, key, cpmTerms));
+  // getCpmInNewCurrency is each receiver's own, and checks the terms of the
+  // rates and the setting in use each time it is called (modules/currency.ts).
+}
+
 function setupBidTargeting(bidObject: Bid) {
   let keyValues;
   if (bidObject.bidderCode && (isCpmEligible(bidObject) || bidObject.dealId)) {
@@ -876,7 +955,13 @@ function setupBidTargeting(bidObject: Bid) {
   }
 
   // use any targeting provided as defaults, otherwise just set from getKeyValueTargetingPairs
+  const supplied = Object.keys(bidObject.adserverTargeting || {});
   bidObject.adserverTargeting = Object.assign(bidObject.adserverTargeting || {}, keyValues);
+  labelConversion(bidObject);
+  labelTargeting(bidObject, Object.keys(keyValues || {}));
+  // Targeting the bidder supplied on a labeled bid carries the bid's terms.
+  supplied.filter((key) => !Object.prototype.hasOwnProperty.call(keyValues || {}, key))
+    .forEach((key) => labelDerived(bidObject.adserverTargeting, key, termsOf(bidObject)));
 }
 
 export function getMediaTypeGranularity(mediaType, mediaTypes, mediaTypePriceGranularity) {
@@ -1177,6 +1262,12 @@ export function adjustBids(bid, { index = auctionManager.index } = {}) {
   // always set, so that a value set by the adapter itself has no effect
   bid.houseBid = isHouseBid(bid, bidderRequest);
   bid.priority = getPriority(bid, bidderRequest);
+  // These are computed from the price and the deal in the meta, so they carry
+  // the terms those carry.
+  const dealTerms = [...termsOf(bid), ...termsOf(bid.meta), ...termsAt(bid.meta?.deal, 'priority')];
+  labelDerived(bid, 'desirability', [...dealTerms, ...derivedTermsOf(bid, 'cpm'), ...termsWithin(bid.meta)]);
+  labelDerived(bid, 'houseBid', dealTerms);
+  labelDerived(bid, 'priority', dealTerms);
 }
 
 /**

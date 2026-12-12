@@ -4,6 +4,7 @@ import { timedBidResponseHook } from '../src/utils/perfMetrics.js';
 import { REJECTION_REASON } from '../src/constants.js';
 import { getHook } from '../src/hook.js';
 import { logInfo, logWarn } from '../src/utils.js';
+import { labelDerived, termsOf, termsWithin } from '../src/tdlDerived.js';
 
 let expiryHandle;
 let dsaAuctions = {};
@@ -34,6 +35,9 @@ export const addBidResponseHook = timedBidResponseHook('dsa', function (fn, adUn
     }
   }
   if (rejectReason) {
+    // The reason is found from the request's DSA setting and the bid's, so it
+    // carries their terms.
+    labelDerived(bid, 'rejectionReason', [...termsWithin(dsaRequest), ...termsOf(bid.meta), ...termsWithin(bid.meta?.dsa)]);
     reject(rejectReason);
   } else {
     return fn.call(this, adUnitCode, bid, reject);

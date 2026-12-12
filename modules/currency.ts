@@ -12,6 +12,16 @@ import { enrichFPD } from '../src/fpd/enrichment.js';
 import { timeoutQueue } from '../libraries/timeoutQueue/timeoutQueue.js';
 import type { Currency, BidderCode } from "../src/types/common.d.ts";
 import { addApiMethod } from "../src/prebid.ts";
+import { labelDerived, ownForEachReceiver, setConversionTerms, termsWithin } from '../src/tdlDerived.js';
+import { bidderVersionOf } from '../src/adapterManager.js';
+
+// The terms the currency setting names, which a value copied from it carries.
+const settingTerms = () => termsWithin(config.getConfig('currency'));
+// The terms of the rates in use, set or fetched, and of the setting, which a
+// value converted with them carries. Other modules that convert with them read
+// them too.
+const ratesTerms = () => termsWithin(currencyRates, settingTerms());
+setConversionTerms(ratesTerms);
 
 const DEFAULT_CURRENCY_RATE_URL = 'https://cdn.jsdelivr.net/gh/prebid/currency-file@1/latest.json?date=$$TODAY$$';
 const CURRENCY_RATE_PRECISION = 4;
@@ -95,7 +105,8 @@ export function setConfig(config: CurrencyConfig) {
   ratesURL = DEFAULT_CURRENCY_RATE_URL;
 
   if (config.rates !== null && typeof config.rates === 'object') {
-    currencyRates.conversions = config.rates;
+    // Set rates replace a fetched file, terms and all.
+    currencyRates = { conversions: config.rates };
     shouldUseDefaults = false;
     currencyRatesLoaded = true;
     needToCallForCurrencyFile = false; // don't call if rates are already specified
@@ -301,6 +312,7 @@ export const addBidResponseHook = timedBidResponseHook('currency', function addB
       logWarn(`Currency default '${bidder}: ${currencyDefault}' ignored. adapter specified '${bid.currency}'`);
     } else {
       bid.currency = currencyDefault;
+      labelDerived(bid, 'currency', settingTerms());
     }
   }
 
@@ -311,9 +323,28 @@ export const addBidResponseHook = timedBidResponseHook('currency', function addB
   }
 
   // used for analytics
+  // The function converts with the rates in use when it is called. The bid's
+  // own doesn't convert with rates that name terms the bid's price didn't
+  // carry when it arrived. A receiver handed the bid gets it, as without the
+  // rule, where at hand-off it does just what the receiver's own would: where no rates
+  // name terms, or the receiver may have every terms the price carried and the
+  // rates name no others. Any other receiver gets its own, which converts only
+  // where the receiver may have what the rates in use were created under, and
+  // throws where it may not, as for a missing rate.
+  const carried = new Set(ratesTerms());
   bid.getCpmInNewCurrency = function(toCurrency) {
+    if (Array.from(ratesTerms()).some((terms) => !carried.has(terms))) {
+      throw new Error('The currency rates in use name terms this bid\'s price was not handed on under');
+    }
     return (parseFloat(this.cpm) * getCurrencyConversion(this.currency, toCurrency)).toFixed(3);
   };
+  ownForEachReceiver(bid, 'getCpmInNewCurrency', (allowed) => function(toCurrency) {
+    const terms = Array.from(ratesTerms());
+    if (terms.length > 0 && !allowed(terms)) {
+      throw new Error('The currency rates in use name terms this receiver may not have');
+    }
+    return (parseFloat(this.cpm) * getCurrencyConversion(this.currency, toCurrency)).toFixed(3);
+  }, (allowed) => Array.from(ratesTerms()).some((terms) => !carried.has(terms)) || (carried.size > 0 && !allowed(Array.from(carried))));
 
   // execute immediately if the bid is already in the desired currency
   if (bid.currency === adServerCurrency) {
@@ -356,7 +387,10 @@ function processBidResponseQueue() {
         if (conversion !== 1) {
           bid.cpm = roundCpm(parseFloat(bid.cpm) * conversion);
           bid.currency = adServerCurrency;
+          labelDerived(bid, 'currency', settingTerms());
           convertDealMeta(bid.meta?.deal, conversion);
+          labelDerived(bid, 'cpm', ratesTerms());
+          ['cpm', 'priorityAdjustedCpm'].forEach((key) => labelDerived(bid.meta?.deal, key, ratesTerms()));
         }
       } catch (e) {
         logWarn('getCurrencyConversion threw error: ', e);
@@ -440,6 +474,13 @@ function roundFloat(num, dec) {
 
 export function setOrtbCurrency(ortbRequest, bidderRequest, context) {
   if (currencySupportEnabled) {
+    // The ad server currency comes from the setting, so a bidder gets it only
+    // where its version of the setting holds it.
+    const fromSetting = context.currency == null || context.currency === adServerCurrency;
+    if (ortbRequest.cur == null && fromSetting && settingTerms().size > 0 &&
+      bidderVersionOf(bidderRequest?.bidderCode, config.getConfig('currency'))?.adServerCurrency !== adServerCurrency) {
+      return;
+    }
     ortbRequest.cur = ortbRequest.cur || [context.currency || adServerCurrency];
   }
 }
@@ -449,6 +490,7 @@ registerOrtbProcessor({ type: REQUEST, name: 'currency', fn: setOrtbCurrency });
 function enrichFPDHook(next, fpd) {
   return next(fpd.then(ortb2 => {
     deepSetValue(ortb2, 'ext.prebid.adServerCurrency', adServerCurrency);
+    labelDerived(ortb2.ext.prebid, 'adServerCurrency', settingTerms());
     return ortb2;
   }));
 }

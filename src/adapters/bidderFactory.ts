@@ -1,11 +1,16 @@
 import Adapter from '../adapter.js';
 import adapterManager, {
+  bidderLiveViewOf,
+  bidderVersionOf,
   type BidderRequest,
   type BidRequest,
   type ClientBidderRequest
 } from '../adapterManager.js';
 import { config } from '../config.js';
+import { assignLabels, carryLabel, labelDerived, termsWithin } from '../tdlDerived.js';
+import { labelsReadFrom } from '../tdlLiveView.js';
 import { BannerBid, Bid, BidResponse, createBid } from '../bidfactory.js';
+import { markBidderRenderer } from '../Renderer.js';
 import { type UserSync, userSync } from '../userSync.js';
 import { nativeBidIsValid } from '../native.js';
 import { isValidVideoBid } from '../video.js';
@@ -145,7 +150,24 @@ export interface BidderSpec<BIDDER extends BidderCode> extends StorageDisclosure
    * @see https://support.google.com/admanager/answer/9681920
    */
   acpId?: number;
-  aliases?: readonly (BidderCode | { code: BidderCode, gvlid?: GVLIDs, acpId?: number, skipPbsAliasing?: boolean })[];
+  /**
+   * The primary domain of the organization behind this bidder, where it
+   * publishes its TDL Verify lists, such as `example.com`. The release step for
+   * TDL Verify reads it from the module metadata to find this bidder's agreed
+   * pairs. https://github.com/jwrosewell/data-labels/blob/main/TDL-Verify.md
+   */
+  domain?: string;
+  /**
+   * Other bidder codes for this adapter. An alias names its own gvlid and
+   * domain, because it can be another organization's.
+   */
+  aliases?: readonly (BidderCode | {
+    code: BidderCode,
+    gvlid?: GVLIDs,
+    acpId?: number,
+    domain?: string,
+    skipPbsAliasing?: boolean
+  })[];
   isBidRequestValid(request: BidRequest<BIDDER>): boolean;
   buildRequests(validBidRequests: BidRequest<BIDDER>[], bidderRequest: ClientBidderRequest<BIDDER>): AdapterRequest | AdapterRequest[];
   interpretResponse(response: ServerResponse, request: AdapterRequest): AdapterResponse;
@@ -197,15 +219,17 @@ export function registerBidder<B extends BidderCode>(spec: BidderSpec<B>) {
       let aliasCode: string = alias as any;
       let gvlid;
       let acpId;
+      let domain;
       let skipPbsAliasing;
       if (isPlainObject(alias)) {
         aliasCode = alias.code as string;
         gvlid = alias.gvlid;
         acpId = alias.acpId;
+        domain = alias.domain;
         skipPbsAliasing = alias.skipPbsAliasing;
       }
       adapterManager.aliasRegistry[aliasCode] = spec.code;
-      putBidder(Object.assign({}, spec, { code: aliasCode, gvlid, acpId, skipPbsAliasing }));
+      putBidder(Object.assign({}, spec, { code: aliasCode, gvlid, acpId, domain, skipPbsAliasing }));
     });
   }
 }
@@ -220,6 +244,8 @@ function makeTidGuard({ bidderCode }) {
   }
   function privateAccessProxy(target, handler) {
     const proxy = new Proxy(target, handler);
+    // A bidder's live view of the proxy reads the labels recorded on the target.
+    labelsReadFrom(proxy, target);
     // always allow methods (such as getFloor) private access to TIDs
     Object.entries(target)
       .filter(([_, v]) => typeof v === 'function')
@@ -329,7 +355,7 @@ export function newBidder<B extends BidderCode>(spec: BidderSpec<B>) {
       }
 
       const validBidRequests = adapterMetrics(bidderRequest)
-        .measureTime('validate', () => bidderRequest.bids.filter((br) => filterAndWarn(tidGuard.bidRequest(br))));
+        .measureTime('validate', () => bidderRequest.bids.filter((br) => filterAndWarn(bidderLiveViewOf(spec.code, tidGuard.bidRequest(br)))));
 
       if (validBidRequests.length === 0) {
         afterAllResponses();
@@ -341,7 +367,18 @@ export function newBidder<B extends BidderCode>(spec: BidderSpec<B>) {
       });
 
       processBidderRequests(spec, validBidRequests as any, bidderRequest, ajax, configEnabledCallback, {
-        onRequest: requestObject => events.emit(EVENTS.BEFORE_BIDDER_HTTP, bidderRequest, requestObject),
+        onRequest: requestObject => {
+          // The bidder built the request from its version, so a body it wrote
+          // as text, or a query in its address, carries every term it was handed.
+          const terms = termsWithin(bidderVersionOf(spec.code, [validBidRequests, bidderRequest]));
+          if (typeof requestObject?.data === 'string') {
+            labelDerived(requestObject, 'data', terms);
+          }
+          if (typeof requestObject?.url === 'string' && requestObject.url.includes('?')) {
+            labelDerived(requestObject, 'url', terms);
+          }
+          events.emit(EVENTS.BEFORE_BIDDER_HTTP, bidderRequest, requestObject);
+        },
         onResponse: (resp) => {
           onTimelyResponse(spec.code);
           responses.push(resp);
@@ -371,7 +408,19 @@ export function newBidder<B extends BidderCode>(spec: BidderSpec<B>) {
             bid.meta = bidResponse.meta || Object.assign({}, bidResponse[bidRequest.bidder]);
             bid.deferBilling = bidRequest.deferBilling;
             bid.deferRendering = bid.deferBilling && (bidResponse.deferRendering ?? typeof spec.onBidBillable !== 'function');
+            // A renderer the bidder supplied is handed its version of the bid,
+            // unless it is one of the publisher's the bidder was handed.
+            const publisherOwn = [bidRequest, auctionManager.index.getAdUnit(bidRequest)]
+              .flatMap((source: any) => [source, ...Object.values(source?.mediaTypes ?? {})])
+              .flatMap((source: any) => [source?.renderer, source?.safeRenderer])
+              .filter((renderer) => renderer != null);
+            markBidderRenderer(bidResponse.renderer, publisherOwn);
+            markBidderRenderer(bidResponse.safeRenderer, publisherOwn);
             const prebidBid: Bid = Object.assign(createBid(bidRequest), bid, pick(bidRequest, Object.keys(TIDS)));
+            // The values copied from the bid keep the terms they carried, and the
+            // tids taken from the request those they carried there.
+            assignLabels(prebidBid, bid);
+            Object.keys(TIDS).forEach((key) => carryLabel(bidRequest, key, prebidBid));
             const responseMediaType = Object.prototype.hasOwnProperty.call(bidResponse, 'mediaType')
               ? bidResponse.mediaType
               : null;
@@ -459,7 +508,12 @@ export const processBidderRequests = hook('async', function<B extends BidderCode
   const metrics = adapterMetrics(bidderRequest);
   onCompletion = metrics.startTiming('total').stopBefore(onCompletion);
   const tidGuard = guardTids(bidderRequest);
-  let requests = metrics.measureTime('buildRequests', () => spec.buildRequests(bids.map(tidGuard.bidRequest), tidGuard.bidderRequest(bidderRequest))) as AdapterRequest[];
+  // The bidder is handed its live view of each request, which leaves out
+  // whenever it is read what the
+  // bidder may not have, so a bidder that keeps them never reads an element
+  // written there later that it isn't paired for.
+  const live = (request) => bidderLiveViewOf(spec.code, request);
+  let requests = metrics.measureTime('buildRequests', () => spec.buildRequests(bids.map((bid) => live(tidGuard.bidRequest(bid))), live(tidGuard.bidderRequest(bidderRequest)))) as AdapterRequest[];
   if (!Array.isArray(requests)) {
     requests = [requests];
   }

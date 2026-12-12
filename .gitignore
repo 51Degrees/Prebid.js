@@ -87,3 +87,6 @@ typings/
 # Webpack cache
 .cache/
 .eslintcache
+
+# TDL Verify cache of fetched indexes and lists
+.cache/tdl-verify/

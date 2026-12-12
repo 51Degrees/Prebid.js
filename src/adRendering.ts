@@ -12,19 +12,20 @@ import {
 import * as events from './events.js';
 import { AD_RENDER_FAILED_REASON, BID_STATUS, EVENTS, MESSAGES, PB_LOCATOR } from './constants.js';
 import { config } from './config.js';
-import { executeRenderer, isRendererRequired } from './Renderer.js';
+import { executeRenderer, isRendererRequired, renderedBidFor } from './Renderer.js';
 import { VIDEO } from './mediaTypes.js';
 import { auctionManager } from './auctionManager.js';
 import { getCreativeRenderer } from './creativeRenderers.js';
 import { hook } from './hook.js';
 import { fireNativeTrackers } from './native.js';
-import adapterManager from './adapterManager.js';
+import adapterManager, { bidderVersionOf } from './adapterManager.js';
 import { useMetrics } from './utils/perfMetrics.js';
 import { bidFilters } from './targeting/filters.ts';
 import { EVENT_TYPE_WIN, parseEventTrackers, TRACKER_METHOD_IMG } from './eventTrackers.js';
 import type { Bid } from "./bidfactory.ts";
 import type { SafeRendererConfig } from "./adUnits.ts";
 import { yieldsIf } from "./utils/yield.ts";
+import { coreObjectOf } from './tdlLiveView.js';
 import { PbPromise } from "./utils/promise.ts";
 
 const { AD_RENDER_FAILED, AD_RENDER_SUCCEEDED, STALE_RENDER, BID_WON, EXPIRED_RENDER } = EVENTS;
@@ -329,7 +330,11 @@ export const userActivation = {
 };
 
 /** The two detection paths share this one once-per-bid gate. */
-export function reportBidClick(bid: Bid, method: BidClickData['method'], assetId?: number | string): boolean {
+export function reportBidClick(given: Bid, method: BidClickData['method'], assetId?: number | string): boolean {
+  // A module's view of a bid, as bidClickTracking hands back the bid it
+  // kept, or an analytics adapter's copy of it, is reported as core's bid,
+  // once.
+  const bid = coreObjectOf(given);
   const settings = config.getConfig('bidClickTracking');
   if (settings?.enabled !== true || (bid?.mediaType !== 'banner' && bid?.native == null)) return false;
   // Banner click reports come from messages that any frame on the page, including the creative itself, can send
@@ -394,7 +399,11 @@ export const getRenderingData = hook('sync', function (bidResponse: Bid, options
 });
 
 function prepareBidForRendering(bidResponse: Bid, options?: RenderOptions): Bid {
-  const { ad, adUrl, cpm, originalCpm, safeRenderer } = bidResponse;
+  const { ad, adUrl, safeRenderer } = bidResponse;
+  // The price and other values core computed reach the creative only where its
+  // bidder may have what they were computed from.
+  const own = bidderVersionOf(bidResponse.bidderCode ?? bidResponse.bidder, bidResponse) ?? ({} as Bid);
+  const { cpm, originalCpm } = own;
   const repl = {
     AUCTION_PRICE: originalCpm || cpm,
     CLICKTHROUGH: options?.clickUrl || ''
@@ -402,6 +411,7 @@ function prepareBidForRendering(bidResponse: Bid, options?: RenderOptions): Bid 
 
   const result = {
     ...bidResponse,
+    instl: own.instl,
     ad: replaceMacros(ad, repl),
     adUrl: replaceMacros(adUrl, repl)
   };
@@ -409,7 +419,7 @@ function prepareBidForRendering(bidResponse: Bid, options?: RenderOptions): Bid 
   if (safeRenderer) {
     result.safeRenderer = {
       ...safeRenderer,
-      config: typeof safeRenderer?.getConfig === 'function' ? safeRenderer.getConfig(bidResponse) : safeRenderer?.config,
+      config: typeof safeRenderer?.getConfig === 'function' ? safeRenderer.getConfig(renderedBidFor(safeRenderer, bidResponse)) : safeRenderer?.config,
     };
   }
 

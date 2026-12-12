@@ -31,6 +31,7 @@ import type { Size } from "./types/common.d.ts";
 import type { Ext } from "./types/ortb/common.d.ts";
 import type { BidResponse, NativeBidResponse } from "./bidfactory.ts";
 import type { AdUnit } from "./adUnits.ts";
+import { labelDerived, termsAt, termsOf, termsWithin } from './tdlDerived.js';
 
 type LegacyAssets = Omit<{ [K in keyof (typeof NATIVE_KEYS)]: unknown }, (typeof NATIVE_KEYS_THAT_ARE_NOT_ASSETS)[number]>;
 type LegacyImageAssets = { icon: unknown, image: unknown };
@@ -209,9 +210,16 @@ export function decorateAdUnitsWithNativeParams(adUnits: AdUnit[]) {
       adUnit.nativeParams || adUnit?.mediaTypes?.native;
     if (nativeParams) {
       adUnit.nativeParams = processNativeAdUnitParams(nativeParams);
+      // A template chosen by a labeled native type carries its terms.
+      if (adUnit.nativeParams !== nativeParams) {
+        labelDerived(adUnit, 'nativeParams', termsOf(nativeParams));
+      }
     }
     if (adUnit.nativeParams) {
       adUnit.nativeOrtbRequest = adUnit.nativeParams.ortb || toOrtbNativeRequest(adUnit.nativeParams);
+      // The request carries every term in the params it was made from, the
+      // ones outside an ortb request they hold included.
+      labelDerived(adUnit, 'nativeOrtbRequest', termsWithin(nativeParams));
     }
   });
 }
@@ -423,8 +431,23 @@ export function filterEventTrackers(nativeResponse, bid) {
   return eventtrackers.filter(tracker => requestEventTrackers.some(requestTracker => requestTracker.event === tracker.event && requestTracker.methods.includes(tracker.method)));
 }
 
+// The rendered bidder's version of what the ad unit asks for, under the TDL
+// rule, which core sets at load.
+let requestVersion: (bidder: string, value: any) => any = (bidder, value) => value;
+
+/**
+ * Sets how a bid's native response is handed the ad unit's request, see
+ * `src/tdlControl.js`.
+ */
+export function versionNativeRequestsWith(version: (bidder: string, value: any) => any) {
+  requestVersion = version;
+}
+
+const bidderOf = (bid) => bid?.bidderCode ?? bid?.bidder;
+
 export function setNativeResponseProperties(bid, adUnit) {
-  const nativeOrtbRequest = adUnit?.nativeOrtbRequest;
+  const nativeOrtbRequest = requestVersion(bidderOf(bid), adUnit?.nativeOrtbRequest);
+  const nativeParams = requestVersion(bidderOf(bid), adUnit?.nativeParams);
   const nativeOrtbResponse = bid.native?.ortb;
 
   if (nativeOrtbRequest && nativeOrtbResponse) {
@@ -433,9 +456,10 @@ export function setNativeResponseProperties(bid, adUnit) {
   }
 
   ['rendererUrl', 'adTemplate'].forEach(prop => {
-    const val = adUnit?.nativeParams?.[prop];
+    const val = nativeParams?.[prop];
     if (val) {
       bid.native[prop] = getAssetValue(val);
+      labelDerived(bid.native, prop, termsAt(nativeParams, prop));
     }
   });
 }
@@ -463,7 +487,7 @@ export function getNativeRenderingData(bid, adUnit, keys) {
   if (bid.native.ortb) {
     data.ortb = bid.native.ortb;
   } else if (adUnit.mediaTypes?.native?.ortb) {
-    data.ortb = toOrtbNativeResponse(bid.native, adUnit.nativeOrtbRequest);
+    data.ortb = toOrtbNativeResponse(bid.native, requestVersion(bidderOf(bid), adUnit.nativeOrtbRequest));
   }
   return data;
 }

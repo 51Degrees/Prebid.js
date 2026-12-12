@@ -181,6 +181,13 @@ export type IdProviderSpec<P extends UserIdProvider> = StorageDisclosure & {
    */
   gvlid?: GVLIDs | typeof VENDORLESS_GVLID;
   /**
+   * The primary domain of the organization behind this submodule, where it
+   * publishes its TDL Verify lists, such as `example.com`. The release step for
+   * TDL Verify reads it from the module metadata to find this submodule's agreed
+   * pairs. https://github.com/jwrosewell/data-labels/blob/main/TDL-Verify.md
+   */
+  domain?: string;
+  /**
    * Google Additional Consent provider ID, for vendors that are not on the GVL.
    * Used by the TCF control module to check vendor consent against the CMP's Additional Consent string
    * when the module has no GVL ID. This is a different ID space from GVL IDs.

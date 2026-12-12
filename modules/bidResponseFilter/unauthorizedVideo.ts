@@ -2,6 +2,20 @@ import { EVENTS } from '../../src/constants.js';
 import * as events from '../../src/events.js';
 import { logWarn } from '../../src/utils.js';
 import type { Bid } from '../../src/bidfactory.ts';
+import { auctionManager } from '../../src/auctionManager.js';
+import { labelDerived, termsAt } from '../../src/tdlDerived.js';
+
+/**
+ * The terms of the battr lists that apply to a bid, from its request's and its
+ * ad unit's ortb2Imp, which a reason found from them carries.
+ */
+export function battrTermsOf(bid: Bid, index = auctionManager.index): string[] {
+  const mediaType = bid?.mediaType;
+  return [
+    ...termsAt(index.getBidRequest(bid)?.ortb2Imp, mediaType),
+    ...termsAt(index.getAdUnit(bid)?.ortb2Imp, mediaType),
+  ];
+}
 
 /**
  * AdCOM creative attributes for in-banner video: 6 (auto-play) and 7 (user-initiated).
@@ -233,7 +247,12 @@ function report(bid: Bid, adUnitCode: string, stage: UnauthorizedVideoStage, rea
   if (stages.has(stage)) return false;
   stages.add(stage);
   logWarn(`bidResponseFilter: ${reason} video from ${bid.bidder} on ad unit ${adUnitCode} (${stage}): ${signals.join(', ')}`);
-  events.emit(EVENTS.UNAUTHORIZED_VIDEO, { bid, adUnitCode, stage, reason, signals });
+  const payload = { bid, adUnitCode, stage, reason, signals };
+  // A video blocked by a labeled battr list carries its terms.
+  if (reason === 'blocked') {
+    labelDerived(payload, 'reason', battrTermsOf(bid));
+  }
+  events.emit(EVENTS.UNAUTHORIZED_VIDEO, payload);
   return true;
 }
 

@@ -15,6 +15,8 @@ import { GDPR_ACPIDS, GDPR_GVLIDS } from '../../../src/consentHandler.js';
 import { MODULE_TYPE_RTD } from '../../../src/activities/modules.js';
 import { registerActivityControl } from '../../../src/activities/rules.js';
 import { ACTIVITY_ENRICH_UFPD, ACTIVITY_TRANSMIT_EIDS } from '../../../src/activities/activities.js';
+import { tdlControl, tdlControlFactory } from '../../../src/tdlControl.js';
+import { coreObjectOf, isLiveView } from '../../../src/tdlLiveView.js';
 
 describe('Real time module', function () {
   let eventHandlers;
@@ -786,7 +788,8 @@ describe('Real time module', function () {
           const providerConf = conf.realTimeData.dataProviders.find((cfg) => cfg.name === provider.name);
           expect(provider[hook].called).to.be.true;
           expect(provider[hook].args).to.have.length(1);
-          expect(provider[hook].args[0]).to.include.members([eventArg, providerConf]);
+          expect(isLiveView(provider[hook].args[0][0])).to.be.true;
+          expect(provider[hook].args[0].map(coreObjectOf)).to.include.members([eventArg, providerConf]);
         });
       });
 
@@ -1074,6 +1077,268 @@ describe('Real time module', function () {
       submodule('realTimeData', provider);
       attached.push(provider);
       expect(rtdModule.subModules).to.include(provider);
+    });
+  });
+
+  describe('TDL control', () => {
+    const TERMS = 'https://m4ow.uk/mtm/2.txt';
+    const HOOKS = {
+      [EVENTS.AUCTION_INIT]: 'onAuctionInitEvent',
+      [EVENTS.AUCTION_END]: 'onAuctionEndEvent',
+      [EVENTS.BID_RESPONSE]: 'onBidResponseEvent',
+      [EVENTS.BID_REQUESTED]: 'onBidRequestEvent',
+      [EVENTS.BID_ACCEPTED]: 'onBidAcceptedEvent',
+    };
+    let tdlSandbox, paired, unpaired;
+
+    function provider(name) {
+      const sm = { name, init: () => true, seen: {} };
+      Object.values(HOOKS).forEach((hook) => {
+        sm[hook] = (args) => { sm.seen[hook] = args; };
+      });
+      return sm;
+    }
+
+    beforeEach(() => {
+      tdlSandbox = sinon.createSandbox();
+      const rule = tdlControlFactory({
+        dictionary: { [TERMS]: { 'publisher.example': ['analytics:paired', 'rtd:paired'] } },
+        pageDomain: () => 'publisher.example',
+      });
+      tdlSandbox.stub(tdlControl, 'versionFor').callsFake(rule.versionFor);
+      tdlSandbox.stub(tdlControl, 'writeScopeFor').callsFake(rule.writeScopeFor);
+      tdlSandbox.stub(tdlControl, 'keptScopeFor').callsFake(rule.keptScopeFor);
+      tdlSandbox.stub(tdlControl, 'liveScopeFor').callsFake(rule.liveScopeFor);
+      paired = provider('paired');
+      unpaired = provider('unpaired');
+      [paired, unpaired].forEach((sm) => rtdModule.attachRealTimeDataProvider(sm));
+      rtdModule.init(config);
+      config.setConfig({ realTimeData: { dataProviders: [{ name: 'paired' }, { name: 'unpaired' }] } });
+    });
+
+    afterEach(() => {
+      [paired, unpaired].forEach((sm) => rtdModule.detachRealTimeDataProvider(sm));
+      config.resetConfig();
+      tdlSandbox.restore();
+    });
+
+    const labeled = (source) => ({ source, uids: [{ id: source }], ext: { tdl: [TERMS] } });
+    const plain = (source) => ({ source, uids: [{ id: source }] });
+
+    // A labeled element is seen in each event's first test, so from then on
+    // each submodule is handed its own copy of a bid or a bidder request,
+    // which nothing written to the payload later reaches, and its live view of
+    // an auction, which leaves out whenever it is read what it may not have.
+    const AUCTION_EVENTS = [EVENTS.AUCTION_INIT, EVENTS.AUCTION_END];
+    describe('event hooks', () => {
+      Object.entries(HOOKS).forEach(([event, hook]) => {
+        const kept = !AUCTION_EVENTS.includes(event);
+        it(`'${hook}' gives the paired submodule the labeled element and the unpaired one a view without it`, () => {
+          const eid = plain('plain.example');
+          const tagged = labeled('labeled.example');
+          const args = { auctionId: 'a', ortb2: { user: { eids: [eid, tagged] } } };
+          mockEmitEvent(event, args);
+          expect(paired.seen[hook]).to.not.equal(args);
+          expect(paired.seen[hook]).to.eql(args);
+          expect(unpaired.seen[hook]).to.not.equal(args);
+          expect(unpaired.seen[hook].ortb2.user.eids).to.eql([eid]);
+          expect(unpaired.seen[hook].ortb2.user.eids[0]).to.not.equal(eid);
+          expect(args.ortb2.user.eids).to.eql([eid, tagged]);
+          if (!kept) {
+            // A live view of core's payload, which leaves out a labeled element
+            // written after the hand-off.
+            expect(isLiveView(paired.seen[hook])).to.equal(true);
+            expect(coreObjectOf(paired.seen[hook])).to.equal(args);
+            expect(coreObjectOf(unpaired.seen[hook].ortb2.user.eids[0])).to.equal(eid);
+            const later = labeled('later.example');
+            args.ortb2.user.eids.push(later);
+            expect(unpaired.seen[hook].ortb2.user.eids).to.eql([eid]);
+            expect(paired.seen[hook].ortb2.user.eids).to.eql([eid, tagged, later]);
+          }
+        });
+
+        it(`'${hook}' gives every submodule ${kept ? 'its own copy of' : 'its live view of'} the payload when nothing names terms`, () => {
+          const args = { auctionId: 'a', ortb2: { user: { eids: [plain('plain.example')] } } };
+          mockEmitEvent(event, args);
+          expect(paired.seen[hook]).to.not.equal(args);
+          expect(unpaired.seen[hook]).to.not.equal(args);
+          expect(paired.seen[hook]).to.eql(args);
+          expect(unpaired.seen[hook]).to.eql(args);
+          if (!kept) {
+            expect(coreObjectOf(paired.seen[hook])).to.equal(args);
+            expect(coreObjectOf(unpaired.seen[hook])).to.equal(args);
+          }
+        });
+      });
+
+      it('takes back what an unpaired submodule writes to the parts it can see, and keeps the left out element', () => {
+        const tagged = labeled('labeled.example');
+        const args = {
+          bids: [{ params: { placement: 1 } }],
+          ortb2: { site: { page: 'p' }, user: { eids: [tagged] } },
+        };
+        unpaired.onBidRequestEvent = (view) => {
+          view.bids[0].params.placement = 2; // same object as the real one
+          view.ortb2.site.page = 'changed'; // same object as the real one
+          view.ortb2.user.eids.push(plain('mine.example')); // a copy, merged back
+          view.ortb2.user.keywords = 'k'; // a copy, merged back
+          view.added = true; // a copy, merged back
+        };
+        mockEmitEvent(EVENTS.BID_REQUESTED, args);
+        expect(args.bids[0].params.placement).to.equal(2);
+        expect(args.ortb2.site.page).to.equal('changed');
+        expect(args.ortb2.user.eids).to.eql([tagged, plain('mine.example')]);
+        expect(args.ortb2.user.keywords).to.equal('k');
+        expect(args.added).to.equal(true);
+      });
+
+      it('lets a paired submodule change the real payload', () => {
+        const args = { ortb2: { user: { eids: [labeled('labeled.example')] } } };
+        paired.onBidRequestEvent = (view) => {
+          view.ortb2.user.eids.push(plain('mine.example'));
+          view.added = true;
+        };
+        mockEmitEvent(EVENTS.BID_REQUESTED, args);
+        expect(args.ortb2.user.eids).to.have.length(2);
+        expect(args.added).to.be.true;
+      });
+    });
+
+    describe('getTargetingData', () => {
+      let auctions;
+      beforeEach(() => {
+        auctions = {};
+        [paired, unpaired].forEach((sm) => {
+          sm.getTargetingData = (codes, cfg, consent, auction) => {
+            auctions[sm.name] = auction;
+            return { a1: { [sm.name]: 'yes' } };
+          };
+        });
+      });
+
+      it('gives each submodule its own view of the auction, and targets the real ad units', () => {
+        const seg = { id: 's1', ext: { tdl: [TERMS] } };
+        const auction = {
+          adUnitCodes: ['a1'],
+          adUnits: [{ code: 'a1', ortb2Imp: { ext: { data: { segment: [seg] } } } }],
+        };
+        const adUnits = auction.adUnits;
+        const result = rtdModule.getAdUnitTargeting(auction);
+        // Once a label has been seen, each is a live view of core's auction.
+        expect(coreObjectOf(auctions.paired)).to.equal(auction);
+        expect(auctions.paired.adUnits[0].ortb2Imp.ext.data.segment).to.eql([seg]);
+        expect(auctions.unpaired).to.not.equal(auction);
+        expect(auctions.unpaired.adUnits[0].ortb2Imp.ext.data.segment).to.eql([]);
+        expect(auction.adUnits[0].ortb2Imp.ext.data.segment).to.eql([seg]);
+        expect(result).to.equal(adUnits);
+        expect(auction.adUnits[0].adserverTargeting).to.eql({ paired: 'yes', unpaired: 'yes' });
+      });
+
+      it('gives each submodule its live view of the auction when nothing names terms, once a label has been seen', () => {
+        const auction = { adUnitCodes: ['a1'], adUnits: [{ code: 'a1' }] };
+        rtdModule.getAdUnitTargeting(auction);
+        expect(isLiveView(auctions.paired)).to.equal(true);
+        expect(coreObjectOf(auctions.paired)).to.equal(auction);
+        expect(coreObjectOf(auctions.unpaired)).to.equal(auction);
+        expect(auctions.unpaired).to.eql(auction);
+      });
+    });
+  });
+
+  describe('TDL control in setBidRequestsData', () => {
+    const TERMS = 'https://m4ow.uk/mtm/2.txt';
+    let tdlSandbox, paired, unpaired;
+
+    // Drives the getBidRequestData hook and resolves once core proceeds, which is
+    // after every collected scope has been merged back into the real request.
+    function runHook(reqBidsConfigObj) {
+      return new Promise((resolve) => {
+        rtdModule.setBidRequestsData(() => resolve(reqBidsConfigObj), reqBidsConfigObj);
+      });
+    }
+
+    beforeEach(() => {
+      tdlSandbox = sinon.createSandbox();
+      // rtd:paired is listed for the publisher, rtd:unpaired is not, so a labeled
+      // element reaches the paired submodule but is left out of the unpaired one.
+      const rule = tdlControlFactory({
+        dictionary: { [TERMS]: { 'publisher.example': ['rtd:paired'] } },
+        pageDomain: () => 'publisher.example',
+      });
+      tdlSandbox.stub(tdlControl, 'writeScopeFor').callsFake(rule.writeScopeFor);
+      tdlSandbox.stub(tdlControl, 'keptScopeFor').callsFake(rule.keptScopeFor);
+      paired = { name: 'paired', init: () => true, getBidRequestData: (req, done) => done() };
+      unpaired = { name: 'unpaired', init: () => true, getBidRequestData: (req, done) => done() };
+      [paired, unpaired].forEach((sm) => rtdModule.attachRealTimeDataProvider(sm));
+      rtdModule.init(config);
+      // paired is configured first, so it hands off before unpaired.
+      config.setConfig({ realTimeData: { dataProviders: [{ name: 'paired' }, { name: 'unpaired' }] } });
+    });
+
+    afterEach(() => {
+      [paired, unpaired].forEach((sm) => rtdModule.detachRealTimeDataProvider(sm));
+      config.resetConfig();
+      tdlSandbox.restore();
+    });
+
+    it('gives an unpaired submodule adUnits with the hidden element removed, which it cannot expose', async () => {
+      const seg = { seg: 1, tdl: [TERMS] };
+      const reqBidsConfigObj = {
+        adUnits: [{ code: 'slot', ortb2Imp: { ext: { data: seg } } }],
+        ortb2Fragments: { global: {}, bidder: {} },
+      };
+      let seenByUnpaired = 'unset';
+      unpaired.getBidRequestData = (req, done) => {
+        seenByUnpaired = req.adUnits[0].ortb2Imp.ext.data;
+        // writing an object that names the same terms must not bring the hidden one back
+        req.adUnits[0].ortb2Imp.ext.mine = { tdl: [TERMS], note: 'x' };
+        done();
+      };
+      await runHook(reqBidsConfigObj);
+      expect(seenByUnpaired).to.not.exist;
+      // the hidden element survives in the real adUnits
+      expect(reqBidsConfigObj.adUnits[0].ortb2Imp.ext.data).to.eql(seg);
+      // the unpaired submodule's own write is applied
+      expect(reqBidsConfigObj.adUnits[0].ortb2Imp.ext.mine).to.eql({ tdl: [TERMS], note: 'x' });
+    });
+
+    it('lets a paired submodule write to the real fragments and keeps hidden elements after the hook', async () => {
+      const hidden = { seg: 1, tdl: [TERMS] };
+      const reqBidsConfigObj = {
+        adUnits: [],
+        ortb2Fragments: { global: { site: { ext: { data: hidden } } }, bidder: {} },
+      };
+      paired.getBidRequestData = (req, done) => {
+        // a write a paired submodule makes on an unprotected path reaches the real fragments
+        req.ortb2Fragments.global.site.name = 'paired-site';
+        done();
+      };
+      await runHook(reqBidsConfigObj);
+      expect(reqBidsConfigObj.ortb2Fragments.global.site.name).to.equal('paired-site');
+      // the hidden element is still in the real fragments after the hook completes
+      expect(reqBidsConfigObj.ortb2Fragments.global.site.ext.data).to.eql(hidden);
+    });
+
+    it('does not give a later unpaired submodule a labeled element an earlier paired submodule added', async () => {
+      const reqBidsConfigObj = {
+        adUnits: [{ code: 'slot', ortb2Imp: { ext: {} } }],
+        ortb2Fragments: { global: {}, bidder: {} },
+      };
+      let unpairedSaw = 'unset';
+      paired.getBidRequestData = (req, done) => {
+        // paired may have the terms, so it adds a labeled element to the shared adUnits
+        req.adUnits[0].ortb2Imp.ext.data = { seg: 9, tdl: [TERMS] };
+        done();
+      };
+      unpaired.getBidRequestData = (req, done) => {
+        unpairedSaw = req.adUnits[0].ortb2Imp.ext.data;
+        done();
+      };
+      await runHook(reqBidsConfigObj);
+      // the labeled element the paired submodule added in the same hand-off must not reach the unpaired one
+      expect(unpairedSaw).to.not.exist;
+      // but it is present in the real adUnits
+      expect(reqBidsConfigObj.adUnits[0].ortb2Imp.ext.data).to.eql({ seg: 9, tdl: [TERMS] });
     });
   });
 });

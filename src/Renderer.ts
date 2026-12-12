@@ -205,6 +205,92 @@ export function isRendererRequired(renderer: Pick<Renderer, 'url' | 'renderNow'>
   return !!(renderer && (renderer.url || renderer.renderNow));
 }
 
+// The renderers bidders supplied on their bids, as core took the bids from them.
+const fromBidders = new WeakSet<object>();
+// The publisher's renderers, those core built from the publisher's renderer
+// definitions.
+const fromPublisher = new WeakSet<object>();
+
+/**
+ * Notes a renderer as the publisher's, as core builds one from the publisher's
+ * definition, so it never counts as a bidder's.
+ */
+export function markPublisherRenderer(renderer: unknown) {
+  if (renderer != null && typeof renderer === 'object') {
+    fromPublisher.add(renderer);
+  }
+}
+
+/**
+ * Notes a renderer as one its bidder supplied, so it is handed its bidder's
+ * version of the bid. Any other renderer, such as one from the ad unit or the
+ * publisher's settings, isn't one receiver's, so it is handed the bid with
+ * every labeled element left out. That holds where a bidder hands the
+ * publisher's own renderer back on its bid too, or a copy with the same url
+ * or render function.
+ *
+ * @param renderer the renderer on the bid
+ * @param publisherOwn the publisher's renderers the bidder was handed, from the
+ *        ad unit and its media types
+ */
+export function markBidderRenderer(renderer: unknown, publisherOwn: unknown[] = []) {
+  if (renderer != null && typeof renderer === 'object' && !fromPublisher.has(renderer) && !publisherOwn.some((own) => samePublisherRenderer(renderer, own))) {
+    fromBidders.add(renderer);
+  }
+}
+
+// The function a renderer or a renderer definition renders with: the one set
+// with setRender on a Renderer, and `render` on a definition.
+function renderFnOf(renderer: any) {
+  if (Object.prototype.hasOwnProperty.call(renderer, '_render')) {
+    return renderer._render;
+  }
+  return renderer instanceof Renderer ? undefined : renderer.render;
+}
+
+// Whether a renderer on a bid is the publisher's: the same object, or one with
+// the same url or the same render function, as a copy of it would have.
+function samePublisherRenderer(renderer: any, own: any) {
+  if (renderer === own) {
+    return true;
+  }
+  if (own == null || typeof own !== 'object') {
+    return false;
+  }
+  const fn = renderFnOf(own);
+  return (own.url != null && renderer.url === own.url) || (typeof fn === 'function' && renderFnOf(renderer) === fn);
+}
+
+// The version of a bid a renderer is handed, which core sets at load, see
+// `src/tdlControl.js`.
+let renderedVersion: (bid: any, fromBidder: boolean) => any = (bid) => bid;
+
+/**
+ * Sets how a renderer is handed the bid it renders.
+ */
+export function versionRenderedBidsWith(version: (bid: any, fromBidder: boolean) => any) {
+  renderedVersion = version;
+}
+
+/**
+ * The version of `bid` that `renderer` is handed.
+ */
+export function renderedBidFor(renderer: unknown, bid: any) {
+  return renderedVersion(bid, renderer != null && typeof renderer === 'object' && fromBidders.has(renderer) && !fromPublisher.has(renderer)) ?? {};
+}
+
+// The write scope a renderer is handed the bid it renders in, which core sets
+// at load, see `src/tdlControl.js`. Without the rule it is handed the bid.
+type RenderedScope = { version: any, mergeBack: () => void };
+let renderedScope: (bid: any, fromBidder: boolean) => RenderedScope = (bid) => ({ version: bid, mergeBack() {} });
+
+/**
+ * Sets the write scope a renderer is handed the bid it renders in.
+ */
+export function scopeRenderedBidsWith(scope: (bid: any, fromBidder: boolean) => RenderedScope) {
+  renderedScope = scope;
+}
+
 /**
  * Render the bid returned by the adapter
  * @param renderer Renderer object installed by adapter
@@ -212,15 +298,32 @@ export function isRendererRequired(renderer: Pick<Renderer, 'url' | 'renderNow'>
  * @param doc context document of bid
  */
 export function executeRenderer(renderer: Renderer, bid: any, doc?: Document): Promise<void> {
-  let docContext = null;
-  if (renderer.config && renderer.config.documentResolver) {
-    docContext = renderer.config.documentResolver(bid, document, doc);// a user provided callback, which should return a Document, and expect the parameters; bid, sourceDocument, renderDocument
+  // The renderer is handed its live view of the bid, and what it writes to the
+  // parts it can see reaches the bid as it writes, from a render queued until
+  // the renderer's script loads too.
+  const scope = renderedScope(bid, renderer != null && typeof renderer === 'object' && fromBidders.has(renderer) && !fromPublisher.has(renderer));
+  const handed = scope.version ?? {};
+  let rendered;
+  try {
+    let docContext = null;
+    if (renderer.config && renderer.config.documentResolver) {
+      docContext = renderer.config.documentResolver(handed, document, doc);// a user provided callback, which should return a Document, and expect the parameters; bid, sourceDocument, renderDocument
+    }
+    if (!docContext) {
+      docContext = document;
+    }
+    renderer.documentContext = docContext;
+    rendered = renderer.render(handed, renderer.documentContext);
+  } finally {
+    scope.mergeBack();
   }
-  if (!docContext) {
-    docContext = document;
-  }
-  renderer.documentContext = docContext;
-  return PbPromise.resolve(renderer.render(bid, renderer.documentContext));
+  return PbPromise.resolve(rendered).then((result) => {
+    scope.mergeBack();
+    return result;
+  }, (error) => {
+    scope.mergeBack();
+    throw error;
+  });
 }
 
 function isRendererPreferredFromAdUnit(adUnitCode: AdUnitCode) {

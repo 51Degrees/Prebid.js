@@ -75,6 +75,8 @@ import { getGlobal } from "./prebidGlobal.ts";
 import { browserSupportsYield, yieldAll } from "./utils/yield.ts";
 import { type MediaType } from "./mediaTypes.ts";
 import { getRendererDef, isRendererAllowed, RENDERER_TYPES } from "./utils/renderers.ts";
+import { carryLabel, labelDerived, termsOf, termsWithin } from './tdlDerived.js';
+import { coreObjectOf } from './tdlLiveView.js';
 
 export { gdprDataHandler, gppDataHandler, uspDataHandler, coppaDataHandler, gcmDataHandler } from './consentHandler.js';
 
@@ -91,7 +93,7 @@ export const dep = {
 
 const _bidderRegistry = {};
 const _aliasRegistry: { [aliasCode: BidderCode]: BidderCode } = {};
-const _analyticsRegistry: { [P in AnalyticsProvider]?: { adapter: AnalyticsAdapter<P>, gvlid?: GVLIDs, enabled?: boolean, config?: SomeAnalyticsConfig } } = {};
+const _analyticsRegistry: { [P in AnalyticsProvider]?: { adapter: AnalyticsAdapter<P>, gvlid?: GVLIDs, domain?: string, enabled?: boolean, config?: SomeAnalyticsConfig } } = {};
 
 let _s2sConfigs : any[] | any = [];
 config.getConfig('s2sConfig', config => {
@@ -269,6 +271,11 @@ export type AliasBidderOptions = {
    */
   useBaseGvlid?: boolean;
   /**
+   * The primary domain of the organization behind this alias, as on
+   * `BidderSpec.domain`. The alias does not take the original adapter's.
+   */
+  domain?: string;
+  /**
    * If true, the alias will not be communicated to Prebid Server.
    */
   skipPbsAliasing?: boolean
@@ -279,7 +286,23 @@ export type AnalyticsAdapter<P extends AnalyticsProvider> = StorageDisclosure & 
   enableAnalytics(config: AnalyticsConfig<P>): void;
   disableAnalytics?: () => void;
   gvlid?: GVLIDs | ((config: AnalyticsConfig<P>) => GVLIDs);
+  /**
+   * The primary domain of the organization behind this analytics adapter,
+   * where it publishes its TDL Verify lists, such as `example.com`. The
+   * release step for TDL Verify reads it from the module metadata to find this
+   * analytics adapter's agreed pairs. It can be given here or to
+   * `registerAnalyticsAdapter`, which takes precedence.
+   * https://github.com/jwrosewell/data-labels/blob/main/TDL-Verify.md
+   */
+  domain?: string;
 };
+
+// A bid request with its rendererSupport labeled with the terms it was decided
+// under.
+function labelled<T extends object>(bidRequest: T, rendererTerms: Set<string>): T {
+  labelDerived(bidRequest, 'rendererSupport', rendererTerms);
+  return bidRequest;
+}
 
 function getBids<SRC extends BidSource, BIDDER extends BidderCode | null>({ bidderCode, auctionId, bidderRequestId, adUnits, src, metrics, getTid }: GetBidsOptions<SRC, BIDDER>): BidRequest<BIDDER>[] {
   return adUnits.reduce((result, adUnit) => {
@@ -302,6 +325,11 @@ function getBids<SRC extends BidSource, BIDDER extends BidderCode | null>({ bidd
           },
           getDefinedParams(adUnit, ADUNIT_BID_PROPERTIES),
         );
+        // A tid taken from the ad unit, such as one a twin ad unit's labeled
+        // ortb2Imp gave, keeps its terms in the request's ortb2Imp.
+        if (tid === adUnit.transactionId) {
+          carryLabel(adUnit, 'transactionId', bid.ortb2Imp.ext, 'tid');
+        }
 
         const mediaTypes = bid.mediaTypes == null ? adUnit.mediaTypes : bid.mediaTypes;
 
@@ -319,7 +347,11 @@ function getBids<SRC extends BidSource, BIDDER extends BidderCode | null>({ bidd
           incrementBidderRequestsCounter(adUnit.code, bidderCode);
         }
 
-        bids.push(Object.assign({}, bid, {
+        // Whether core uses a bidder's renderer depends on the renderers the
+        // publisher set, so it carries their terms.
+        const rendererTerms = termsWithin([adUnit.renderer, adUnit.safeRenderer, (bid as any).renderer, (bid as any).safeRenderer,
+          ...Object.values(mediaTypes || {}).map((def: any) => [def?.renderer, def?.safeRenderer, { ext: { tdl: termsOf(def) } }])]);
+        bids.push(labelled(Object.assign({}, bid, {
           adUnitCode: adUnit.code,
           transactionId: adUnit.transactionId,
           adUnitId: adUnit.adUnitId,
@@ -351,7 +383,7 @@ function getBids<SRC extends BidSource, BIDDER extends BidderCode | null>({ bidd
               ];
             })
           )
-        }));
+        }), rendererTerms));
         return bids;
       }, [])
     );
@@ -959,7 +991,10 @@ const adapterManager = {
             }
 
             const skipPbsAliasing = options && options.skipPbsAliasing;
-            newAdapter = newBidder(Object.assign({}, spec, { code: alias, gvlid, acpId, skipPbsAliasing }));
+            // An alias can be another organization's, so it takes only the
+            // domain it is given.
+            const domain = options?.domain;
+            newAdapter = newBidder(Object.assign({}, spec, { code: alias, gvlid, acpId, domain, skipPbsAliasing }));
             _aliasRegistry[alias] = bidderCode;
           }
           adapterManager.registerBidAdapter(newAdapter, alias, {
@@ -976,19 +1011,24 @@ const adapterManager = {
   resolveAlias(alias) {
     return resolveAlias(alias);
   },
-  registerAnalyticsAdapter<P extends AnalyticsProvider>({ adapter, code, gvlid, acpId }: {
+  registerAnalyticsAdapter<P extends AnalyticsProvider>({ adapter, code, gvlid, acpId, domain }: {
     adapter: AnalyticsAdapter<P>,
     code: P,
     gvlid?: GVLIDs,
     /**
      * Google Additional Consent provider ID, for vendors that are not on the GVL.
      */
-    acpId?: number
+    acpId?: number,
+    /**
+     * The primary domain of the organization behind this analytics adapter,
+     * as on `AnalyticsAdapter.domain`, given beside its gvlid.
+     */
+    domain?: string
   }) {
     if (adapter && code) {
       if (typeof adapter.enableAnalytics === 'function') {
         adapter.code = code;
-        _analyticsRegistry[code] = { adapter, gvlid };
+        _analyticsRegistry[code] = { adapter, gvlid, domain };
         GDPR_GVLIDS.register(MODULE_TYPE_ANALYTICS, code, gvlid);
         GDPR_ACPIDS.register(MODULE_TYPE_ANALYTICS, code, acpId);
       } else {
@@ -1071,7 +1111,10 @@ const adapterManager = {
   },
   triggerBilling: (() => {
     const BILLED = new WeakSet();
-    return (bid) => {
+    return (given) => {
+      // A module's view of a bid, or an analytics adapter's copy of it, is
+      // billed as core's bid, once.
+      const bid = coreObjectOf(given);
       if (!BILLED.has(bid)) {
         BILLED.add(bid);
         (parseEventTrackers(bid.eventtrackers)[EVENT_TYPE_IMPRESSION]?.[TRACKER_METHOD_IMG] || [])
@@ -1111,7 +1154,14 @@ const adapterManager = {
           const bidderRequests = auctionManager.getBidsRequested().filter((br) =>
             resolveAlias(br.bidderCode) === bidder
           );
-          invokeBidderMethod(bidder, method, ...target, bidderRequests, ...args);
+          // The bidder is handed its live view of its requests, as its
+          // callbacks are, and what it writes to them reaches them as it writes.
+          const scope = callbackScope(bidder, bidderRequests);
+          try {
+            invokeBidderMethod(bidder, method, ...target, scope.version, ...args);
+          } finally {
+            scope.mergeBack();
+          }
         }
       });
     Object.entries(_analyticsRegistry).forEach(([name, entry]: any) => {
@@ -1152,11 +1202,80 @@ function invokeBidderMethod(bidder, method, spec, fn, ...params) {
   }
 }
 
-function tryCallBidderMethod(bidder, method, param) {
+// What a bidder's callback is handed in place of `param`: the bidder's own
+// version under the TDL rule, which core sets at load.
+let callbackVersion: (bidder: string, param: unknown) => unknown = (bidder, param) => param;
+
+/**
+ * Sets how a bidder's callbacks are handed their parameter, see
+ * `src/tdlControl.js`.
+ */
+export function versionCallbacksWith(version: (bidder: string, param: unknown) => unknown) {
+  callbackVersion = version;
+}
+
+/**
+ * The bidder's own version of `value`, as its callbacks are handed it.
+ */
+export function bidderVersionOf<T>(bidder: string, value: T): T {
+  return callbackVersion(bidder, value) as T;
+}
+
+// What a bidder's isBidRequestValid and buildRequests are handed in place of
+// core's bid requests: the bidder's live view under the TDL rule, which core
+// sets at load, so a bidder that keeps them reads its own version whenever it
+// reads. Without the rule they are handed core's own.
+let liveVersion: (bidder: string, value: unknown) => unknown = (bidder, value) => value;
+
+/**
+ * Sets how a bidder's isBidRequestValid and buildRequests are handed core's
+ * bid requests, see `src/tdlControl.js`.
+ */
+export function liveBidRequestsWith(version: (bidder: string, value: unknown) => unknown) {
+  liveVersion = version;
+}
+
+/**
+ * The bidder's live view of core's `value`, as isBidRequestValid and
+ * buildRequests are handed it.
+ */
+export function bidderLiveViewOf<T>(bidder: string, value: T): T {
+  return liveVersion(bidder, value) as T;
+}
+
+// How a bidder's callback is handed its parameter and how what it writes there
+// is taken back: the bidder's own write scope under the TDL rule, which core
+// sets at load. Without the rule the callback is handed the parameter itself.
+type CallbackScope = { version: unknown, mergeBack: () => void };
+let callbackScope: (bidder: string, param: unknown) => CallbackScope = (bidder, param) => ({ version: param, mergeBack() {} });
+
+/**
+ * Sets the write scope a bidder's callbacks are handed their parameter in, see
+ * `src/tdlControl.js`.
+ */
+export function scopeCallbacksWith(scope: (bidder: string, param: unknown) => CallbackScope) {
+  callbackScope = scope;
+}
+
+// A callback is handed the bidder's live view of the parameter, which leaves
+// out whatever the bidder may not have whenever it reads, so nothing written to the
+// parameter later reaches it unless the bidder may have it. What it writes to
+// the parts it can see reaches the parameter, as a bidder that fills its price
+// macro in the creative in onBidWon expects, after it returns too.
+function tryCallBidderMethod(bidder, method, given) {
+  // A module's view of core's object, as bidViewabilityIO hands back
+  // the bid it kept, or an analytics adapter's copy, is taken as core's
+  // object.
+  const param = coreObjectOf(given);
   if (param?.source !== S2S.SRC) {
     const target = getBidderMethod(bidder, method);
     if (target != null) {
-      invokeBidderMethod(bidder, method, ...target, param);
+      const scope = callbackScope(bidder, param);
+      try {
+        invokeBidderMethod(bidder, method, ...target, scope.version);
+      } finally {
+        scope.mergeBack();
+      }
     }
   }
 }

@@ -39,10 +39,119 @@ import { lock } from "./targeting/lock.ts";
 import { isBidUsable } from './targeting/filters.ts';
 import { recordSlotTargeting, slotHasTargetedAdId, updateSlotTargetingFromMap } from "./utils/gptTargeting.ts";
 import { gptEventHandler } from "./utils/gptEvents.ts";
+import { derivedTermsOf, labelDerived } from './tdlDerived.js';
 
 var pbTargetingKeys = [];
 
 const MAX_DFP_KEYLENGTH = 20;
+
+// What an ad server, named `gam` or `ast`, is handed in place of
+// `targetingSet`: its own version under the TDL rule, which core sets at load.
+let adServerVersion = (server: string, targetingSet) => targetingSet;
+
+/**
+ * Sets how the ad server is handed the targeting core sets, see
+ * `src/tdlControl.js`.
+ */
+export function versionAdServerTargetingWith(version: (server: string, targetingSet: any) => any) {
+  adServerVersion = version;
+}
+
+// The write scope the ad server is handed the targeting in, which core sets
+// at load, see `src/tdlControl.js`. Without it the ad server is handed its
+// version, and nothing is taken back.
+let adServerScope = (server: string, targetingSet) => ({ version: adServerVersion(server, targetingSet), mergeBack() {} });
+
+/**
+ * Sets the write scope the ad server is handed the targeting in.
+ */
+export function scopeAdServerTargetingWith(scope: (server: string, targetingSet: any) => { version: any, mergeBack: () => void }) {
+  adServerScope = scope;
+}
+
+/**
+ * Carries each targeting value's terms from the bids it was made from, so a
+ * value made from a labeled element is left out for a receiver that may not
+ * have it. A bid's key is matched to the output key that holds its value: the
+ * same key, or the key with the bid's code after it, as send-all-bids writes
+ * it, each as long as the ad server allows.
+ */
+function labelFromBids(flatTargeting, bids) {
+  bids.forEach((bid) => {
+    const values = flatTargeting[bid.adUnitCode];
+    if (values == null || bid.adserverTargeting == null) return;
+    // A bid's code can be computed too, as multibid names an extra bid by its
+    // rank, so each key named with the code carries its terms.
+    const codeTerms = derivedTermsOf(bid, 'bidderCode');
+    Object.keys(bid.adserverTargeting).forEach((key) => {
+      const named = `${key}_${bid.bidderCode}`.substring(0, MAX_DFP_KEYLENGTH);
+      if (codeTerms.length > 0 && values[named] != null) {
+        labelDerived(values, named, codeTerms);
+      }
+      const terms = derivedTermsOf(bid.adserverTargeting, key);
+      if (terms.length === 0) return;
+      const value = String(bid.adserverTargeting[key]);
+      // The output key may be cut to the ad server's length, and a value that
+      // holds a comma or a list is matched as text, so a match is never missed.
+      [key, key.substring(0, MAX_DFP_KEYLENGTH), `${key}_${bid.bidderCode}`.substring(0, MAX_DFP_KEYLENGTH)].forEach((out) => {
+        const now = values[out];
+        if (now != null && (Array.isArray(now) ? now.join(',') : String(now)).includes(value)) {
+          labelDerived(values, out, terms);
+        }
+      });
+    });
+  });
+}
+
+// The terms of a bid's price as it is compared with others to choose one: those
+// of its cpm and of its desirability.
+const priceTerms = (bid) => [...derivedTermsOf(bid, 'cpm'), ...derivedTermsOf(bid, 'desirability')];
+
+/**
+ * Labels the targeting of each bid chosen by comparing prices with the terms of
+ * every price compared, so it is left out for a receiver that may not have
+ * them. The ad unit's top-level keys come from the bid that won against every
+ * other bid on the ad unit. A bidder's own keys come from its bid that won
+ * against its other bids there, and from a bid kept against other bidders'
+ * where a bid limit keeps only some.
+ *
+ * @param flatTargeting the targeting by ad unit, labeled in place
+ * @param pool the bids compared, before any was chosen
+ * @param winners the bid that won each ad unit
+ * @param included the bids whose own keys were added
+ * @param bidLimit the bid limit, by ad unit or for all
+ */
+function labelFromComparison(flatTargeting, pool, winners, included, bidLimit) {
+  const ownerOf = (bid) => bid.originalBidder ?? bid.bidderCode;
+  const comparedOn = (code) => pool.filter((bid) => bid.adUnitCode === code);
+  const termsOfAll = (bids) => Array.from(new Set<string>(bids.flatMap(priceTerms)));
+  const label = (values, keys, terms) => {
+    if (terms.length === 0) return;
+    keys.forEach((key) => {
+      if (values[key] != null) labelDerived(values, key, terms);
+    });
+  };
+  winners.forEach((winner) => {
+    const values = flatTargeting[winner.adUnitCode];
+    const compared = comparedOn(winner.adUnitCode);
+    if (values == null || winner.adserverTargeting == null || compared.length < 2) return;
+    const keys = Object.keys(winner.adserverTargeting).flatMap((key) => [
+      key.substring(0, MAX_DFP_KEYLENGTH),
+      ...(key === TARGETING_KEYS.DEAL ? [`${key}_${winner.bidderCode}`.substring(0, MAX_DFP_KEYLENGTH)] : []),
+    ]);
+    label(values, keys, termsOfAll(compared));
+  });
+  included.forEach((bid) => {
+    const values = flatTargeting[bid.adUnitCode];
+    if (values == null || bid.adserverTargeting == null) return;
+    const compared = comparedOn(bid.adUnitCode);
+    const own = compared.filter((other) => ownerOf(other) === ownerOf(bid));
+    const limit = typeof bidLimit === 'object' ? bidLimit?.[bid.adUnitCode] : bidLimit;
+    const limited = limit > 0 && new Set(compared.map(ownerOf)).size > limit;
+    const terms = termsOfAll([...(own.length > 1 ? own : []), ...(limited ? compared : [])]);
+    label(values, Object.keys(bid.adserverTargeting).map((key) => `${key}_${bid.bidderCode}`.substring(0, MAX_DFP_KEYLENGTH)), terms);
+  });
+}
 
 const CFG_ALLOW_TARGETING_KEYS = `targetingControls.allowTargetingKeys`;
 const CFG_ADD_TARGETING_KEYS = `targetingControls.addTargetingKeys`;
@@ -292,8 +401,17 @@ export function newTargeting(auctionManager) {
     },
 
     setTargetingForGPT: hook('sync', function (adUnit?: AdUnitCode | AdUnitCode[]) {
-      const { flatTargeting: targetingSet, targetedAdIdsByAdUnit } = computeAllTargeting(adUnit);
-      targeting.updateGPTTargeting(targetingSet, 'set', (targetingData) => lock.lock(targetingData), targetedAdIdsByAdUnit);
+      const { flatTargeting: computed, targetedAdIdsByAdUnit } = computeAllTargeting(adUnit);
+      // Core splits each value it sets on a slot in place, which reaches what
+      // it computed through the ad server's view, or is taken back from its
+      // version.
+      const scope = adServerScope('gam', computed);
+      const targetingSet = scope.version;
+      try {
+        targeting.updateGPTTargeting(targetingSet, 'set', (targetingData) => lock.lock(targetingData), targetedAdIdsByAdUnit);
+      } finally {
+        scope.mergeBack();
+      }
 
       Object.keys(targetingSet).forEach((adUnitCode) => {
         Object.keys(targetingSet[adUnitCode]).forEach((targetingKey) => {
@@ -303,10 +421,12 @@ export function newTargeting(auctionManager) {
         });
       });
 
-      targeting.targetingDone(targetingSet);
+      // A hook and an event are handed what core computed, with each value's
+      // terms, so each receiver gets its own version of it.
+      targeting.targetingDone(computed);
 
       // emit event
-      events.emit(EVENTS.SET_TARGETING, targetingSet);
+      events.emit(EVENTS.SET_TARGETING, computed);
     }, 'setTargetingForGPT'),
 
     targetingDone: hook('sync', function (targetingSet: ByAdUnit<GPTTargetingValues>) {
@@ -341,7 +461,7 @@ export function newTargeting(auctionManager) {
      * Sets targeting for AST
      */
     setTargetingForAst(adUnitCodes?: AdUnitCode | AdUnitCode[]) {
-      const astTargeting = targeting.getAllTargeting(adUnitCodes);
+      const astTargeting = adServerScope('ast', targeting.getAllTargeting(adUnitCodes)).version;
 
       try {
         targeting.resetPresetTargetingAST(adUnitCodes);
@@ -553,7 +673,7 @@ export function newTargeting(auctionManager) {
       updatePBTargetingKeys(adUnitCode);
     });
 
-    return { targeting: targetingLevels, targetedAdIdsByAdUnit };
+    return { targeting: targetingLevels, targetedAdIdsByAdUnit, winners, includedBids };
   }
 
   /**
@@ -567,12 +687,14 @@ export function newTargeting(auctionManager) {
    * @param [winSorter = highestDesirabilityFirst] - sorter method
    */
   function computeAllTargeting(adUnitCode?: AdUnitCode | AdUnitCode[], bidLimit?: number, bidsReceived?: Bid[], winReducer = getHighestDesirability, winSorter = highestDesirabilityFirst): { flatTargeting: ByAdUnit<TargetingValues>, targetedAdIdsByAdUnit: ByAdUnit<Set<string>> } {
-    bidsReceived ||= getBidsReceived(winReducer, winSorter);
+    // The bids compared, before any was chosen, for the labels of the bids chosen.
+    const pool = bidsReceived ?? getUsableBids();
+    bidsReceived ||= getHighestCpmBidsFromBidPool(pool, winReducer, undefined, undefined, winSorter);
     const adUnitCodes = getAdUnitCodes(adUnitCode);
     const adUnitBidLimit = getAdUnitBidLimitMap(adUnitCodes, bidLimit);
     const { customKeysByUnit, filteredBids } = getfilteredBidsAndCustomKeys(adUnitCodes, bidsReceived);
     const bidsSorted = getHighestCpmBidsFromBidPool(filteredBids, winReducer, adUnitBidLimit, undefined, winSorter);
-    let { targeting, targetedAdIdsByAdUnit } = getTargetingLevels(bidsSorted, customKeysByUnit, adUnitCodes, winReducer, winSorter);
+    let { targeting, targetedAdIdsByAdUnit, winners, includedBids } = getTargetingLevels(bidsSorted, customKeysByUnit, adUnitCodes, winReducer, winSorter);
 
     const defaultKeys = Object.keys(Object.assign({}, DEFAULT_TARGETING_KEYS));
     let allowedKeys = config.getConfig(CFG_ALLOW_TARGETING_KEYS);
@@ -608,6 +730,8 @@ export function newTargeting(auctionManager) {
         delete flatTargeting[code][TARGETING_KEYS.VERSION];
       }
     });
+    labelFromBids(flatTargeting, filteredBids);
+    labelFromComparison(flatTargeting, pool, winners, includedBids, adUnitBidLimit);
 
     return { flatTargeting, targetedAdIdsByAdUnit };
   }
@@ -775,7 +899,13 @@ export function newTargeting(auctionManager) {
   }
 
   function getBidsReceived(winReducer = getOldestHighestCpmBid, winSorter = undefined, bidEligibility: (bid: Bid) => boolean = () => true) {
-    const bidsReceived = auctionManager.getBidsReceived().reduce((bids, bid) => {
+    return getHighestCpmBidsFromBidPool(getUsableBids(bidEligibility), winReducer, undefined, undefined, winSorter);
+  }
+
+  // The bids received that targeting may use, before one is chosen for each
+  // bidder on each ad unit.
+  function getUsableBids(bidEligibility: (bid: Bid) => boolean = () => true) {
+    return auctionManager.getBidsReceived().reduce((bids, bid) => {
       const bidCacheEnabled = config.getConfig('useBidCache');
       const filterFunction = config.getConfig('bidCacheFilterFunction');
       const isBidFromLastAuction = latestAuctionForAdUnit[bid.adUnitCode] === bid.auctionId;
@@ -790,8 +920,6 @@ export function newTargeting(auctionManager) {
 
       return bids;
     }, []);
-
-    return getHighestCpmBidsFromBidPool(bidsReceived, winReducer, undefined, undefined, winSorter);
   }
 
   /**
