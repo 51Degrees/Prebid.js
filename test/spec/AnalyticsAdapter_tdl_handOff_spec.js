@@ -4,7 +4,6 @@ import { clearEvents } from 'src/events.js';
 import { EVENTS } from 'src/constants.js';
 import adapterManager from 'src/adapterManager.js';
 import { tdlControl, tdlControlFactory } from 'src/tdlControl.js';
-import { labeledSeen, termsOf } from 'src/tdlDerived.js';
 import AnalyticsAdapter, { setDebounceDelay } from '../../libraries/analyticsAdapter/AnalyticsAdapter.js';
 import { registerBidder } from 'src/adapters/bidderFactory.js';
 import { auctionManager } from 'src/auctionManager.js';
@@ -14,10 +13,9 @@ import { coreObjectOf } from 'src/tdlLiveView.js';
 
 const TERMS = 'https://terms.example/hand-off.txt';
 
-// What an analytics adapter that keeps an event and reads it later is handed,
-// before and after a labeled element has been seen on the page. This file
-// runs on its own page, and its first tests run before anything here reads a
-// labeled element, so no label has been seen on the page while they run.
+// What an analytics adapter that keeps an event and reads it later is handed:
+// a copy taken at hand-off, from the moment the page loads, on a page with no
+// label too.
 describe('Analytics adapters, the payload as handed over', () => {
   let sandbox, adapters, kept;
 
@@ -61,18 +59,19 @@ describe('Analytics adapters, the payload as handed over', () => {
   const labeledEid = () => ({ source: 'labeled.example', uids: [{ id: 'l', atype: 1 }], tdl: [TERMS] });
   const after = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  describe('with no label seen on the page', () => {
+  describe('on a page with no label', () => {
     [0, 100].forEach((delay) => {
-      it(`hands each adapter the payload itself, with an analytics delay of ${delay} ms`, async () => {
-        expect(labeledSeen()).to.equal(false);
+      it(`hands each adapter a copy taken at hand-off, not the payload, with an analytics delay of ${delay} ms`, async () => {
         setDebounceDelay(delay);
         keepingAdapters();
         const payload = adUnits();
         events.emit(EVENTS.BEFORE_REQUEST_BIDS, payload);
         await after(delay + 50);
-        expect(kept.keptpaired).to.equal(payload);
-        expect(kept.keptunpaired).to.equal(payload);
-        expect(labeledSeen()).to.equal(false);
+        ['keptpaired', 'keptunpaired'].forEach((code) => {
+          expect(kept[code]).to.not.equal(payload);
+          expect(kept[code]).to.eql(payload);
+          expect(coreObjectOf(kept[code])).to.equal(payload);
+        });
       });
     });
   });
@@ -80,11 +79,9 @@ describe('Analytics adapters, the payload as handed over', () => {
   // userId's adUnitEidsHook writes userIdAsEids onto the ad units after
   // BEFORE_REQUEST_BIDS is handed over. Here the ad units hold nothing labeled
   // when they are handed over, and a labeled eid is written into them later.
-  describe('once a label has been seen on the page', () => {
+  describe('with a labeled eid written into the payload later', () => {
     [0, 100].forEach((delay) => {
       it(`hands each adapter its own copy, which a labeled eid written later doesn't reach, with an analytics delay of ${delay} ms`, async () => {
-        termsOf({ tdl: [TERMS] });
-        expect(labeledSeen()).to.equal(true);
         setDebounceDelay(delay);
         keepingAdapters();
         const payload = adUnits();
@@ -103,7 +100,7 @@ describe('Analytics adapters, the payload as handed over', () => {
 
   // An adapter keeps the bid it is handed, and hands its copy back to core,
   // as a module that bills, marks a winner or reports a click with it would.
-  describe('once a label has been seen on the page, a copy an adapter hands back to core', () => {
+  describe('a copy an adapter hands back to core', () => {
     const billed = [];
     const BILLING = 'handOffBilling';
     let count = 0;
@@ -118,7 +115,6 @@ describe('Analytics adapters, the payload as handed over', () => {
     });
     beforeEach(() => {
       billed.length = 0;
-      termsOf({ tdl: [TERMS] });
     });
     afterEach(() => {
       config.resetConfig();

@@ -6,12 +6,11 @@ import { config } from 'src/config.js';
 import { EVENTS } from 'src/constants.js';
 import { newBidder, processBidderRequests, registerBidder } from 'src/adapters/bidderFactory.js';
 import adapterManager from 'src/adapterManager.js';
-import { labeledSeen, termsOf } from 'src/tdlDerived.js';
 import { bindHooks, bindReads } from 'src/tdlBinding.js';
 import { auctionManager } from 'src/auctionManager.js';
 import { reportBidClick, userActivation } from 'src/adRendering.js';
 import { getHook } from 'src/hook.js';
-import { liveViews } from 'src/tdlLiveView.js';
+import { coreObjectOf, isLiveView, liveViews } from 'src/tdlLiveView.js';
 import * as rtdModule from 'modules/rtdModule/index.js';
 import 'modules/appnexusBidAdapter.js';
 
@@ -21,10 +20,8 @@ import 'modules/appnexusBidAdapter.js';
 // submodule's auction events and getTargetingData, and a vendor module's hooks
 // on what makeBidRequests answers and on processBidderRequests.
 //
-// This file runs on its own page, and its first tests run before anything
-// here reads a labeled element, so no label has been seen on the page while
-// they run. Each of those checks that the module is handed what it was
-// handed before, core's own object or, for a bidder, core's proxy over it.
+// The first tests run on a page with no label, and each checks that the
+// module is handed its live view of core's object, not the object itself.
 // Each test after them hands over data that holds nothing labeled, then
 // writes a labeled element into core's object, and checks that it doesn't
 // reach what the module kept.
@@ -35,6 +32,12 @@ let count = 0;
 const plainEid = () => ({ source: 'plain.example', uids: [{ id: 'p', atype: 1 }] });
 const labeledEid = (terms) => ({ source: 'labeled.example', uids: [{ id: 'l', atype: 1 }], ext: { tdl: [terms] } });
 const holdsLabeled = (value) => JSON.stringify(value).includes('labeled.example');
+
+// What a module is handed in place of core's object: its live view of it.
+function expectLiveViewOf(handed, real) {
+  expect(isLiveView(handed)).to.equal(true);
+  expect(coreObjectOf(handed)).to.equal(real);
+}
 
 // Terms of the test's own, listed for the publisher with a receiver that is
 // none of the modules here, so none of them is paired for them.
@@ -192,45 +195,44 @@ describe('TDL, what a module that keeps what it is handed holds later, where it 
     config.resetConfig();
   });
 
-  describe('with no label seen on the page, what it was handed before', function () {
-    afterEach(function () {
-      expect(labeledSeen()).to.equal(false);
-    });
-
-    it('a bidder\'s isBidRequestValid and buildRequests, core\'s proxies over its requests', function () {
+  describe('on a page with no label, the module\'s live view of core\'s object', function () {
+    it('a bidder\'s isBidRequestValid and buildRequests, live views of its requests and their ortb2', function () {
       const real = bidderHandOff();
-      expect(keptByBidder.valid.ortb2).to.equal(real.bids[0].ortb2);
-      expect(keptByBidder.bids[0].ortb2).to.equal(real.bids[0].ortb2);
-      expect(keptByBidder.request.ortb2).to.equal(real.ortb2);
+      expect(isLiveView(keptByBidder.valid)).to.equal(true);
+      expect(isLiveView(keptByBidder.bids[0])).to.equal(true);
+      expect(isLiveView(keptByBidder.request)).to.equal(true);
+      expectLiveViewOf(keptByBidder.valid.ortb2, real.bids[0].ortb2);
+      expectLiveViewOf(keptByBidder.bids[0].ortb2, real.bids[0].ortb2);
+      expectLiveViewOf(keptByBidder.request.ortb2, real.ortb2);
     });
 
     it('an RTD submodule\'s onAuctionEndEvent', function () {
       rtdOn();
       const payload = auction();
       events.emit(EVENTS.AUCTION_END, payload);
-      expect(keptByRtd.auctionEnd).to.equal(payload);
+      expectLiveViewOf(keptByRtd.auctionEnd, payload);
     });
 
     it('an RTD submodule\'s getTargetingData', function () {
       rtdOn();
       const payload = auction();
       rtdModule.getAdUnitTargeting(payload);
-      expect(keptByRtd.targeting).to.equal(payload);
+      expectLiveViewOf(keptByRtd.targeting, payload);
     });
 
     it('a vendor module\'s hook on what makeBidRequests answers', function () {
       const { kept, real } = makeBidRequestsHandOff();
-      expect(kept).to.equal(real);
+      expectLiveViewOf(kept, real);
     });
 
     it('a module\'s events.on handler', function () {
       const bid = billableBid();
-      expect(eventHandOff(EVENTS.BID_WON, bid)).to.equal(bid);
+      expectLiveViewOf(eventHandOff(EVENTS.BID_WON, bid), bid);
     });
 
     it('a module\'s read of the configuration', function () {
       config.setConfig({ keptViews: { site: { name: 'set' } } });
-      expect(reads.config.getConfig('keptViews')).to.equal(config.getConfig('keptViews'));
+      expectLiveViewOf(reads.config.getConfig('keptViews'), config.getConfig('keptViews'));
     });
 
     it('every handler of an event a module emits, the payload as it is, nested objects too', function () {
@@ -254,19 +256,17 @@ describe('TDL, what a module that keeps what it is handed holds later, where it 
 
     it('a vendor module\'s hook on processBidderRequests', function () {
       const { handed, real, spec } = processBidderRequestsHandOff();
-      expect(handed.bids).to.equal(real.bids);
-      expect(handed.request).to.equal(real);
+      expectLiveViewOf(handed.bids, real.bids);
+      expectLiveViewOf(handed.request, real);
       expect(handed.passed[0]).to.equal(spec);
       expect(spec.buildRequests).to.not.equal(BIDDER.buildRequests);
     });
   });
 
-  describe('once a label has been seen on the page, a view a labeled element written later doesn\'t reach', function () {
+  describe('a view a labeled element written later doesn\'t reach', function () {
     let terms;
     beforeEach(function () {
       terms = unpairedTerms(sandbox);
-      termsOf({ tdl: [terms] });
-      expect(labeledSeen()).to.equal(true);
     });
 
     it('a bidder\'s isBidRequestValid and buildRequests', function () {
@@ -342,11 +342,10 @@ describe('TDL, what a module that keeps what it is handed holds later, where it 
   // What upstream relies on where a module keeps what it read or was handed,
   // and hands it back to core or writes to it: the view is mapped back to
   // core's object, and a write reaches core's object whenever it is made.
-  describe('once a label has been seen on the page, what upstream relies on', function () {
+  describe('what upstream relies on', function () {
     let terms;
     beforeEach(function () {
       terms = unpairedTerms(sandbox);
-      termsOf({ tdl: [terms] });
       billed.length = 0;
     });
 

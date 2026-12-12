@@ -508,8 +508,8 @@ export const processBidderRequests = hook('async', function<B extends BidderCode
   const metrics = adapterMetrics(bidderRequest);
   onCompletion = metrics.startTiming('total').stopBefore(onCompletion);
   const tidGuard = guardTids(bidderRequest);
-  // Once a labeled element has been seen on the page, the bidder is handed its
-  // live view of each request, which leaves out whenever it is read what the
+  // The bidder is handed its live view of each request, which leaves out
+  // whenever it is read what the
   // bidder may not have, so a bidder that keeps them never reads an element
   // written there later that it isn't paired for.
   const live = (request) => bidderLiveViewOf(spec.code, request);

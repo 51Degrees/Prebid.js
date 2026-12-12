@@ -75,7 +75,7 @@ import { getGlobal } from "./prebidGlobal.ts";
 import { browserSupportsYield, yieldAll } from "./utils/yield.ts";
 import { type MediaType } from "./mediaTypes.ts";
 import { getRendererDef, isRendererAllowed, RENDERER_TYPES } from "./utils/renderers.ts";
-import { carryLabel, labelDerived, labeledSeen, termsOf, termsWithin } from './tdlDerived.js';
+import { carryLabel, labelDerived, termsOf, termsWithin } from './tdlDerived.js';
 import { coreObjectOf } from './tdlLiveView.js';
 
 export { gdprDataHandler, gppDataHandler, uspDataHandler, coppaDataHandler, gcmDataHandler } from './consentHandler.js';
@@ -1154,10 +1154,9 @@ const adapterManager = {
           const bidderRequests = auctionManager.getBidsRequested().filter((br) =>
             resolveAlias(br.bidderCode) === bidder
           );
-          // Once a labeled element has been seen on the page, the bidder is
-          // handed its live view of its requests, as its callbacks are, and
-          // what it writes to them reaches them as it writes.
-          const scope = labeledSeen() ? callbackScope(bidder, bidderRequests) : { version: bidderRequests, mergeBack() {} };
+          // The bidder is handed its live view of its requests, as its
+          // callbacks are, and what it writes to them reaches them as it writes.
+          const scope = callbackScope(bidder, bidderRequests);
           try {
             invokeBidderMethod(bidder, method, ...target, scope.version, ...args);
           } finally {
@@ -1258,10 +1257,8 @@ export function scopeCallbacksWith(scope: (bidder: string, param: unknown) => Ca
   callbackScope = scope;
 }
 
-// Until a labeled element has been seen on the page, a callback is handed the
-// parameter itself where the bidder may have all of it, as without the rule.
-// After that it is handed the bidder's live view, which leaves out whatever
-// the bidder may not have whenever it reads, so nothing written to the
+// A callback is handed the bidder's live view of the parameter, which leaves
+// out whatever the bidder may not have whenever it reads, so nothing written to the
 // parameter later reaches it unless the bidder may have it. What it writes to
 // the parts it can see reaches the parameter, as a bidder that fills its price
 // macro in the creative in onBidWon expects, after it returns too.

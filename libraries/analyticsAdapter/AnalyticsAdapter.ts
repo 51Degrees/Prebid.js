@@ -4,7 +4,7 @@ import { deepClone, isPlainObject, logError, logMessage } from '../../src/utils.
 import * as events from '../../src/events.js';
 import { config } from '../../src/config.js';
 import { tdlScope } from '../../src/tdlScope.js';
-import { carryLabels, labeledSeen } from '../../src/tdlDerived.js';
+import { carryLabels } from '../../src/tdlDerived.js';
 import { recordCopy } from '../../src/tdlLiveView.js';
 import { MODULE_TYPE_ANALYTICS } from '../../src/activities/modules.js';
 
@@ -351,18 +351,15 @@ export default function AnalyticsAdapter<PROVIDER extends AnalyticsProvider>(opt
     if (sequence != null && (lastQueuedEvent == null || sequence > lastQueuedEvent)) {
       lastQueuedEvent = sequence;
     }
-    // Once a labeled element has been seen on the page, the adapter is handed a
-    // copy of its version taken now, as the event is handed over, which shares
-    // no list or plain object with core. That holds even where nothing in the
-    // event is withheld from the adapter, as a labeled element may be written
-    // into the payload later. Until then the version is taken after the
-    // debounce, as the payload is then, and it's the payload itself where
-    // nothing in it is withheld.
+    // The adapter is handed a copy of its version taken now, as the event is
+    // handed over, which shares no list or plain object with core. That holds
+    // even where nothing in the event is withheld from the adapter, as a
+    // labeled element may be written into the payload later.
     // Where the version or its copy can't be taken, as for a payload that refers
     // back to itself, the adapter isn't handed the event, and an error is logged.
     let handed = null;
     try {
-      handed = labeledSeen() ? versionsOf(this, args) : null;
+      handed = versionsOf(this, args);
       if (handed != null && !handed.skip) {
         const copied = copyAtHandOff({ labels: handed.labels, args: handed.args });
         handed.labels = copied.labels;
@@ -376,7 +373,7 @@ export default function AnalyticsAdapter<PROVIDER extends AnalyticsProvider>(opt
       if (lastTrackedEvent == null || sequence > lastTrackedEvent) {
         lastTrackedEvent = sequence;
       }
-      const { skip, labels: ownLabels, args: seen } = handed ?? versionsOf(this, args);
+      const { skip, labels: ownLabels, args: seen } = handed;
       if (skip) {
         return;
       }

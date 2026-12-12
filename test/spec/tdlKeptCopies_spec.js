@@ -11,23 +11,21 @@ import { registerBidder } from 'src/adapters/bidderFactory.js';
 import adapterManager from 'src/adapterManager.js';
 import { executeRenderer } from 'src/Renderer.js';
 import { targeting } from 'src/targeting.js';
-import { labeledSeen, termsOf } from 'src/tdlDerived.js';
 import { bindHooks } from 'src/tdlBinding.js';
+import { coreObjectOf, isLiveView } from 'src/tdlLiveView.js';
 import * as rtdModule from 'modules/rtdModule/index.js';
 import { init as initUserIds, setSubmoduleRegistry } from 'modules/userId/index.js';
 
 // What a module that keeps what core hands it, and reads it later, is handed,
-// before and after a labeled element has been seen on the page. One class of
-// hand-off at a time: a bidder's callbacks, a renderer, an RTD submodule's
+// from the moment the page loads. One class of hand-off at a time: a bidder's callbacks, a renderer, an RTD submodule's
 // handlers of a bid and its getBidRequestData, a user ID submodule, a vendor
 // module's hook on a core function and an ad server's targeting.
 //
-// This file runs on its own page, and its first tests run before anything
-// here reads a labeled element, so no label has been seen on the page while
-// they run. Each of those checks that the module is handed core's own object,
-// as without the rule. Each test after them hands over data that holds
-// nothing labeled, then writes a labeled element into core's object, and
-// checks that it doesn't reach what the module kept. The last check that a
+// The first tests run on a page with no label, and each checks that the
+// module is handed its live view of core's object, not the object itself.
+// Each test after them hands over data that holds nothing labeled, then
+// writes a labeled element into core's object, and checks that it doesn't
+// reach what the module kept. The last check that a
 // write the module makes from a timer, after the call returns, reaches core's
 // object, as without the rule.
 
@@ -37,6 +35,12 @@ let count = 0;
 const plainEid = () => ({ source: 'plain.example', uids: [{ id: 'p', atype: 1 }] });
 const labeledEid = (terms) => ({ source: 'labeled.example', uids: [{ id: 'l', atype: 1 }], ext: { tdl: [terms] } });
 const holdsLabeled = (value) => JSON.stringify(value).includes('labeled.example');
+
+// What a module is handed in place of core's object: its live view of it.
+function expectLiveViewOf(handed, real) {
+  expect(isLiveView(handed)).to.equal(true);
+  expect(coreObjectOf(handed)).to.equal(real);
+}
 
 // Terms of the test's own, listed for the publisher with a receiver that is
 // none of the modules here, so none of them is paired for them.
@@ -163,66 +167,60 @@ describe('TDL, what a module that keeps what it is handed holds later', function
     delete window.apntag;
   });
 
-  describe('with no label seen on the page, core\'s own object, as without the rule', function () {
-    afterEach(function () {
-      expect(labeledSeen()).to.equal(false);
-    });
-
+  describe('on a page with no label, the module\'s live view of core\'s object', function () {
     it('a bidder\'s onBidWon', function () {
       const bid = wonBid();
       adapterManager.callBidWonBidder(CALLBACKS, bid, []);
-      expect(keptByCallbacks.won).to.equal(bid);
+      expectLiveViewOf(keptByCallbacks.won, bid);
     });
 
     it('a bidder\'s onDataDeletionRequest', function () {
       const real = bidderRequest();
       sandbox.stub(auctionManager, 'getBidsRequested').returns([real]);
       adapterManager.callDataDeletionRequest();
-      expect(keptByCallbacks.deletion[0]).to.equal(real);
+      expectLiveViewOf(keptByCallbacks.deletion[0], real);
     });
 
     it('a renderer', async function () {
       const bid = wonBid();
       await executeRenderer(publisherRenderer(), bid);
-      expect(keptByRenderer).to.equal(bid);
+      expectLiveViewOf(keptByRenderer, bid);
     });
 
     it('an RTD submodule\'s onBidResponseEvent', function () {
       rtdOn();
       const bid = wonBid();
       events.emit(EVENTS.BID_RESPONSE, bid);
-      expect(keptByRtd.bidResponse).to.equal(bid);
+      expectLiveViewOf(keptByRtd.bidResponse, bid);
     });
 
     it('an RTD submodule\'s getBidRequestData', async function () {
       rtdOn();
       const request = rtdRequest();
       await new Promise((resolve) => rtdModule.setBidRequestsData(resolve, request));
-      expect(keptByRtd.adUnits).to.equal(request.adUnits);
+      expectLiveViewOf(keptByRtd.adUnits, request.adUnits);
     });
 
     it('a user ID submodule\'s getId', async function () {
       const stored = await idsHandOff('keptIdsBefore');
-      expect(keptByIds.keptIdsBefore.params).to.equal(stored.params);
+      expectLiveViewOf(keptByIds.keptIdsBefore.params, stored.params);
     });
 
     it('a vendor module\'s hook on a core function', function () {
       const options = { adUnits: [], ortb2Fragments: { global: { user: { ext: { eids: [plainEid()] } } }, bidder: {} } };
-      expect(hookHandOff(options)).to.equal(options);
+      expectLiveViewOf(hookHandOff(options), options);
     });
 
     it('an ad server\'s targeting, AST', function () {
       const list = ['a'];
-      expect(astHandOff(sandbox, { slot: { hb_bidder: 'keptBidder', hb_list: list } })).to.equal(list);
+      expectLiveViewOf(astHandOff(sandbox, { slot: { hb_bidder: 'keptBidder', hb_list: list } }), list);
     });
   });
 
-  describe('once a label has been seen on the page, a copy a labeled element written later doesn\'t reach', function () {
+  describe('what a labeled element written later doesn\'t reach', function () {
     let terms;
     beforeEach(function () {
       terms = unpairedTerms(sandbox);
-      termsOf({ tdl: [terms] });
-      expect(labeledSeen()).to.equal(true);
     });
 
     it('a bidder\'s onBidWon', function () {
@@ -299,11 +297,10 @@ describe('TDL, what a module that keeps what it is handed holds later', function
     });
   });
 
-  describe('once a label has been seen on the page, a write the module makes after the call returns reaches core\'s object', function () {
+  describe('a write the module makes after the call returns reaches core\'s object', function () {
     const later = (fn) => new Promise((resolve) => setTimeout(() => { fn(); resolve(); }, 0));
     beforeEach(function () {
-      termsOf({ tdl: [unpairedTerms(sandbox)] });
-      expect(labeledSeen()).to.equal(true);
+      unpairedTerms(sandbox);
     });
 
     it('a bidder\'s onBidWon', async function () {

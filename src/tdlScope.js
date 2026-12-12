@@ -26,14 +26,11 @@ import { deepAccess, isPlainObject, transformAdServerTargetingObj } from './util
  * are not changed, because the page is the publisher's own code.
  */
 
-// What a module's read gives it: its live view of core's data once a labeled
-// element has been seen on the page, so what it keeps leaves out whenever it is
-// read what it may not have, one written there later too, and a write it may
-// make reaches core's data, whenever it makes it. Until then it is its group's
-// version, which is the data itself where it may have everything.
-const versionScope = (moduleType, moduleName, data) => ({ version: tdlControl.versionFor(moduleType, moduleName, data), mergeBack() {} });
+// What a module's read gives it: its live view of core's data, so what it keeps
+// leaves out whenever it is read what it may not have, one written there later
+// too, and a write it may make reaches core's data, whenever it makes it.
 function readFor(moduleType, moduleName, data) {
-  return tdlControl.liveScopeFor(moduleType, moduleName, data, versionScope).version;
+  return tdlControl.liveScopeFor(moduleType, moduleName, data).version;
 }
 
 // A receiver's version of each item of a list that a read builds afresh, such
@@ -174,7 +171,7 @@ function bidderCode(name) {
  *        code reads under an alias's code while core runs it as that alias
  * @param {{live: boolean}} [options] `live` where the reads are a module's
  *        own, as the build binds them, so each read gives the module its live
- *        view of core's data once a labeled element has been seen on the page.
+ *        view of core's data.
  *        A library that hands each receiver its version itself, as the
  *        analytics library does, reads without it
  * @returns {Object} the module's reads of the auctions, the configuration, the

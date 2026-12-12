@@ -788,7 +788,8 @@ describe('Real time module', function () {
           const providerConf = conf.realTimeData.dataProviders.find((cfg) => cfg.name === provider.name);
           expect(provider[hook].called).to.be.true;
           expect(provider[hook].args).to.have.length(1);
-          expect(provider[hook].args[0]).to.include.members([eventArg, providerConf]);
+          expect(isLiveView(provider[hook].args[0][0])).to.be.true;
+          expect(provider[hook].args[0].map(coreObjectOf)).to.include.members([eventArg, providerConf]);
         });
       });
 

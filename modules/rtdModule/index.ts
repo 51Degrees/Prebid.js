@@ -10,7 +10,6 @@ import { MODULE_TYPE_RTD } from '../../src/activities/modules.js';
 import { guardOrtb2Fragments } from '../../libraries/objectGuard/ortbGuard.js';
 import { activityParamsBuilder } from '../../src/activities/params.js';
 import { tdlControl } from '../../src/tdlControl.js';
-import { labeledSeen } from '../../src/tdlDerived.js';
 import type { StartAuctionOptions } from "../../src/prebid.ts";
 import type { ProviderConfig, RTDProviderConfig } from "./spec.ts";
 
@@ -91,13 +90,8 @@ const setEventsListeners = (function () {
         events.on(ev as any, (args) => {
           preprocess && (preprocess as any)(args);
           subModules.forEach(sm => {
-            // Each submodule gets its own version of the payload, under the
-            // receiver code `rtd:<name>`. Where nothing in it names terms the
-            // submodule may not have, that is the payload itself, so what the
-            // submodule changes reaches the real data, as without the rule.
-            // Otherwise each list and object on the way to a left out element is a
-            // copy. Once a labeled element has been seen on the page, each is
-            // the submodule's live view, which leaves out whenever it is read
+            // Each submodule gets its own live view of the payload, under the
+            // receiver code `rtd:<name>`, which leaves out whenever it is read
             // what the submodule may not have, so a submodule that keeps it
             // sees nothing written to it later that it may not have. What the
             // submodule writes to the parts it can see reaches the real data
@@ -258,17 +252,13 @@ export const setBidRequestsData = timedAuctionHook('rtd', function setBidRequest
   const adUnitsKey = 'adUnits';
 
   relevantSubModules.forEach(sm => {
-    // The submodule gets its own version of the first party data and the ad units,
-    // under the receiver code rtd:<name>, with every element it may not have left
-    // out. A write to a part the version shares with the request reaches the
-    // request at once, and the next submodule reading shared data sees it. A write
-    // to a copied part is taken back into the request in exitHook, where the left
-    // out elements are kept and one submodule's writes never undo another's.
-    // Once a labeled element has been seen on the page, each version is the
-    // submodule's live view, so a submodule that keeps it sees nothing written
-    // to the request later that it may not have. Its writes then reach the
-    // request as it makes them, so the next submodule sees them as it would
-    // without the rule, a write made after its callback too.
+    // The submodule gets its own live view of the first party data and the ad
+    // units, under the receiver code rtd:<name>, with every element it may not
+    // have left out whenever it reads, so a submodule that keeps them sees
+    // nothing written to the request later that it may not have. Its writes
+    // reach the request under the write rule as it makes them, so the next
+    // submodule sees them as it would without the rule, a write made after its
+    // callback too.
     const fpdScope = tdlControl.keptScopeFor(MODULE_TYPE_RTD, sm.name, reqBidsConfigObj[fpdKey] ?? {});
     const adUnitsScope = tdlControl.keptScopeFor(MODULE_TYPE_RTD, sm.name, reqBidsConfigObj[adUnitsKey]);
     scopes.push(fpdScope, adUnitsScope);
@@ -314,10 +304,8 @@ export const setBidRequestsData = timedAuctionHook('rtd', function setBidRequest
       logError(`Error executing ${sm.name}.getBidRequestData`, e);
       pendingPrioritySubModules.delete(sm);
     }
-    if (labeledSeen()) {
-      fpdScope.mergeBack();
-      adUnitsScope.mergeBack();
-    }
+    fpdScope.mergeBack();
+    adUnitsScope.mergeBack();
   });
 
   // The callback is what normally notices that the last priority submodule is done. If that
@@ -327,9 +315,7 @@ export const setBidRequestsData = timedAuctionHook('rtd', function setBidRequest
   }
 
   function onGetBidRequestDataCallback() {
-    if (labeledSeen()) {
-      (scopesOf.get(this) ?? []).forEach((scope) => scope.mergeBack());
-    }
+    (scopesOf.get(this) ?? []).forEach((scope) => scope.mergeBack());
     if (isDone) {
       return;
     }
@@ -379,13 +365,10 @@ export function getAdUnitTargeting(auction) {
     try {
       // Each submodule reads its group's version of the auction, under the receiver
       // code `rtd:<name>`, and the targeting it answers goes on the real ad units
-      // below. Submodules that may have the same elements share one version.
-      // Once a labeled element has been seen on the page, it is the submodule's
-      // live view of the auction, so a submodule that keeps it reads its own
-      // version whenever it reads.
+      // below. It is the submodule's live view of the auction, so a submodule
+      // that keeps it reads its own version whenever it reads.
       const name = relevantSubModules[i].name;
-      const seen = tdlControl.liveScopeFor(MODULE_TYPE_RTD, name, auction, (moduleType, moduleName, data) =>
-        ({ version: tdlControl.versionFor(moduleType, moduleName, data), mergeBack() {} })).version;
+      const seen = tdlControl.liveScopeFor(MODULE_TYPE_RTD, name, auction).version;
       smTargeting = relevantSubModules[i].getTargetingData(adUnitCodes, relevantSubModules[i].config, _userConsent, seen);
     } catch (e) {
       // This runs as the AUCTION_END preprocess, outside the try/catch that guards the event

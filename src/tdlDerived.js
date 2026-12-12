@@ -9,10 +9,6 @@ const isPlainObject = (value) => Object.prototype.toString.call(value) === '[obj
  * without a cycle.
  */
 
-// Whether the rule has read an element that names terms, or recorded a value
-// derived from one, anywhere on the page. It never goes back to false.
-let labelSeen = false;
-
 /**
  * The terms documents an element names.
  *
@@ -23,21 +19,9 @@ export function termsOf(node) {
   if (!isPlainObject(node)) {
     return [];
   }
-  const terms = [].concat(node.tdl, isPlainObject(node.ext) ? node.ext.tdl : [])
+  return [].concat(node.tdl, isPlainObject(node.ext) ? node.ext.tdl : [])
     .filter((value) => typeof value === 'string' && value !== '');
-  if (terms.length > 0) {
-    labelSeen = true;
-  }
-  return terms;
 }
-
-/**
- * Whether a labeled element has been seen on the page, by any read of an
- * element's terms or any value recorded as derived from one.
- *
- * @returns {boolean}
- */
-export const labeledSeen = () => labelSeen;
 
 // Values core or one of Prebid.js's own modules copied or computed from a
 // labeled element, such as a targeting value made from a bid's meta, which
@@ -70,7 +54,6 @@ export function labelDerived(container, key, terms) {
   if (container == null || typeof container !== 'object' || named.length === 0) {
     return;
   }
-  labelSeen = true;
   if (!derived.has(container)) {
     derived.set(container, new Map());
     holding += 1;

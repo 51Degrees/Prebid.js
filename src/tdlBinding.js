@@ -6,7 +6,6 @@ import * as events from './events.js';
 import { getGlobal } from './prebidGlobal.js';
 import { targeting } from './targeting.js';
 import { NO_RECEIVER, tdlControl } from './tdlControl.js';
-import { labeledSeen } from './tdlDerived.js';
 import { processBidderRequests } from './adapters/bidderFactory.js';
 import { tdlScope } from './tdlScope.js';
 
@@ -256,11 +255,9 @@ const isHookable = (target) => typeof target === 'function' &&
 // module passes on through `next` is merged back into the real data, so a
 // write may add or change elements the receiver could see, and an element it
 // was not given stays where it was, even where the module passed on another
-// object in its place. Until a labeled element has been seen on the page,
-// the module gets the real data where nothing is left out, as it does without
-// the rule. After that the version is the module's live view, where `kept`,
-// so a module that keeps what its hook was handed sees nothing written to it
-// later that it may not have.
+// object in its place. Where `kept` is LIVE, the version is the module's live
+// view, so a module that keeps what its hook was handed sees nothing written
+// to it later that it may not have.
 const isPromise = (value) => Object.prototype.toString.call(value) === '[object Promise]';
 
 // The receiver's side of a promise core hands a hook: `handed` resolves to the
@@ -324,16 +321,10 @@ function asReceiver(receiver, fn, kept) {
   return function (next, ...args) {
     const [moduleType, moduleName] = receiver();
     const real = Object.assign({}, args);
-    if (kept === LIVE && labeledSeen()) {
+    if (kept === LIVE) {
       return asLiveReceiver(moduleType, moduleName, fn, real, args).call(this, next);
     }
-    const scope = kept && kept !== LIVE ? tdlControl.keptScopeFor(moduleType, moduleName, real) : tdlControl.writeScopeFor(moduleType, moduleName, real);
-    // The pass may read the first label, so whether one has been seen is asked
-    // again.
-    if (kept === LIVE && labeledSeen()) {
-      scope.mergeBack();
-      return asLiveReceiver(moduleType, moduleName, fn, real, args).call(this, next);
-    }
+    const scope = kept ? tdlControl.keptScopeFor(moduleType, moduleName, real) : tdlControl.writeScopeFor(moduleType, moduleName, real);
     const version = scope.version;
     const promised = new Map();
     args.forEach((value, index) => {
@@ -420,8 +411,8 @@ export function bindHooks(receivers) {
       return target.getHooks(made != null ? { ...options, hook: made } : options, ...rest);
     }
     const [fn, ...rest] = args;
-    // Once a labeled element has been seen on the page, the hook is handed the
-    // module's live view of its arguments, and what makeBidRequests answers,
+    // The hook is handed the module's live view of its arguments, and what
+    // makeBidRequests answers,
     // the bidder requests of a whole auction, and what processBidderRequests
     // is handed, each value's own live view.
     return target[method](wrap(fn, keptAs(target, method)), ...rest);
