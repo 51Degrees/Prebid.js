@@ -463,6 +463,8 @@ export function tdlScope(moduleType, moduleName, { live = false } = {}) {
     // The module's version of data core hands it, for a hand-off that
     // gives each receiver its own version.
     versionOf,
+    // The live view the module already holds of data, or undefined.
+    heldViewOf: (data) => tdlControl.heldLiveViewFor(moduleType, name(), data),
     // The module's scoped version of one of core's auctions.
     auctionOf: scopedAuction,
     targeting: scopedTargeting,

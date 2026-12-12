@@ -17,10 +17,12 @@ import { MODULE_TYPE_ANALYTICS } from '../../src/activities/modules.js';
 // payload and its labels, and each list and object of the copy down to
 // RECORDED_LEVELS below the payload is recorded against core's, so core maps
 // a copy the adapter hands back, such as a bid to triggerBilling, to its own
-// object.
-function copyAtHandOff(value) {
+// object. Where the adapter already holds a live view of a list or object at
+// those levels, as one its hook was handed, it gets that view in place of a
+// copy, so it finds the object it keyed on again.
+function copyAtHandOff(value, heldViewOf: (data: any) => any = () => undefined) {
   const copied = deepClone(value);
-  completeCopy(value, copied, new Set(), -1);
+  completeCopy(value, copied, new Set(), -1, heldViewOf);
   return copied;
 }
 
@@ -29,20 +31,37 @@ function copyAtHandOff(value) {
 // is the payload, a property of it or an item of one of its lists maps back.
 const RECORDED_LEVELS = 2;
 
-function completeCopy(from, to, seen, level) {
-  if (from == null || typeof from !== 'object' || to == null || typeof to !== 'object' || seen.has(from)) {
-    return;
+// Completes the copy `to` of `from`, and gives what goes in its place, which
+// is the adapter's held view of `from` where it has one and `to` otherwise.
+function completeCopy(from, to, seen, level, heldViewOf) {
+  if (from == null || typeof from !== 'object' || to == null || typeof to !== 'object') {
+    return to;
+  }
+  if (level >= 0 && level <= RECORDED_LEVELS) {
+    const held = heldViewOf(from);
+    if (held !== undefined) {
+      return held;
+    }
+  }
+  if (seen.has(from)) {
+    return to;
   }
   seen.add(from);
+  const complete = (item, key) => {
+    const put = completeCopy(item, to[key], seen, level + 1, heldViewOf);
+    if (put !== to[key]) {
+      to[key] = put;
+    }
+  };
   if (Array.isArray(from)) {
     if (level <= RECORDED_LEVELS) {
       recordCopy(to, from);
     }
-    from.forEach((item, index) => completeCopy(item, to[index], seen, level + 1));
-    return;
+    from.forEach(complete);
+    return to;
   }
   if (!isPlainObject(from)) {
-    return;
+    return to;
   }
   if (level <= RECORDED_LEVELS) {
     recordCopy(to, from);
@@ -63,7 +82,8 @@ function completeCopy(from, to, seen, level) {
       Object.defineProperty(to, key, { value: deepClone(item), enumerable: false, writable: true, configurable: true });
     });
   }
-  keys.forEach((key) => completeCopy(from[key], to[key], seen, level + 1));
+  keys.forEach((key) => complete(from[key], key));
+  return to;
 }
 
 export const _internal = {
@@ -352,7 +372,8 @@ export default function AnalyticsAdapter<PROVIDER extends AnalyticsProvider>(opt
       lastQueuedEvent = sequence;
     }
     // The adapter is handed a copy of its version taken now, as the event is
-    // handed over, which shares no list or plain object with core. That holds
+    // handed over, which shares no list or plain object with core, except a
+    // live view the adapter already holds (copyAtHandOff). That holds
     // even where nothing in the event is withheld from the adapter, as a
     // labeled element may be written into the payload later.
     // Where the version or its copy can't be taken, as for a payload that refers
@@ -361,7 +382,11 @@ export default function AnalyticsAdapter<PROVIDER extends AnalyticsProvider>(opt
     try {
       handed = versionsOf(this, args);
       if (handed != null && !handed.skip) {
-        const copied = copyAtHandOff({ labels: handed.labels, args: handed.args });
+        // Where labels are set, the payload is wrapped in an object of the
+        // adapter's own, which is copied, as it is no object of core's.
+        const wrapper = Object.keys(handed.labels).length > 0 ? handed.args : undefined;
+        const reads = readsOf(this);
+        const copied = copyAtHandOff({ labels: handed.labels, args: handed.args }, (data) => data === wrapper ? undefined : reads.heldViewOf(data));
         handed.labels = copied.labels;
         handed.args = copied.args;
       }

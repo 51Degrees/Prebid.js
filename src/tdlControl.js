@@ -1811,6 +1811,19 @@ export function tdlControlFactory({
   }
 
   /**
+   * The live view a receiver already holds of `data`, as one its hook was
+   * handed, or undefined where it holds none. No view is made.
+   *
+   * @param {string} moduleType the type of module, a `MODULE_TYPE_*` constant
+   * @param {string} moduleName the module's code or name
+   * @param {*} data the data
+   * @returns {*}
+   */
+  function heldLiveViewFor(moduleType, moduleName, data) {
+    return liveViewsFor(moduleType, moduleName).heldViewOf(data);
+  }
+
+  /**
    * What a module's write of `value` in place of core's `old` puts in core's
    * data, where the module was handed live views: core's object for a view, and
    * a value the module made with every view in it turned into core's object and
@@ -1839,7 +1852,7 @@ export function tdlControlFactory({
     return hosts.length > 0 && hosts.every((host) => host != null && permits(`s2s:${host}`, terms));
   }
 
-  return { applyToRequest, applyToImps, viewFor, versionFor, writeScopeFor, keptScopeFor, liveScopeFor, liveViewFor, liveResolveFor, hostsMayHave };
+  return { applyToRequest, applyToImps, viewFor, versionFor, writeScopeFor, keptScopeFor, liveScopeFor, liveViewFor, heldLiveViewFor, liveResolveFor, hostsMayHave };
 }
 
 // Core puts the rule in force for every auction at load, so it covers every
@@ -1859,7 +1872,7 @@ adapterManager.makeBidRequests.after(installed.applyToImps);
  */
 export { labelDerived, termsOf };
 
-export const tdlControl = { viewFor: installed.viewFor, versionFor: installed.versionFor, writeScopeFor: installed.writeScopeFor, keptScopeFor: installed.keptScopeFor, liveScopeFor: installed.liveScopeFor, liveViewFor: installed.liveViewFor, liveResolveFor: installed.liveResolveFor, hostsMayHave: installed.hostsMayHave };
+export const tdlControl = { viewFor: installed.viewFor, versionFor: installed.versionFor, writeScopeFor: installed.writeScopeFor, keptScopeFor: installed.keptScopeFor, liveScopeFor: installed.liveScopeFor, liveViewFor: installed.liveViewFor, heldLiveViewFor: installed.heldLiveViewFor, liveResolveFor: installed.liveResolveFor, hostsMayHave: installed.hostsMayHave };
 
 // A bidder's callbacks, such as onBidWon, are handed the bidder's own version
 // in a write scope, so what the callback writes to the parts it can see is

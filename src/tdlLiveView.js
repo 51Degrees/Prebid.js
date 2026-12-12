@@ -166,7 +166,7 @@ const read = (node, key) => {
  *
  * @param {function(string[]): boolean} allowed whether the receiver may have
  *        what was created under some terms
- * @returns {{viewOf: function(*): *, resolve: function(*, *): *}}
+ * @returns {{viewOf: function(*): *, heldViewOf: function(*): *, resolve: function(*, *): *}}
  */
 export function liveViews(allowed) {
   const views = new WeakMap();
@@ -744,5 +744,12 @@ export function liveViews(allowed) {
     return view;
   }
 
-  return { viewOf: (data) => viewOf(data), resolve };
+  // The view this receiver already holds of core's object behind `data`, or
+  // undefined where it holds none. No view is made.
+  function heldViewOf(data) {
+    const real = coreObjectOf(data);
+    return isContainer(real) && !withheld(real) ? views.get(real) : undefined;
+  }
+
+  return { viewOf: (data) => viewOf(data), heldViewOf, resolve };
 }
